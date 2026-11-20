@@ -103,6 +103,11 @@ async def _guide_products(store_id: str) -> dict[str, set[str]]:
         match = _PRODUCT_URL.search(row["prompt_text"] or "")
         if path and match:
             result.setdefault(path, set()).add(match.group(1).lower())
+    # A guide pointed at a replacement product (services/guide_repoint) counts for that product from then on.
+    from services.guide_repoint import repoints
+
+    for path, handle in (await repoints(store_id)).items():
+        result[path] = {handle}
     return result
 
 
