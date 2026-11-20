@@ -564,10 +564,25 @@ export type Insights = {
   best_hours?: number[]; generated_at?: number;
 };
 
+export type StoreCounts = { visits: number; carts: number; checkouts: number; purchases: number };
+
+export type StoreResults = {
+  days: number; generated_at: number; medium: string; store: StoreCounts; from_posts: StoreCounts;
+  products: Array<StoreCounts & {
+    product_id: string; title: string; handle: string; guide_visits: number; post_visits: number;
+    orders: number; units: number; points: number; score: number;
+  }>;
+  guides: Array<StoreCounts & { path: string; on_sale: boolean; products: string[] }>;
+  posts: Array<StoreCounts & { post_id: string; title: string; content_type: string; network: string }>;
+  by_network: Array<StoreCounts & { network: string }>;
+  by_content_type: Array<StoreCounts & { content_type: string; label: string }>;
+};
+
 export type AnalyticsResponse = {
   report: PerformanceReport;
   learned: { content_type_rates: Record<string, number>; best_hours: number[] };
   insights: Insights | null;
+  store?: StoreResults | null;
 };
 
 // ------------------------------------------------------------------ debugging

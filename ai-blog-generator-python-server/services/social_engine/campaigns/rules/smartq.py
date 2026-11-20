@@ -27,7 +27,7 @@ from db.social_engine import posts as post_store
 from ...models import ContentType
 from ..base import CampaignRule, PlanItem, RuleContext, register_rule
 from ..selection import candidate_products, pick_products, upcoming_product_ids
-from ._common import day_key, make_item, performance_scores, products_needed, summaries
+from ._common import day_key, make_item, performance_scores, products_needed, store_demand, summaries
 
 logger = logging.getLogger("ai_blog_server.social_engine.campaigns")
 
@@ -159,7 +159,8 @@ class SmartQRule(CampaignRule):
         busy = await upcoming_product_ids(rctx.store_id)
         templates = await _templates_by_type(config)
         use_ai = config.order == "ai" and rctx.sctx.settings.ai.ai_decisions
-        scores = await performance_scores(rctx) if use_ai else {}
+        demand = await store_demand(rctx) if use_ai else {}
+        scores = await performance_scores(rctx, demand) if use_ai else {}
         always_fill = rctx.sctx.settings.schedule.always_fill_daily_slots
         items: list[PlanItem] = []
 
@@ -167,7 +168,7 @@ class SmartQRule(CampaignRule):
             slots = await open_slots(rctx, config, day)
             if not slots:
                 continue
-            choices = await _ai_choices(rctx, config, slots, candidates, busy, templates, scores) if use_ai else {}
+            choices = await _ai_choices(rctx, config, slots, candidates, busy, templates, scores, demand) if use_ai else {}
 
             for slot in slots:
                 choice = dict(choices.get(slot["slot_id"]) or {})
@@ -234,11 +235,18 @@ async def _ai_choices(
     busy: set[str],
     templates: dict[str, list[str]],
     scores: dict[str, float],
+    demand: dict[str, dict] | None = None,
 ) -> dict[str, dict]:
     """Ask Gemma to fill the day's slots; failures fall back to deterministic picks."""
     from ...ai.decisions import choose_content_plan
+    from ...analytics.store_results import summary_for_planning
 
     available = [p for p in candidates if str(p["product_id"]) not in busy] or list(candidates)
+    performance: dict = {"product_scores": dict(sorted(scores.items(), key=lambda kv: -kv[1])[:20])}
+    on_offer = {str(p["product_id"]) for p in available}
+    store_facts = summary_for_planning({pid: item for pid, item in (demand or {}).items() if pid in on_offer})
+    if store_facts:
+        performance["store_results"] = store_facts
     recent = await post_store.list_posts(rctx.store_id, statuses=("scheduled", "published"), order="newest", limit=20)
     slot_specs = [
         {"slot_id": s["slot_id"], "local_time": s["day"].isoformat(), "content_type_hint": s["content_type"],
@@ -254,7 +262,7 @@ async def _ai_choices(
             templates_by_type=templates,
             recent_posts=[{"title": r.get("title"), "content_type": r.get("content_type"),
                            "product_ids": r.get("product_ids")} for r in recent],
-            performance={"product_scores": dict(sorted(scores.items(), key=lambda kv: -kv[1])[:20])},
+            performance=performance,
             max_products_per_post=config.max_products_per_post,
             allow_repeats=False,
             subject_id=rctx.campaign_id,

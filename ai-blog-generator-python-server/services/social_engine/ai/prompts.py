@@ -658,7 +658,8 @@ def content_plan_prompt(
         "- sale_promo only for products on sale; new_arrival only for products marked new.\n"
         + ("- Do not use the same product twice in this plan.\n" if not allow_repeats else "")
         + "- Vary content types and products across the day; favour products not posted recently, products on "
-        "sale or new, and what performs well.\n"
+        "sale or new, and what performs well. Performance is 0–1; where PERFORMANCE SUMMARY lists store_results, "
+        "a product that visitors added to their cart or bought matters more than one that was only liked.\n"
         "- angle: one sentence describing the creative angle (compliant: no health or disease claims).\n"
         "- reason: max 20 words on why this choice.\n"
         'Reply: {"slots": [{"slot_id": "…", "product_ids": ["…"], "content_type": "…", "template_key": "…", '

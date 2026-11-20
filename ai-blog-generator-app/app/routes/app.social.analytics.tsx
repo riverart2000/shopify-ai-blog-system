@@ -3,9 +3,9 @@ import { Form, Link, useActionData, useLoaderData } from "react-router";
 
 import { useSocial } from "../components/social/context";
 import { ActionBanner, Badge, Card, EmptyState, Hidden, Kpi, LoadError, TimeText, useBusy } from "../components/social/ui";
-import { contentTypeLabel, formatNumber } from "../components/social/vocab";
+import { contentTypeLabel, formatNumber, providerLabel } from "../components/social/vocab";
 import {
-  errorMessage, runIntent, seFetch, type AnalyticsResponse, type Insights, type RollupRow,
+  errorMessage, runIntent, seFetch, type AnalyticsResponse, type Insights, type RollupRow, type StoreResults,
 } from "../lib/social-engine.server";
 import { authenticate } from "../shopify.server";
 
@@ -36,7 +36,7 @@ export const action = async ({ request }: ActionFunctionArgs) => {
     }
     if (intent === "collect") {
       const result = await seFetch<{ already_queued: boolean }>("/analytics/collect", { method: "POST" });
-      return { message: result.already_queued ? "Collection is already queued." : "Collecting the latest numbers from Postiz. Refresh in a minute." };
+      return { message: result.already_queued ? "Collection is already queued." : "Collecting the latest numbers from Postiz and Shopify. Refresh in a minute." };
     }
     throw new Error(`Unknown action "${intent}".`);
   });
@@ -73,6 +73,95 @@ function RollupTable({ title, rows, labelHeader = "Name", max = 15 }: { title: s
         </table>
       </div>
     </div>
+  );
+}
+
+function StoreResultsSection({ store, tz, contentTypes }: { store: StoreResults; tz: string; contentTypes: Parameters<typeof contentTypeLabel>[1] }) {
+  const removed = store.guides.filter((guide) => !guide.on_sale && guide.visits > 0);
+  const best = Math.max(...store.products.map((product) => product.score), 0.01);
+  return (
+    <s-section heading="What the store got">
+      <div className="sa-stack-lg">
+        <p className="sa-muted">
+          From Shopify, last {store.days} days, people only (no bots). The autopilot now favours products that visitors
+          added to their cart or bought, ahead of ones that were only liked. Updated <TimeText epoch={store.generated_at} tz={tz} relative />.
+        </p>
+        <div className="sa-grid-sm">
+          <Kpi label="Visits from posts" value={formatNumber(store.from_posts.visits)} detail={`of ${formatNumber(store.store.visits)} store visits`} />
+          <Kpi label="Add-to-carts from posts" value={formatNumber(store.from_posts.carts)} detail={`of ${formatNumber(store.store.carts)} in the store`} />
+          <Kpi label="Reached checkout" value={formatNumber(store.store.checkouts)} detail="whole store" />
+          <Kpi label="Orders" value={formatNumber(store.store.purchases)} detail="whole store" />
+        </div>
+        {store.products.length ? (
+          <div className="sa-stack-sm">
+            <h3>Products people acted on</h3>
+            <div className="sa-table-wrap">
+              <table className="sa-table">
+                <thead><tr><th>Product</th><th className="num">Visits</th><th className="num">Via its guide</th><th className="num">Added to cart</th><th className="num">Reached checkout</th><th className="num">Sold</th><th>Weight in planning</th></tr></thead>
+                <tbody>
+                  {store.products.slice(0, 15).map((product) => (
+                    <tr key={product.product_id}>
+                      <td className="sa-break">{product.title}</td>
+                      <td className="num">{formatNumber(product.visits)}</td>
+                      <td className="num">{formatNumber(product.guide_visits)}</td>
+                      <td className="num">{formatNumber(product.carts)}</td>
+                      <td className="num">{formatNumber(product.checkouts)}</td>
+                      <td className="num">{formatNumber(Math.max(product.purchases, product.orders))}</td>
+                      <td><div className="sa-bar" style={{ width: 80 }}><span style={{ width: `${Math.min(100, (product.score / best) * 100)}%` }} /></div></td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          </div>
+        ) : <p className="sa-muted">No product has had a visit that Shopify could attribute yet.</p>}
+        {store.posts.length ? (
+          <div className="sa-stack-sm">
+            <h3>Posts that brought visitors</h3>
+            <div className="sa-table-wrap">
+              <table className="sa-table">
+                <thead><tr><th>Post</th><th>Type</th><th>Network</th><th className="num">Visits</th><th className="num">Added to cart</th><th className="num">Reached checkout</th><th className="num">Orders</th></tr></thead>
+                <tbody>
+                  {store.posts.slice(0, 15).map((post) => (
+                    <tr key={`${post.post_id}:${post.network}`}>
+                      <td><Link to={`/app/social/posts/${post.post_id}`}>{post.title || "Untitled post"}</Link></td>
+                      <td>{contentTypeLabel(post.content_type, contentTypes)}</td>
+                      <td>{providerLabel(post.network)}</td>
+                      <td className="num">{formatNumber(post.visits)}</td>
+                      <td className="num">{formatNumber(post.carts)}</td>
+                      <td className="num">{formatNumber(post.checkouts)}</td>
+                      <td className="num">{formatNumber(post.purchases)}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          </div>
+        ) : <p className="sa-muted">No visit has arrived through a post's own link in this period.</p>}
+        {removed.length ? (
+          <div className="sa-stack-sm">
+            <h3>Guide articles whose product is no longer on sale</h3>
+            <p className="sa-muted">These articles still bring visitors, but the product they are about has been removed, so there is nothing to buy.</p>
+            <div className="sa-table-wrap">
+              <table className="sa-table">
+                <thead><tr><th>Article</th><th>Product</th><th className="num">Visits</th><th className="num">Added to cart</th><th className="num">Reached checkout</th></tr></thead>
+                <tbody>
+                  {removed.slice(0, 10).map((guide) => (
+                    <tr key={guide.path}>
+                      <td className="sa-break">{guide.path.split("/").pop()}</td>
+                      <td className="sa-break">{guide.products.join(", ")}</td>
+                      <td className="num">{formatNumber(guide.visits)}</td>
+                      <td className="num">{formatNumber(guide.carts)}</td>
+                      <td className="num">{formatNumber(guide.checkouts)}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          </div>
+        ) : null}
+      </div>
+    </s-section>
   );
 }
 
@@ -115,6 +204,8 @@ export default function AnalyticsPage() {
           </div>
         </s-section>
       ) : null}
+
+      {analytics?.store ? <StoreResultsSection store={analytics.store} tz={tz} contentTypes={contentTypes} /> : null}
 
       {insights?.summary || insights?.recommendations?.length ? (
         <s-section heading="Gemma's insights">
@@ -176,7 +267,7 @@ export default function AnalyticsPage() {
           {analytics?.learned ? (
             <s-section heading="What the autopilot has learned">
               <div className="sa-stack-sm">
-                <p className="sa-muted">From the last 60 days (needs at least 3 posts per group). Gemma uses this when planning.</p>
+                <p className="sa-muted">From the last 60 days (needs at least 3 posts per group). Shown for your information: the daily mix and posting times stay as set in the campaign.</p>
                 {Object.keys(analytics.learned.content_type_rates).length ? (
                   <div className="sa-row">
                     {Object.entries(analytics.learned.content_type_rates).sort(([, a], [, b]) => b - a).map(([type, rate]) => (

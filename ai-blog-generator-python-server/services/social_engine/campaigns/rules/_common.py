@@ -70,20 +70,34 @@ async def new_events(rctx: RuleContext, event_types: tuple[str, ...], *, lookbac
     return events
 
 
-async def performance_scores(rctx: RuleContext) -> dict[str, float]:
-    """Engagement per impression by product id from collected metrics (0 when unknown)."""
+async def store_demand(rctx: RuleContext) -> dict[str, dict]:
+    """Store results by product id (visits, add-to-carts, sales; `score` 0–1). {} when not collected yet."""
+    from ...analytics.store_results import store_scores
+
+    try:
+        return await store_scores(rctx.store_id)
+    except Exception:  # store results are optional input to decisions
+        logger.debug("Store results unavailable", exc_info=True)
+        return {}
+
+
+async def performance_scores(rctx: RuleContext, demand: dict[str, dict] | None = None) -> dict[str, float]:
+    """Performance 0–1 by product id: what the store got from the product (add-to-carts and sales count
+    most) plus engagement per impression on the networks. 0 when nothing is known."""
+    demand = await store_demand(rctx) if demand is None else demand
+    scores = {pid: round(float(item.get("score") or 0), 4) for pid, item in demand.items()}
     try:
         rows = await post_store.metric_rollup(rctx.store_id, group_by="product", limit=500)
     except Exception:  # metrics are optional input to decisions
         logger.debug("Product metric roll-up unavailable", exc_info=True)
-        return {}
-    scores: dict[str, float] = {}
+        return scores
     for row in rows:
         impressions = float(row.get("impressions") or 0) or float(row.get("views") or 0)
         engagement = float(row.get("engagement") or 0) or sum(
             float(row.get(k) or 0) for k in ("likes", "comments", "shares", "saves", "clicks")
         )
-        scores[str(row["dimension"])] = round(engagement / impressions, 4) if impressions else 0.0
+        rate = engagement / impressions if impressions else 0.0
+        scores[str(row["dimension"])] = round(min(1.0, scores.get(str(row["dimension"]), 0.0) + rate), 4)
     return scores
 
 

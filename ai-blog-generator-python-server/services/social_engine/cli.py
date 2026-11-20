@@ -9,6 +9,7 @@ Run from ai-blog-generator-python-server/:
     ../.venv/bin/python -m services.social_engine.cli evaluate --campaign <id> --dry-run
     ../.venv/bin/python -m services.social_engine.cli worker --once
     ../.venv/bin/python -m services.social_engine.cli calls --service postiz --errors
+    ../.venv/bin/python -m services.social_engine.cli results --collect      # store visits, add-to-carts, sales
 
 `--store` defaults to AI_BLOG_BACKEND_STORE_ID or the first store.
 """
@@ -189,6 +190,22 @@ async def cmd_reconcile(args) -> None:
     _print(await reconcile_store(await _store_id(args.store)))
 
 
+async def cmd_results(args) -> None:
+    """What the store got from the posts (visits, add-to-carts, sales); --collect asks Shopify first."""
+    from .analytics.store_results import collect_store_results, store_results
+
+    store_id = await _store_id(args.store)
+    if args.collect:
+        await collect_store_results(store_id)
+    snapshot = await store_results(store_id)
+    if not snapshot:
+        raise SystemExit("No store results yet: run again with --collect.")
+    snapshot["generated_at"] = _fmt_time(snapshot["generated_at"])
+    snapshot["products"] = snapshot["products"][: args.limit]
+    snapshot["posts"] = snapshot["posts"][: args.limit]
+    _print(snapshot)
+
+
 async def cmd_problems(args) -> None:
     """What the engine has learned about platform limits; optionally handle recent failures now."""
     from .pipeline.problems import handle_backlog, protect_scheduled
@@ -296,6 +313,11 @@ def main(argv: list[str] | None = None) -> None:
 
     p = sub.add_parser("reconcile", help="sync post status from Postiz")
     p.set_defaults(func=cmd_reconcile)
+
+    p = sub.add_parser("results", help="what the store got from the posts: visits, add-to-carts, sales")
+    p.add_argument("--collect", action="store_true", help="ask Shopify for fresh figures first")
+    p.add_argument("--limit", type=int, default=15, help="products and posts to show")
+    p.set_defaults(func=cmd_results)
 
     p = sub.add_parser("problems", help="platform limits learned so far; handle recent failed posts")
     p.add_argument("--backlog-days", type=int, default=0, help="also handle posts that failed in the last N days")

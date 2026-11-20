@@ -299,6 +299,14 @@ async def analytics_channels(ctx: JobContext) -> dict:
     return await collect_channel_metrics(ctx.store_id)
 
 
+@job("analytics.store", lane="shopify", max_attempts=3, timeout_seconds=300, backoff_base=300)
+async def analytics_store(ctx: JobContext) -> dict:
+    """Ask Shopify what the store got per product and per post (visits, add-to-carts, sales)."""
+    from ..analytics.store_results import collect_store_results
+
+    return await collect_store_results(ctx.store_id)
+
+
 # ----------------------------------------------------------------- maintenance
 
 @job("maintenance.prune", lane="default", max_attempts=1, timeout_seconds=600)

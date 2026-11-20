@@ -9,6 +9,7 @@ from pydantic import BaseModel
 
 from db.social_engine import jobs as job_store, observability
 from services.social_engine.analytics.reports import learned_weights, performance_report
+from services.social_engine.analytics.store_results import store_results
 from services.social_engine.errors import NotFoundError, ValidationError
 from services.social_engine.jobs import load_handlers, registry
 from services.social_engine.jobs.periodic import periodic_status
@@ -27,6 +28,7 @@ async def analytics(store_id: str = "", days: int = 30) -> dict[str, Any]:
         "report": await performance_report(sid, days=days),
         "learned": await learned_weights(sid),
         "insights": await observability.get_state(f"insights:{sid}"),
+        "store": await store_results(sid),
     }
 
 
@@ -35,6 +37,8 @@ async def analytics_collect(store_id: str = "") -> dict[str, Any]:
     sid = await resolve_store_id(store_id)
     job_id, created = await enqueue("analytics.collect", {"reason": "manual"}, store_id=sid,
                                     dedupe_key=f"analytics.collect:manual:{sid}", priority=5)
+    await enqueue("analytics.store", {"reason": "manual"}, store_id=sid,
+                  dedupe_key=f"analytics.store:manual:{sid}", priority=5)
     return {"ok": True, "job_id": job_id, "already_queued": not created}
 
 
@@ -51,6 +55,15 @@ async def analytics_insights(store_id: str = "", days: int = 30) -> dict[str, An
         raise ValidationError("No metrics yet — insights need published posts with analytics.")
     rollups = {key: report[key][:15] for key in ("content_type", "template", "channel", "hour", "product")}
     rollups["totals"] = report["totals"]
+    store = await store_results(sid)
+    if store:
+        # What the store got, so the advice is about visits and add-to-carts and not only likes.
+        rollups["store_results"] = {
+            "days": store["days"], "all_store_visits": store["store"], "visits_from_posts": store["from_posts"],
+            "products": [{k: p[k] for k in ("title", "visits", "carts", "checkouts", "purchases", "orders")}
+                         for p in store["products"][:8]],
+            "visits_from_posts_by_network": store["by_network"][:8],
+        }
     insights = await performance_insights(await load_store_context(sid), rollups=rollups)
     data = insights.model_dump() if hasattr(insights, "model_dump") else dict(insights)
     data["generated_at"] = int(time.time())
