@@ -203,3 +203,12 @@ cd /home/ubuntu/shopify-ai-blog-system/ai-blog-generator-python-server
 ./service.sh stop
 ./service.sh start
 ```
+
+## Update 19 November 2026: the website no longer passes through the M5
+
+The apex DNS record is a proxied A record to AWS (`18.134.80.37`) again. Port 8443 still reaches this
+app on the M5: the Cloudflare Worker `revenuemind-port-split` (route `revenuemindproai.com/*`) resolves
+port-8443 requests to `m5-origin.revenuemindproai.com`, i.e. into the tunnel `m5-shopify-blog`, with the
+`Host` header unchanged. Caddy's `@website` pass-through to AWS is now unused. Only this app depends on
+the M5 being awake. Details and rollback: `~/revenuemindproai/scripts/split_main_site_from_m5.py` and
+`~/revenuemindproai/docs/PUBLIC_WEBSITES_HOSTING.md`.
