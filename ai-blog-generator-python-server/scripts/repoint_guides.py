@@ -1,11 +1,13 @@
-"""Point guide articles whose product was removed at a replacement product still on sale.
+"""Point guide articles whose product was removed at a replacement product still on sale, or, where the map
+lists them under `repoint_to_collection`, at a collection page.
 
     cd ai-blog-generator-python-server
     DB_PATH=<live database> python scripts/repoint_guides.py ../docs/store/guide-repoints-2026-11-20.json           # show
     DB_PATH=<live database> python scripts/repoint_guides.py ../docs/store/guide-repoints-2026-11-20.json --apply   # do
 
 Before anything is changed the original article bodies are saved to --backup. An entry is skipped when the
-replacement is not on sale, or when the article's own product is back on sale.
+replacement is not on sale (or the collection has nothing on sale), or when the article's own product is back
+on sale.
 """
 from __future__ import annotations
 
@@ -25,6 +27,14 @@ from config import StoreConfig  # noqa: E402
 from services import guide_repoint, product_blog_sync as pbs  # noqa: E402
 
 
+async def _collections(store) -> dict[str, str]:
+    """Handle → title of every collection with at least one product on sale."""
+    data = await shopify_client.graphql_request(store, """{ collections(first: 250) { nodes {
+        handle title products(first: 50) { nodes { status } } } } }""")
+    return {c["handle"]: c["title"] for c in data["collections"]["nodes"]
+            if any(p["status"] == "ACTIVE" for p in c["products"]["nodes"])}
+
+
 async def run(args) -> None:
     plan = json.loads(Path(args.map).read_text())
     db.set_db_path(os.environ["DB_PATH"])
@@ -35,16 +45,32 @@ async def run(args) -> None:
     on_sale = {str(p["handle"]).lower(): p for p in products if str(p.get("status")).upper() == "ACTIVE"}
     by_handle = {a.handle: a for a in articles}
     work, backup, skipped = [], [], []
-    for entry in plan["repoint"]:
-        article, new = by_handle.get(entry["article"]), on_sale.get(entry["now"].lower())
-        if not article or not new:
-            skipped.append(f"{entry['article']}: {'article not found' if not article else 'replacement is not on sale'}")
+    to_collection = plan.get("repoint_to_collection") or []
+    collections = await _collections(store) if to_collection else {}
+    for entry in [*plan["repoint"], *to_collection]:
+        article = by_handle.get(entry["article"])
+        if not article:
+            skipped.append(f"{entry['article']}: article not found")
             continue
         if entry["was"].lower() in on_sale:
             skipped.append(f"{entry['article']}: its own product is on sale again")
             continue
-        body, changed = guide_repoint.repoint_html(
-            article.body_html, old_handles={entry["was"]}, new_url=f"{base}/products/{new['handle']}", new_title=new["title"])
+        if "collection" in entry:
+            title = collections.get(entry["collection"])
+            if not title:
+                skipped.append(f"{entry['article']}: collection '{entry['collection']}' has nothing on sale")
+                continue
+            entry = {**entry, "path": f"/collections/{entry['collection']}", "now_title": f"{title} collection"}
+            body, changed = guide_repoint.repoint_html(
+                article.body_html, old_handles={entry["was"]}, new_url=base + entry["path"], new_title=title, collection=True)
+        else:
+            new = on_sale.get(entry["now"].lower())
+            if not new:
+                skipped.append(f"{entry['article']}: replacement is not on sale")
+                continue
+            entry = {**entry, "path": f"/products/{new['handle']}"}
+            body, changed = guide_repoint.repoint_html(
+                article.body_html, old_handles={entry["was"]}, new_url=base + entry["path"], new_title=new["title"])
         if body == article.body_html:
             skipped.append(f"{entry['article']}: already done")
             continue
@@ -62,14 +88,13 @@ async def run(args) -> None:
     target.write_text(json.dumps({"saved_at": int(time.time()), "store": args.store, "articles": backup}))
     target.chmod(0o600)
     print(f"originals saved to {target}")
-    done: dict[str, str] = {}
     for article, entry, body, _ in work:
         stored = await shopify_client.update_article_body_html(store, article.blog_id, article.id, body)
-        if f"/products/{entry['now']}" not in stored or 'data-guide-repoint="true"' not in stored:
+        if entry["path"] not in stored or 'data-guide-repoint="true"' not in stored:
             raise SystemExit(f"Shopify did not store the change for {article.handle}: stopped. Originals are in {target}.")
-        done[f"/blogs/{plan['blog']}/{article.handle}"] = entry["now"]
-        await guide_repoint.remember(args.store, {f"/blogs/{plan['blog']}/{article.handle}": entry["now"]})
-    print(f"{len(done)} article(s) changed.")
+        if "now" in entry:  # visits to the guide now count for the replacement product; a collection has none
+            await guide_repoint.remember(args.store, {f"/blogs/{plan['blog']}/{article.handle}": entry["now"]})
+    print(f"{len(work)} article(s) changed.")
 
 
 async def restore(args) -> None:

@@ -31,6 +31,19 @@ def test_links_to_the_removed_product_go_to_the_replacement_and_say_so():
     assert body.startswith("<h2>Sound</h2><p>Some text")
 
 
+def test_a_guide_with_no_close_product_goes_to_a_collection_page():
+    url = "https://bioluxelab.com/collections/home-fitness"
+    body, changed = gr.repoint_html(BODY, old_handles={OLD}, new_url=url, new_title="Home Fitness", collection=True)
+    assert changed == 2 and OLD not in body
+    assert f'<a href="{url}" target="_blank" rel="noopener">Shop the Home Fitness collection</a>' in body
+    assert f'<a href="{url}" style="color:#1d4ed8;">Home Fitness collection</a></li>' in body
+    # It does not claim the collection is like the product.
+    assert body.count("is no longer listed. You can browse our Home Fitness collection instead.</em></p>") == 1
+    assert "closest" not in body
+    again, _ = gr.repoint_html(body, old_handles={OLD}, new_url=url, new_title="Home Fitness", collection=True)
+    assert again == body
+
+
 def test_running_it_again_changes_nothing():
     once, _ = gr.repoint_html(BODY, old_handles={OLD}, new_url=NEW_URL, new_title="Sleep Headband")
     twice, changed = gr.repoint_html(once, old_handles={OLD}, new_url=NEW_URL, new_title="Sleep Headband")
