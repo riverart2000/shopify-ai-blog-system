@@ -92,3 +92,10 @@ async def test_store_results_credit_the_replacement_product(se_db, monkeypatch):
     snapshot = await sr.store_results(se_db)
     assert snapshot["guides"][0]["on_sale"] is True and snapshot["guides"][0]["products"] == ["Sleep Headband"]
     assert snapshot["products"][0]["product_id"] == "7" and snapshot["products"][0]["carts"] == 12
+
+
+@pytest.mark.asyncio
+async def test_an_unpublished_guide_is_forgotten(se_db):
+    await gr.remember("store_1", {"/blogs/guides/A": "headband", "/blogs/guides/b": "mat"})
+    await gr.forget("store_1", ["/blogs/guides/a"])
+    assert await gr.repoints("store_1") == {"/blogs/guides/b": "mat"}

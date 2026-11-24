@@ -108,7 +108,7 @@ async def _blog_candidates(
         for art in articles:
             url = (art.article_url or "").strip()
             title = (art.title or "").strip()
-            if not url or not title:
+            if not url or not title or not art.published_at:   # hidden articles are listed too
                 continue
             url_n = _normalize_url(url)
             if url_n == current_url_n or title.lower() == current_title_n:

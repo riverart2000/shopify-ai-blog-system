@@ -1,6 +1,6 @@
 {
  "blog": "inside-the-products",
- "note": "Guide articles whose product was removed, changed on 20 November 2026. 'repoint': pointed at the closest product on sale. 'repoint_to_collection': no close product, so pointed at a collection page. 'left_alone': kits and workshops still in draft.",
+ "note": "Guide articles whose product was removed, changed on 20 November 2026. 'repoint': pointed at the closest product on sale. 'repoint_to_collection': no close product, so pointed at a collection page. 'left_alone': kits and workshops still in draft. 'unpublish' (24 November 2026): hidden on the store, with the address redirected.",
  "repoint": [
   {
    "article": "inside-the-foldable-foot-bath-a-portable-ritual-for-tired-feet",
@@ -136,13 +136,6 @@
    "now_title": "Conductive Indoor Grounding Mat"
   },
   {
-   "article": "inside-the-products-bone-conduction-headphones-explained",
-   "article_title": "Inside the Products: Bone Conduction Headphones Explained",
-   "was": "b8-true-bone-conduction-earphones-bluetooth-5-3-sports-wireless-headphones-ear-hook-ipx5-waterproof-headset-for-running-driving",
-   "now": "bluetooth-sleep-headband",
-   "now_title": "Bluetooth Sleep Headband with Thin Speakers"
-  },
-  {
    "article": "the-quiet-power-of-a-foldable-foot-soak-basin",
    "article_title": "The Quiet Power of a Foldable Foot Soak Basin",
    "was": "foldable-portable-folding-foot-soak-bath-tub-with-heat-preservation-multifunctional-deep-basin-foot-spa-bucket-massagem",
@@ -176,20 +169,6 @@
    "was": "dental-scaler-for-teeth-tartar-remover-electric-teeth-cleaner-tooth-calculus-plaque-remover-ultrasonic-dental-stone-removal",
    "now": "sonic-electric-toothbrush-smart-ultrasonic-dental-teeth-whitening-rechargeable-adult-tooth-brush-sarmocare-s100-with8-brush-head",
    "now_title": "Sonic Electric Toothbrush Sarmocare S100 - Rechargeable with 8 Brush Heads"
-  },
-  {
-   "article": "sound-serenity-the-x8-pro-speaker-for-wellness",
-   "article_title": "Sound & Serenity: The X8 Pro Speaker for Wellness",
-   "was": "ortizan-bluetooth-speakers-40w-enhanced-bass-portable-outdoor-wireless-speaker-30hrs-ip7-waterproof-shower-speaker-bluetooth-5-3",
-   "now": "bluetooth-sleep-headband",
-   "now_title": "Bluetooth Sleep Headband with Thin Speakers"
-  },
-  {
-   "article": "inside-the-products-w-king-d9-1-speaker-for-wellness",
-   "article_title": "Inside the Products: W-KING D9-1 Speaker for Wellness",
-   "was": "w-king-d9-1-portable-loud-bluetooth-speakers-w-subwoofer-60w-100w-peak-ipx6-waterproof-outdoor-music-box-deep-bass-tf-aux-eq",
-   "now": "bluetooth-sleep-headband",
-   "now_title": "Bluetooth Sleep Headband with Thin Speakers"
   },
   {
    "article": "blue-light-glasses-how-they-protect-your-sleep",
@@ -235,150 +214,197 @@
    "article_title": "Red Light Therapy Cap: Does It Really Restore Hair?",
    "was": "red-light-hair-growth-cap-infrared-anti-hair-loss-therapy-device-prevents-hair-loss-and-promotes-scalp-blood-circulation",
    "collection": "beauty-anti-ageing"
-  },
+  }
+ ],
+ "unpublish": [
   {
    "article": "inside-the-bottle-the-science-behind-multi-layer-hyaluronic-acid-hydration",
    "article_title": "Inside the Bottle: The Science Behind Multi-Layer Hyaluronic Acid Hydration",
    "was": "hyaluronic-acid-serum",
-   "collection": "beauty-anti-ageing"
+   "redirect_to": "/collections/beauty-anti-ageing",
+   "why": "supplement or skincare product; none are sold"
   },
   {
    "article": "inside-the-products-grass-fed-collagen-peptides",
    "article_title": "Inside the Products: Grass-Fed Collagen Peptides",
    "was": "grass-fed-hydrolyzed-collagen-peptides",
-   "collection": "beauty-anti-ageing"
+   "redirect_to": "/collections/beauty-anti-ageing",
+   "why": "supplement or skincare product; none are sold"
   },
   {
    "article": "resveratrol-600mg-inside-the-science-of-longevity",
    "article_title": "Resveratrol 600mg: Inside the Science of Longevity",
    "was": "resveratrol-50-600mg",
-   "collection": "health-beauty"
+   "redirect_to": "/collections/health-beauty",
+   "why": "supplement or skincare product; none are sold"
   },
   {
    "article": "natural-prostate-support-what-science-says-about-key-ingredients",
    "article_title": "Natural Prostate Support: What Science Says About Key Ingredients",
    "was": "prostate-support",
-   "collection": "health-beauty"
+   "redirect_to": "/collections/health-beauty",
+   "why": "supplement or skincare product; none are sold"
   },
   {
    "article": "inside-tallow-cream-lemongrass-lavender-benefits",
    "article_title": "Inside Tallow Cream: Lemongrass & Lavender Benefits",
    "was": "tallow-cream-lemongrass-lavender",
-   "collection": "beauty-anti-ageing"
+   "redirect_to": "/collections/beauty-anti-ageing",
+   "why": "supplement or skincare product; none are sold"
   },
   {
    "article": "inside-the-products-our-sleep-formulas-science",
    "article_title": "Inside the Products: Our Sleep Formula's Science",
    "was": "sleep-formula",
-   "collection": "aromatherapy-relaxation"
+   "redirect_to": "/collections/aromatherapy-relaxation",
+   "why": "supplement or skincare product; none are sold"
   },
   {
    "article": "inside-the-products-lions-mane-mushroom-benefits",
    "article_title": "Inside the Products: Lion's Mane Mushroom Benefits",
    "was": "lions-mane-mushroom",
-   "collection": "health-beauty"
+   "redirect_to": "/collections/health-beauty",
+   "why": "supplement or skincare product; none are sold"
   },
   {
    "article": "inside-our-ox-bile-complex-a-digestive-deep-dive",
    "article_title": "Inside Our Ox Bile Complex: A Digestive Deep Dive",
    "was": "ox-bile-complex",
-   "collection": "health-beauty"
+   "redirect_to": "/collections/health-beauty",
+   "why": "supplement or skincare product; none are sold"
   },
   {
    "article": "why-your-collagen-creamer-matters-inside-the-science",
    "article_title": "Why Your Collagen Creamer Matters: Inside the Science",
    "was": "grass-fed-collagen-creamer-vanilla",
-   "collection": "beauty-anti-ageing"
+   "redirect_to": "/collections/beauty-anti-ageing",
+   "why": "supplement or skincare product; none are sold"
   },
   {
    "article": "inside-nad-the-cellular-energy-coenzyme-your-body-craves",
    "article_title": "Inside NAD+: The Cellular Energy Coenzyme Your Body Craves",
    "was": "nad",
-   "collection": "health-beauty"
+   "redirect_to": "/collections/health-beauty",
+   "why": "supplement or skincare product; none are sold"
   },
   {
    "article": "inside-the-products-scalp-science-for-hair-growth",
    "article_title": "Inside the Products: Scalp Science for Hair Growth",
    "was": "hair-oil-for-scalp-health-and-hair-growth",
-   "collection": "beauty-anti-ageing"
+   "redirect_to": "/collections/beauty-anti-ageing",
+   "why": "supplement or skincare product; none are sold"
   },
   {
    "article": "inside-the-keto-bhb-supplement-what-s-really-in-the-bottle",
    "article_title": "Inside the Keto BHB Supplement: What’s Really in the Bottle?",
    "was": "keto-bhb",
-   "collection": "home-fitness"
+   "redirect_to": "/collections/home-fitness",
+   "why": "supplement or skincare product; none are sold"
   },
   {
    "article": "inside-diet-drops-ultra-science-backed-weight-support",
    "article_title": "Inside Diet Drops Ultra: Science-Backed Weight Support",
    "was": "diet-drops-ultra-1-oz",
-   "collection": "home-fitness"
+   "redirect_to": "/collections/home-fitness",
+   "why": "supplement or skincare product; none are sold"
   },
   {
    "article": "fermented-mushroom-blend-inside-our-premium-formula",
    "article_title": "Fermented Mushroom Blend: Inside Our Premium Formula",
    "was": "fermented-mushroom-blend",
-   "collection": "health-beauty"
+   "redirect_to": "/collections/health-beauty",
+   "why": "supplement or skincare product; none are sold"
   },
   {
    "article": "inside-our-creatine-monohydrate-what-makes-it-work",
    "article_title": "Inside Our Creatine Monohydrate: What Makes It Work",
    "was": "creatine-monohydrate",
-   "collection": "home-fitness"
+   "redirect_to": "/collections/home-fitness",
+   "why": "supplement or skincare product; none are sold"
   },
   {
    "article": "the-science-behind-creatine-monohydrate-what-s-inside-the-product",
    "article_title": "The Science Behind Creatine Monohydrate: What’s Inside the Product",
    "was": "creatine-monohydrate",
-   "collection": "home-fitness"
+   "redirect_to": "/collections/home-fitness",
+   "why": "supplement or skincare product; none are sold"
   },
   {
    "article": "peptide-hair-growth-serum-science-behind-thicker-hair",
    "article_title": "Peptide Hair Growth Serum: Science Behind Thicker Hair",
    "was": "peptide-hair-growth-serum-1",
-   "collection": "beauty-anti-ageing"
+   "redirect_to": "/collections/beauty-anti-ageing",
+   "why": "supplement or skincare product; none are sold"
   },
   {
    "article": "keto-bhb-your-natural-energy-boost-without-the-crash",
    "article_title": "Keto BHB: Your Natural Energy Boost Without the Crash",
    "was": "keto-bhb-advanced-ketogenic-support-for-energy-fat-burn",
-   "collection": "home-fitness"
+   "redirect_to": "/collections/home-fitness",
+   "why": "supplement or skincare product; none are sold"
   },
   {
    "article": "unlock-steady-energy-with-keto-bhb-a-science-backed-guide",
    "article_title": "Unlock Steady Energy with Keto BHB: A Science-Backed Guide",
    "was": "keto-bhb-advanced-ketogenic-support-for-energy-fat-burn",
-   "collection": "home-fitness"
+   "redirect_to": "/collections/home-fitness",
+   "why": "supplement or skincare product; none are sold"
   },
   {
    "article": "smooth-keto-energy-bhb-supplements-for-focus-fat-burn",
    "article_title": "Smooth Keto Energy: BHB Supplements for Focus & Fat Burn",
    "was": "keto-bhb-advanced-ketogenic-support-for-energy-fat-burn",
-   "collection": "home-fitness"
+   "redirect_to": "/collections/home-fitness",
+   "why": "supplement or skincare product; none are sold"
   },
   {
    "article": "boost-energy-naturally-with-advanced-keto-bhb-support",
    "article_title": "Boost Energy Naturally with Advanced Keto BHB Support",
    "was": "keto-bhb-advanced-ketogenic-support-for-energy-fat-burn",
-   "collection": "home-fitness"
+   "redirect_to": "/collections/home-fitness",
+   "why": "supplement or skincare product; none are sold"
   },
   {
    "article": "keto-bhb-unlock-steady-energy-without-the-crash-1",
    "article_title": "Keto BHB: Unlock Steady Energy Without the Crash",
    "was": "keto-bhb-advanced-ketogenic-support-for-energy-fat-burn",
-   "collection": "home-fitness"
+   "redirect_to": "/collections/home-fitness",
+   "why": "supplement or skincare product; none are sold"
   },
   {
    "article": "unlock-ketosis-bhb-support-for-steady-energy-focus",
    "article_title": "Unlock Ketosis: BHB Support for Steady Energy & Focus",
    "was": "keto-bhb-advanced-ketogenic-support-for-energy-fat-burn",
-   "collection": "home-fitness"
+   "redirect_to": "/collections/home-fitness",
+   "why": "supplement or skincare product; none are sold"
   },
   {
    "article": "keto-bhb-unlock-steady-energy-without-the-crash",
    "article_title": "Keto BHB: Unlock Steady Energy Without the Crash",
    "was": "keto-bhb-advanced-ketogenic-support-for-energy-fat-burn",
-   "collection": "home-fitness"
+   "redirect_to": "/collections/home-fitness",
+   "why": "supplement or skincare product; none are sold"
+  },
+  {
+   "article": "inside-the-products-bone-conduction-headphones-explained",
+   "article_title": "Inside the Products: Bone Conduction Headphones Explained",
+   "was": "b8-true-bone-conduction-earphones-bluetooth-5-3-sports-wireless-headphones-ear-hook-ipx5-waterproof-headset-for-running-driving",
+   "redirect_to": "/products/bluetooth-sleep-headband",
+   "why": "audio product; a sleep headband is not a like-for-like replacement"
+  },
+  {
+   "article": "sound-serenity-the-x8-pro-speaker-for-wellness",
+   "article_title": "Sound & Serenity: The X8 Pro Speaker for Wellness",
+   "was": "ortizan-bluetooth-speakers-40w-enhanced-bass-portable-outdoor-wireless-speaker-30hrs-ip7-waterproof-shower-speaker-bluetooth-5-3",
+   "redirect_to": "/products/bluetooth-sleep-headband",
+   "why": "audio product; a sleep headband is not a like-for-like replacement"
+  },
+  {
+   "article": "inside-the-products-w-king-d9-1-speaker-for-wellness",
+   "article_title": "Inside the Products: W-KING D9-1 Speaker for Wellness",
+   "was": "w-king-d9-1-portable-loud-bluetooth-speakers-w-subwoofer-60w-100w-peak-ipx6-waterproof-outdoor-music-box-deep-bass-tf-aux-eq",
+   "redirect_to": "/products/bluetooth-sleep-headband",
+   "why": "audio product; a sleep headband is not a like-for-like replacement"
   }
  ],
  "left_alone": [

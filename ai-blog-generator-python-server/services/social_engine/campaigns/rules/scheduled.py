@@ -261,6 +261,7 @@ class BlogSmartQRule(CampaignRule):
 
         config: BlogSmartQConfig = rctx.config  # type: ignore[assignment]
         articles = await shopify_client.fetch_store_articles(rctx.sctx.store_config, limit_per_blog=50)
+        articles = [a for a in articles if a.published_at]   # Shopify also lists hidden articles
         if config.blog_handles:
             articles = [a for a in articles if a.blog_handle in set(config.blog_handles)]
         articles.sort(key=lambda a: a.published_at or "", reverse=True)

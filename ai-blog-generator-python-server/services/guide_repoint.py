@@ -91,6 +91,14 @@ async def remember(store_id: str, mapping: dict[str, str]) -> dict[str, str]:
     return current
 
 
+async def forget(store_id: str, paths: list[str]) -> None:
+    """Drop articles from the stored mapping (they were unpublished)."""
+    current = await repoints(store_id)
+    for path in paths:
+        current.pop(path.lower(), None)
+    await observability.set_state(_STATE_KEY.format(store_id), current)
+
+
 async def repoints(store_id: str) -> dict[str, str]:
     value = await observability.get_state(_STATE_KEY.format(store_id))
     return dict(value) if isinstance(value, dict) else {}

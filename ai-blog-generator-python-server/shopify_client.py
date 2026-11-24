@@ -931,6 +931,76 @@ async def update_article_body_html(
     return str((data.get("article") or {}).get("body_html") or "")
 
 
+async def set_article_published(
+    store: StoreConfig,
+    blog_id: int,
+    article_id: int,
+    published: bool,
+    published_at: str = "",
+) -> str:
+    """Show or hide one article on the storefront. Returns the publication time Shopify stored ('' when hidden)."""
+    url = f"{_base_url(store)}/blogs/{int(blog_id)}/articles/{int(article_id)}.json"
+    token = await _get_token(store)
+    article: dict = {"id": int(article_id), "published": bool(published)}
+    if published and published_at:
+        article["published_at"] = published_at   # keep the original date when an article is shown again
+    async with httpx.AsyncClient(timeout=60) as client:
+        data = await _put(client, url, token, {"article": article})
+    return str((data.get("article") or {}).get("published_at") or "")
+
+
+async def find_url_redirect(store: StoreConfig, path: str) -> Optional[dict]:
+    """The storefront redirect from exactly `path`, as {id, path, target}, or None."""
+    data = await graphql_request(
+        store,
+        "query($q: String!) { urlRedirects(first: 25, query: $q) { nodes { id path target } } }",
+        {"q": f'path:"{path}"'},
+    )
+    wanted = path.rstrip("/").lower()
+    for node in (data.get("urlRedirects") or {}).get("nodes") or []:
+        if str(node.get("path") or "").rstrip("/").lower() == wanted:
+            return node
+    return None
+
+
+async def create_url_redirect(store: StoreConfig, path: str, target: str) -> dict:
+    """Redirect a storefront path that no longer has a page. Shopify only applies it once `path` is gone."""
+    data = await graphql_request(
+        store,
+        "mutation($r: UrlRedirectInput!) { urlRedirectCreate(urlRedirect: $r) { "
+        "urlRedirect { id path target } userErrors { field message } } }",
+        {"r": {"path": path, "target": target}},
+    )
+    result = data.get("urlRedirectCreate") or {}
+    if result.get("userErrors") or not result.get("urlRedirect"):
+        raise ShopifyError(f"Shopify did not create the redirect from {path}: {json.dumps(result.get('userErrors'))[:300]}")
+    return result["urlRedirect"]
+
+
+async def update_url_redirect(store: StoreConfig, redirect_id: str, target: str) -> dict:
+    data = await graphql_request(
+        store,
+        "mutation($id: ID!, $r: UrlRedirectInput!) { urlRedirectUpdate(id: $id, urlRedirect: $r) { "
+        "urlRedirect { id path target } userErrors { field message } } }",
+        {"id": redirect_id, "r": {"target": target}},
+    )
+    result = data.get("urlRedirectUpdate") or {}
+    if result.get("userErrors") or not result.get("urlRedirect"):
+        raise ShopifyError(f"Shopify did not update redirect {redirect_id}: {json.dumps(result.get('userErrors'))[:300]}")
+    return result["urlRedirect"]
+
+
+async def delete_url_redirect(store: StoreConfig, redirect_id: str) -> None:
+    data = await graphql_request(
+        store,
+        "mutation($id: ID!) { urlRedirectDelete(id: $id) { deletedUrlRedirectId userErrors { message } } }",
+        {"id": redirect_id},
+    )
+    errors = (data.get("urlRedirectDelete") or {}).get("userErrors")
+    if errors:
+        raise ShopifyError(f"Shopify did not delete redirect {redirect_id}: {json.dumps(errors)[:300]}")
+
+
 def _build_article_html(
     content: str,
     image_urls: list[str],
