@@ -63,7 +63,7 @@ PROTECT = [
 EXCLUDE = [
     ".git/", ".runtime/", ".venv/", "__pycache__/", ".pytest_cache/", ".ruff_cache/", ".DS_Store",
     "*.pyc", "*.bak", "node_modules/", ".react-router/", "postiz-api-access.txt", "*-api-access.txt",
-    ".claude/", ".cursor/", ".gemini/",
+    ".claude/", ".cursor/", ".gemini/", "/graphify-out/",
     "/task-agent/",  # runs from the checkout as its own service (com.joebains.task-agent)
     "/docs/emails.md",  # Joe's private mailbox notes (gitignored, has passwords): never copied anywhere
 ]
