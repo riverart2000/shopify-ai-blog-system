@@ -12,6 +12,7 @@ import aiosqlite
 import shopify_client
 from config import StoreConfig
 from db.base import get_db_path
+from services import guide_repoint
 
 
 ProgressCallback = Callable[[str, str, int, int], None]
@@ -339,6 +340,11 @@ async def reconcile_product_blogs(
     claimed_article_ids = {article.id for article_list in claims_by_product.values() for article in article_list}
     orphans = []
     for article in articles:
+        # Hidden articles sit behind a redirect; repointed ones lead to a listed product or a collection.
+        if not article.published_at or (
+            guide_repoint.is_repointed(article.body_html) and _article_cta_handles(article.body_html) <= product_handles
+        ):
+            continue
         claims = article_claims.get(article.id, set())
         if article.id not in claimed_article_ids or any(handle not in product_handles for handle in claims):
             orphans.append(

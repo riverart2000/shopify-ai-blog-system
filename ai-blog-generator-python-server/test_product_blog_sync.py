@@ -189,3 +189,23 @@ async def test_reconcile_reports_duplicate_article_claims_without_repair(monkeyp
     assert "2 articles claim this product" in result["products"][0]["issues"][0]
     assert result["counts"]["duplicate"] == 1
 
+
+
+@pytest.mark.asyncio
+async def test_orphans_skip_hidden_and_repointed_articles(monkeypatch) -> None:
+    note = '<p data-guide-repoint="true"><em>No longer listed.</em></p>'
+    hidden = _article(1, "hidden", "Hidden", "<p>Old guide.</p>", "Summary")
+    hidden.published_at = None
+    to_product = _article(2, "to-product", "To Product", note + '<a href="/products/product-a">Shop Product A</a>', "S")
+    to_collection = _article(3, "to-collection", "To Collection", note + '<a href="/collections/yoga">Shop the Yoga collection</a>', "S")
+    replacement_gone = _article(4, "gone", "Gone", note + '<a href="/products/removed">Shop Removed</a>', "S")
+    products = [{"id": "gid://shopify/Product/101", "legacyResourceId": "101", "title": "Product A",
+                 "handle": "product-a", "descriptionHtml": "", "guideTitle": None, "guideUrl": None, "guideExcerpt": None}]
+
+    async def fake_load_sources(_store, _blog_handle):
+        return products, [hidden, to_product, to_collection, replacement_gone], {}
+
+    monkeypatch.setattr(product_blog_sync, "_load_sources", fake_load_sources)
+    result = await product_blog_sync.reconcile_product_blogs(_store(), repair=False)
+
+    assert [o["article_title"] for o in result["orphans"]] == ["Gone"]

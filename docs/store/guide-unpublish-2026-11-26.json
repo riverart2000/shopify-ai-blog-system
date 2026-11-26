@@ -1,0 +1,300 @@
+{
+ "blog": "inside-the-products",
+ "note": "Older articles with no current product guide role, hidden on 26 November 2026. Each address redirects to the current guide for the same product, or for the closest product on sale. 90 days of Google data before: 0 clicks, 3 impressions across all of them. Undo with scripts/unpublish_guides.py --restore <backup>.",
+ "unpublish": [
+  {
+   "article": "unlock-the-potential-of-home-fitness-using-contoured-foam-resistance-thigh-trainer-for-yoga-meditation-and-personal-development",
+   "article_title": "Unlock the Potential of Home Fitness: Using Contoured Foam Resistance Thigh Trainer for Yoga Meditation and Personal Development",
+   "was": "fitness-leg-clamp-inner-equipment-trainer-accessories-yoga-womens-home-slim-thighs-god-tool-training-beauty-tightening-pelvic",
+   "redirect_to": "/blogs/inside-the-products/inside-the-products-the-thigh-trainers-quiet-power",
+   "why": "older duplicate; the product has a newer guide"
+  },
+  {
+   "article": "handmade-yoga-pose-sculpture-a-unique-addition-to-your-meditation-space-for-personal-development-and-biohacking-experience",
+   "article_title": "Handmade Yoga Pose Sculpture: A Unique Addition to Your Meditation Space for Personal Development and Biohacking Experience",
+   "was": "handmade-suar-wood-yoga-pose-sculpture",
+   "redirect_to": "/blogs/inside-the-products/why-a-handmade-wooden-yoga-sculpture-belongs-in-your-space",
+   "why": "older duplicate; the product has a newer guide"
+  },
+  {
+   "article": "enhancing-meditation-and-home-fitness-discover-the-benefits-of-a-stainless-steel-whistle-pendant-for-personal-development-and-biohacking",
+   "article_title": "Enhancing Meditation and Home Fitness Discover the Benefits of a Stainless Steel Whistle Pendant for Personal Development and Biohacking",
+   "was": "stainless-steel-whistle-pendant",
+   "redirect_to": "/blogs/inside-the-products/inside-the-stainless-steel-whistle-pendant-a-closer-look",
+   "why": "older duplicate; the product has a newer guide"
+  },
+  {
+   "article": "unlock-home-fitness-potential-enhance-yoga-and-meditation-with-adjustable-soft-shell-toe-separator-for-personal-care-and-biohacking",
+   "article_title": "Unlock Home Fitness Potential: Enhance Yoga and Meditation with Adjustable Soft-Shell Toe Separator for Personal Care and Biohacking",
+   "was": "adjustable-soft-shell-toe-separator",
+   "redirect_to": "/blogs/inside-the-products/inside-the-adjustable-soft-shell-toe-separator-a-closer-look",
+   "why": "older duplicate; the product has a newer guide"
+  },
+  {
+   "article": "unlock-your-inner-zen-how-a-foldable-eva-travel-yoga-mat-enhances-personal-care-home-fitness-and-meditation-for-effective-personal-development-and-biohacking",
+   "article_title": "Unlock Your Inner Zen: How a Foldable EVA Travel Yoga Mat Enhances Personal Care Home Fitness and Meditation for Effective Personal Development and Biohacking",
+   "was": "10-4-7-3cm-color-meditation-cards-36-monochrome-watercolour-cards-perfect-medium-for-a-journey-of-self-discovery",
+   "redirect_to": "/blogs/inside-the-products/foldable-yoga-mats-why-they-re-a-game-changer-for-travel",
+   "why": "older article for a product no longer sold; redirected to the guide for the closest product on sale"
+  },
+  {
+   "article": "transform-your-space-embracing-yoga-and-personal-development-with-chakra-canvas-wall-art",
+   "article_title": "Transform Your Space: Embracing Yoga and Personal Development with Chakra Canvas Wall Art",
+   "was": "colorful-chakra-wall-tapestry-yoga-meditation-wall-hanging-for-bedroom-home-decor-black-wall-art-decor-with-spiritual-energy",
+   "redirect_to": "/blogs/inside-the-products/chakra-tapestry-transform-your-meditation-space",
+   "why": "older duplicate; the product has a newer guide"
+  },
+  {
+   "article": "personal-transformations-in-motion-explore-the-benefits-of-adjustable-ankle-straps-for-yoga-and-home-fitness",
+   "article_title": "Personal Transformations in Motion Explore the Benefits of Adjustable Ankle Straps for Yoga and Home Fitness",
+   "was": "ankle-straps-resistance-bands-set-fitness-workout-exercise-equipment-ankle-weight-yoga-elastic-fitness-band-for-gym-man-woman",
+   "redirect_to": "/blogs/inside-the-products/ankle-straps-inside-the-product-that-unlocks-your-lower-body",
+   "why": "older duplicate; the product has a newer guide"
+  },
+  {
+   "article": "achieve-unparalleled-flexibility-with-the-adjustable-soft-shell-toe-separator-enhance-your-yoga-and-personal-development-at-home",
+   "article_title": "Achieve Unparalleled Flexibility with the Adjustable Soft-Shell Toe Separator: Enhance Your Yoga and Personal Development at Home",
+   "was": "adjustable-soft-shell-toe-separator",
+   "redirect_to": "/blogs/inside-the-products/inside-the-adjustable-soft-shell-toe-separator-a-closer-look",
+   "why": "older duplicate; the product has a newer guide"
+  },
+  {
+   "article": "monochrome-watercolour-meditation-cards-infusing-yoga-and-personal-care-into-home-fitness",
+   "article_title": "Monochrome Watercolour Meditation Cards: Infusing Yoga and Personal Care into Home Fitness",
+   "was": "10-4-7-3cm-color-meditation-cards-36-monochrome-watercolour-cards-perfect-medium-for-a-journey-of-self-discovery",
+   "redirect_to": "/blogs/inside-the-products/monochrome-meditation-cards-a-quiet-path-to-focus",
+   "why": "older duplicate; the product has a newer guide"
+  },
+  {
+   "article": "unveil-inner-peace-the-handcrafted-brass-singing-bowls-role-in-yoga-and-personal-development",
+   "article_title": "Unveil Inner Peace: The Handcrafted Brass Singing Bowl's Role in Yoga and Personal Development",
+   "was": "10-4-7-3cm-color-meditation-cards-36-monochrome-watercolour-cards-perfect-medium-for-a-journey-of-self-discovery",
+   "redirect_to": "/blogs/inside-the-products/the-quiet-power-of-a-singing-bowl-a-sound-ritual",
+   "why": "older article for a product no longer sold; redirected to the guide for the closest product on sale"
+  },
+  {
+   "article": "defining-your-fitness-space-with-the-essential-4mm-anti-slip-mat-elevating-yoga-meditation-and-personal-development-h2-embrace-home-fitness-as-personal-care-h3-mastering-biohacking-techniques-for-a-holistic-practice",
+   "article_title": "Defining Your Fitness Space with the Essential 4mm Anti-Slip Mat: Elevating Yoga Meditation and Personal Development H2: Embrace Home Fitness as Personal Care H3: Mastering Biohacking Techniques for a Holistic Practice",
+   "was": "4mm-thick-eva-yoga-mats-anti-slip-sport-fitness-mat-blanket-for-exercise-yoga-and-pilates-gymnastics-mat-fitness-equipment",
+   "redirect_to": "/blogs/inside-the-products/why-4mm-matters-choosing-the-right-yoga-mat-thickness",
+   "why": "older duplicate; the product has a newer guide"
+  },
+  {
+   "article": "blue-chalcedony-beaded-meditation-bracelet-a-gateway-to-personal-development-through-yoga-and-home-fitness-h2-unleashing-the-powers-of-meditation-for-personal-care-h3-understanding-the-intersection-of-biohacking-and-yoga-for-holistic-well-being",
+   "article_title": "Blue Chalcedony Beaded Meditation Bracelet: A Gateway to Personal Development through Yoga and Home Fitness H2: Unleashing the Powers of Meditation for Personal Care H3: Understanding the Intersection of Biohacking and Yoga for Holistic Well-being",
+   "was": "6-8-10-12mm-natural-blue-chalcedony-jasper-jade-bracelets-classic-men-women-buddha-bracelets-minimalist-yoga-meditation-jewelry",
+   "redirect_to": "/blogs/inside-the-products/inside-the-blue-chalcedony-beaded-meditation-bracelet",
+   "why": "older duplicate; the product has a newer guide"
+  },
+  {
+   "article": "harness-the-power-of-the-contoured-foam-resistance-thigh-trainer-to-transform-your-yoga-and-home-fitness-journey-h2-uniting-yoga-with-personal-care-for-enhanced-wellbeing-h3-exploring-personal-development-through-meditation-and-biohacking",
+   "article_title": "Transform Your Fitness Journey with the Contoured Foam Resistance Thigh Trainer",
+   "was": "fitness-leg-clamp-inner-equipment-trainer-accessories-yoga-womens-home-slim-thighs-god-tool-training-beauty-tightening-pelvic",
+   "redirect_to": "/blogs/inside-the-products/inside-the-products-the-thigh-trainers-quiet-power",
+   "why": "older duplicate; the product has a newer guide"
+  },
+  {
+   "article": "elevate-your-personal-development-with-the-pvc-foldable-bath-tub-integrate-yoga-and-biohacking-into-your-personal-care-routine",
+   "article_title": "Elevate Your Personal Development with the PVC Foldable Bath Tub: Integrate Yoga and Biohacking into Your Personal Care Routine",
+   "was": "foldable-bath-tub-adults",
+   "redirect_to": "/blogs/inside-the-products/inside-the-pvc-foldable-bath-tub-portable-soaking-at-home",
+   "why": "older duplicate; the product has a newer guide"
+  },
+  {
+   "article": "hot-gel-bead-facial-mask-elevate-your-yoga-and-home-meditation-routine-h2-integrating-personal-care-into-yoga-h3-biohacking-for-personal-development-and-home-fitness",
+   "article_title": "Revitalize Your Yoga with Hot Gel Bead Facial Masks for Meditation Bliss",
+   "was": "ice-mask-gel-bead-ice-bag-facial-mask-facial-fatigue-relief-cold-and-hot-mask-facial-mask-companion",
+   "redirect_to": "/blogs/inside-the-products/hot-cold-gel-bead-facial-mask-a-simple-ritual-for-tired-skin",
+   "why": "older duplicate; the product has a newer guide"
+  },
+  {
+   "article": "discover-the-benefits-of-the-silver-manual-foot-roller-elevate-yoga-personal-care-and-home-fitness-with-innovative-biohacking-techniques",
+   "article_title": "Elevate Your Yoga Practice with the Silver Manual Foot Roller: Benefits & Biohacking",
+   "was": "foot-roller-yoga-massage-ball-plantar-fascia-roller-muscle-relaxation-care-plastic-manual-foot-massager",
+   "redirect_to": "/blogs/inside-the-products/inside-the-compact-wooden-foot-roller-a-simple-tool-for-tired-feet",
+   "why": "older article for a product no longer sold; redirected to the guide for the closest product on sale"
+  },
+  {
+   "article": "elevate-your-mental-and-physical-wellbeing-embrace-the-power-of-a-4-mm-eva-yoga-pilates-mat-for-home-fitness-and-personal-development-experience-h2-how-yoga-enhances-personal-care-and-home-fitness-h3-the-benefits-of-integrating-meditation-and-bi",
+   "article_title": "Transform Your Wellbeing with a 4 mm EVA Yoga & Pilates Mat for Home Fitness",
+   "was": "4mm-eva-yoga-pilates-mat",
+   "redirect_to": "/blogs/inside-the-products/why-4mm-matters-choosing-the-right-yoga-mat-thickness",
+   "why": "older article for a product no longer sold; redirected to the guide for the closest product on sale"
+  },
+  {
+   "article": "enhance-your-yoga-journey-with-the-4-mm-eva-mat-a-deep-dive-into-personal-care-and-home-fitness-h2-the-comfort-revolution-in-yoga-practice-h3-the-synergy-of-personal-development-and-biohacking-with-meditation",
+   "article_title": "Elevate Your Yoga Experience: Discover the Benefits of the 4mm EVA Mat",
+   "was": "yoga-mat-anti-skid-sports-fitness-eva-comfort-foam-4mm-thick-yoga-mat-for-exercise-yoga-and-pilates-gymnastics-mat",
+   "redirect_to": "/blogs/inside-the-products/inside-the-products-what-to-expect-from-a-4mm-eva-yoga-mat",
+   "why": "older duplicate; the product has a newer guide"
+  },
+  {
+   "article": "yoga-mats-redefined-find-balance-in-personal-care-through-home-fitness-and-meditation-with-a-4-mm-anti-slip-surface",
+   "article_title": "Yoga Mats Redefined: Find Balance in Personal Care through Home Fitness and Meditation with a 4 mm Anti-Slip Surface",
+   "was": "yoga-mat-anti-skid-sports-fitness-eva-comfort-foam-4mm-thick-yoga-mat-for-exercise-yoga-and-pilates-gymnastics-mat",
+   "redirect_to": "/blogs/inside-the-products/inside-the-products-what-to-expect-from-a-4mm-eva-yoga-mat",
+   "why": "older duplicate; the product has a newer guide"
+  },
+  {
+   "article": "embrace-harmony-harnessing-the-power-of-black-obsidian-for-yoga-and-personal-development",
+   "article_title": "Embrace Harmony: Harnessing the Power of Black Obsidian for Yoga and Personal Development",
+   "was": "nature-onyx-bracelet-with-stone-for-men-natural-stone-shiny-black-obisidian-handmade-bracelet-yoga-meditation-jewelry",
+   "redirect_to": "/blogs/inside-the-products/inside-the-products-the-quiet-power-of-black-obsidian",
+   "why": "older duplicate; the product has a newer guide"
+  },
+  {
+   "article": "seven-chakra-natural-stone-beaded-bracelet-discovering-its-role-in-yoga-personal-care-and-home-fitness",
+   "article_title": "Seven Chakra Natural Stone Beaded Bracelet: Discovering Its Role in Yoga Personal Care and Home Fitness",
+   "was": "",
+   "redirect_to": "/blogs/inside-the-products/seven-chakra-bracelet-inside-the-natural-stone-beads",
+   "why": "older duplicate; the product has a newer guide"
+  },
+  {
+   "article": "blue-chalcedony-beaded-meditation-bracelet-elevate-your-yoga-and-personal-development-style",
+   "article_title": "Blue Chalcedony Beaded Meditation Bracelet: Elevate Your Yoga and Personal Development Style",
+   "was": "6-8-10-12mm-natural-blue-chalcedony-jasper-jade-bracelets-classic-men-women-buddha-bracelets-minimalist-yoga-meditation-jewelry",
+   "redirect_to": "/blogs/inside-the-products/inside-the-blue-chalcedony-beaded-meditation-bracelet",
+   "why": "older duplicate; the product has a newer guide"
+  },
+  {
+   "article": "unlock-new-pathways-to-wellness-integrate-the-compact-suede-acupressure-mat-pillow-into-your-yoga-and-personal-development-routine",
+   "article_title": "Unlock New Pathways to Wellness: Integrate the Compact Suede Acupressure Mat & Pillow into Your Yoga and Personal Development Routine",
+   "was": "back-pain-pad-small-massage-pad-square-pad-multifunctional-home-travel-yoga-pad-deep-massage-for-body-position-decompression",
+   "redirect_to": "/blogs/inside-the-products/inside-the-acupressure-mat-how-spikes-help-you-switch-off",
+   "why": "older article for a product no longer sold; redirected to the guide for the closest product on sale"
+  },
+  {
+   "article": "rejuvenate-soothing-facial-fatigue-with-the-ice-mask-elevate-personal-care-yoga-and-home-fitness-with-biohacking-techniques",
+   "article_title": "Rejuvenate Soothing Facial Fatigue with the Ice Mask: Elevate Personal Care Yoga and Home Fitness with Biohacking Techniques",
+   "was": "ice-mask-gel-bead-ice-bag-facial-mask-facial-fatigue-relief-cold-and-hot-mask-facial-mask-companion",
+   "redirect_to": "/blogs/inside-the-products/hot-cold-gel-bead-facial-mask-a-simple-ritual-for-tired-skin",
+   "why": "older duplicate; the product has a newer guide"
+  },
+  {
+   "article": "plunge-into-personal-development-discover-the-benefits-of-an-insulated-ice-bath-for-yoga-and-home-fitness",
+   "article_title": "Plunge into Personal Development Discover the Benefits of an Insulated Ice Bath for Yoga and Home Fitness",
+   "was": "1pc-insulated-ice-bath-cold-plunge-tub-no-inflation-install-needed-shower-compatible-for-indoor-outdoor-use",
+   "redirect_to": "/blogs/inside-the-products/inside-the-pvc-foldable-bath-tub-portable-soaking-at-home",
+   "why": "older article for a product no longer sold; redirected to the guide for the closest product on sale"
+  },
+  {
+   "article": "elevate-your-yoga-journey-with-the-foldable-eva-travel-mat",
+   "article_title": "Elevate Your Yoga Journey with the Foldable EVA Travel Mat",
+   "was": "foldable-yoga-mat-eco-friendly-eva-folding-travel-fitness-exercise-mat-3mm-4mm-6mm-thicknesses-for-yoga-pilates-floor-workouts",
+   "redirect_to": "/blogs/inside-the-products/foldable-yoga-mats-why-they-re-a-game-changer-for-travel",
+   "why": "older duplicate; the product has a newer guide"
+  },
+  {
+   "article": "boost-your-yoga-practice-unpacking-the-benefits-of-high-density-foam-yoga-blocks-for-personal-care-and-home-fitness",
+   "article_title": "Boost Your Yoga Practice: Unpacking the Benefits of High-Density Foam Yoga Blocks for Personal Care and Home Fitness",
+   "was": "set-of-2-yoga-blocks-made-from-high-density-foam-lightweight-supportive-and-odor-free-essential-yoga-gear-for-women-gym",
+   "redirect_to": "/blogs/inside-the-products/foam-yoga-blocks-a-closer-look-at-this-supportive-prop",
+   "why": "older article for a product no longer sold; redirected to the guide for the closest product on sale"
+  },
+  {
+   "article": "harness-spiritual-and-physical-well-being-embrace-yoga-and-personal-development-with-a-seven-chakra-natural-stone-beaded-bracelet",
+   "article_title": "Harness Spiritual and Physical Well-being: Embrace Yoga and Personal Development with a Seven Chakra Natural Stone Beaded Bracelet",
+   "was": "classic-7-chakra-beads-bracelet-natural-stone-yoga-meditation-reiki-healing-balance-relieve-anxiety-bracelets-bangles-gift",
+   "redirect_to": "/blogs/inside-the-products/seven-chakra-bracelet-inside-the-natural-stone-beads",
+   "why": "older duplicate; the product has a newer guide"
+  },
+  {
+   "article": "experience-a-tranquil-foot-soak-elevate-your-yoga-personal-care-and-home-fitness-with-a-portable-folding-basin",
+   "article_title": "Experience a Tranquil Foot Soak: Elevate Your Yoga Personal Care and Home Fitness with a Portable Folding Basin",
+   "was": "foldable-portable-folding-foot-soak-bath-tub-with-heat-preservation-multifunctional-deep-basin-foot-spa-bucket-massagem",
+   "redirect_to": "/blogs/inside-the-products/inside-the-collapsible-foot-bath-a-deep-dive-into-warmth-and-comfort",
+   "why": "older article for a product no longer sold; redirected to the guide for the closest product on sale"
+  },
+  {
+   "article": "unlock-your-inner-strength-with-the-contoured-foam-resistance-thigh-trainer-perfecting-yoga-home-fitness-and-personal-care-h2-enhancing-flexibility-and-strength-through-yoga-and-home-fitness-h3-harnessing-meditation-and-biohacking-for-personal-dev",
+   "article_title": "Unlock Your Inner Strength with the Contoured Foam Resistance Thigh Trainer: Perfecting Yoga Home Fitness and Personal Care H2: Enhancing Flexibility and Strength Through Yoga and Home Fitness H3: Harnessing Meditation and Biohacking for Personal Dev",
+   "was": "fitness-leg-clamp-inner-equipment-trainer-accessories-yoga-womens-home-slim-thighs-god-tool-training-beauty-tightening-pelvic",
+   "redirect_to": "/blogs/inside-the-products/inside-the-products-the-thigh-trainers-quiet-power",
+   "why": "older duplicate; the product has a newer guide"
+  },
+  {
+   "article": "maximise-home-fitness-through-personal-development-utilising-the-precision-push-up-board-system-for-yoga-and-meditation-infused-strength-training-h2-a-holistic-approach-to-strength-h3-combining-biohacking-techniques-with-push-up-routines",
+   "article_title": "Maximise Home Fitness Through Personal Development: Utilising the Precision Push-Up Board System for Yoga and Meditation-Infused Strength Training H2: A Holistic Approach to Strength H3: Combining Biohacking Techniques with Push-Up Routines",
+   "was": "push-up-board-set-portable-multifunctional-push-up-bar-foldable-fitness-equipment-for-chest-abdomen-arms-back-training",
+   "redirect_to": "/blogs/inside-the-products/precision-push-up-board-master-multi-angle-training",
+   "why": "older article for a product no longer sold; redirected to the guide for the closest product on sale"
+  },
+  {
+   "article": "enhance-your-well-being-with-a-3d-contoured-sleep-mask-for-improved-sleep-yoga-and-personal-development",
+   "article_title": "Enhance Your Well-Being with a 3D Contoured Sleep Mask for Improved Sleep Yoga and Personal Development",
+   "was": "3d-contoured-sleep-mask-100-light-blocking-eye-mask-ultra-soft-skin-friendly-material-breathable-eye-cover-for-rest-travel-yoga",
+   "redirect_to": "/blogs/inside-the-products/inside-the-3d-sleep-mask-design-comfort-and-light-control",
+   "why": "older article for a product no longer sold; redirected to the guide for the closest product on sale"
+  },
+  {
+   "article": "four-level-resistance-bands-unveiled-embracing-yoga-and-home-fitness-for-personal-development",
+   "article_title": "Four-Level Resistance Bands Unveiled Embracing Yoga and Home Fitness for Personal Development",
+   "was": "1pc-4-level-resistance-bands-with-handles-for-home-workouts-and-strength-training-perfect-for-yoga-pilates-and-fitness-equipm",
+   "redirect_to": "/blogs/inside-the-products/inside-the-products-resistance-bands-with-handles",
+   "why": "older duplicate; the product has a newer guide"
+  },
+  {
+   "article": "precision-oral-care-and-personal-development-with-the-sonic-oral-care-wand",
+   "article_title": "Precision Oral Care and Personal Development with the Sonic Oral Care Wand",
+   "was": "electric-dental-scaler-with-teeth-brush-head-calculus-tartar-remover-vibration-teeth-plaque-cleaner-oral-care-improve-odor",
+   "redirect_to": "/blogs/inside-the-products/inside-the-sarmocare-s100-sonic-toothbrush-review",
+   "why": "older article for a product no longer sold; redirected to the guide for the closest product on sale"
+  },
+  {
+   "article": "radiate-confidence-master-the-power-of-the-portable-16-led-blue-light-smile-accelerator",
+   "article_title": "Radiate Confidence: Master the Power of the Portable 16-LED Blue Light Smile Accelerator",
+   "was": "teeth-whitening-accelerator-smart-led-blue-light-portable-usb-iphone-android-charging-device-teeth-whitener-light-gum-tray",
+   "redirect_to": "/blogs/inside-the-products/inside-the-products-led-smile-accelerators-explained",
+   "why": "older article for a product no longer sold; redirected to the guide for the closest product on sale"
+  },
+  {
+   "article": "elevate-your-home-fitness-routine-with-ankle-resistance-straps",
+   "article_title": "Elevate Your Home Fitness Routine with Ankle Resistance Straps",
+   "was": "ankle-straps-resistance-bands-set-fitness-workout-exercise-equipment-ankle-weight-yoga-elastic-fitness-band-for-gym-man-woman",
+   "redirect_to": "/blogs/inside-the-products/ankle-straps-inside-the-product-that-unlocks-your-lower-body",
+   "why": "older duplicate; the product has a newer guide"
+  },
+  {
+   "article": "the-versatility-of-soft-colourway-yoga-mats-elevate-your-home-fitness-meditation-and-personal-development",
+   "article_title": "The Versatility of Soft Colourway Yoga Mats: Elevate Your Home Fitness Meditation and Personal Development",
+   "was": "1pc-4mm-thick-eva-yoga-mats-anti-slip-sport-fitness-mat-blanket-for-exercise-yoga-and-pilates-gymnastics-mat-fitness-equipment",
+   "redirect_to": "/blogs/inside-the-products/why-4mm-matters-choosing-the-right-yoga-mat-thickness",
+   "why": "older article for a product no longer sold; redirected to the guide for the closest product on sale"
+  },
+  {
+   "article": "exploring-the-impact-of-high-density-foam-yoga-blocks-on-personal-care-and-home-fitness",
+   "article_title": "Exploring the Impact of High-Density Foam Yoga Blocks on Personal Care and Home Fitness",
+   "was": "set-of-2-yoga-blocks-made-from-high-density-foam-lightweight-supportive-and-odor-free-essential-yoga-gear-for-women-gym",
+   "redirect_to": "/blogs/inside-the-products/foam-yoga-blocks-a-closer-look-at-this-supportive-prop",
+   "why": "older article for a product no longer sold; redirected to the guide for the closest product on sale"
+  },
+  {
+   "article": "illuminate-your-smile-with-blue-light-biohacking-enhance-your-yoga-meditation-and-personal-development-at-home",
+   "article_title": "Illuminate Your Smile with Blue Light Biohacking: Enhance Your Yoga Meditation and Personal Development at Home",
+   "was": "teeth-whitening-accelerator-smart-led-blue-light-portable-usb-iphone-android-charging-device-teeth-whitener-light-gum-tray",
+   "redirect_to": "/blogs/inside-the-products/inside-the-products-led-smile-accelerators-explained",
+   "why": "older article for a product no longer sold; redirected to the guide for the closest product on sale"
+  },
+  {
+   "article": "revitalise-your-energy-flow-with-a-seven-chakra-natural-stone-bracelet-integrate-yoga-and-meditation-into-your-everyday-personal-development-journey",
+   "article_title": "Revitalise Your Energy Flow with a Seven Chakra Natural Stone Bracelet: Integrate Yoga and Meditation into Your Everyday Personal Development Journey",
+   "was": "classic-7-chakra-beads-bracelet-natural-stone-yoga-meditation-reiki-healing-balance-relieve-anxiety-bracelets-bangles-gift",
+   "redirect_to": "/blogs/inside-the-products/seven-chakra-bracelet-inside-the-natural-stone-beads",
+   "why": "older duplicate; the product has a newer guide"
+  },
+  {
+   "article": "silver-manual-foot-roller-revolutionise-your-yoga-and-home-fitness-routine",
+   "article_title": "Silver Manual Foot Roller: Revolutionise Your Yoga and Home Fitness Routine",
+   "was": "foot-roller-yoga-massage-ball-plantar-fascia-roller-muscle-relaxation-care-plastic-manual-foot-massager",
+   "redirect_to": "/blogs/inside-the-products/inside-the-compact-wooden-foot-roller-a-simple-tool-for-tired-feet",
+   "why": "older article for a product no longer sold; redirected to the guide for the closest product on sale"
+  },
+  {
+   "article": "silver-manual-foot-roller-the-secret-to-elevating-your-yoga-and-personal-care-routine",
+   "article_title": "Silver Manual Foot Roller: The Secret to Elevating Your Yoga and Personal Care Routine",
+   "was": "foot-roller-yoga-massage-ball-plantar-fascia-roller-muscle-relaxation-care-plastic-manual-foot-massager",
+   "redirect_to": "/blogs/inside-the-products/inside-the-compact-wooden-foot-roller-a-simple-tool-for-tired-feet",
+   "why": "older article for a product no longer sold; redirected to the guide for the closest product on sale"
+  }
+ ]
+}

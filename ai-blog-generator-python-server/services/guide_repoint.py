@@ -83,6 +83,11 @@ def repoint_html(body: str, *, old_handles: set[str], new_url: str, new_title: s
     return f"{body.rstrip()}\n{note}{cta}", changed
 
 
+def is_repointed(body: str) -> bool:
+    """True when `repoint_html` has already pointed this article at a replacement."""
+    return _NOTE_ATTR in (body or "")
+
+
 async def remember(store_id: str, mapping: dict[str, str]) -> dict[str, str]:
     """Add article path → replacement product handle to the stored mapping and return all of it."""
     current = await repoints(store_id)
