@@ -79,6 +79,31 @@ def _make_app_config() -> AppConfig:
     )
 
 
+_TEA_PARAGRAPH = (
+    "Start with the leaf grade and the harvest date printed on the pack. "
+    "Whole leaves usually brew a softer cup than fine dust in paper bags. "
+    "Try each tea at the water temperature the grower suggests. "
+    "Green tea tastes bitter when the water is too hot. "
+    "Black tea needs a full boil and a few minutes to open up. "
+    "Keep notes on what you liked so the next order is easier.\n\n"
+)
+# A draft that passes every quality check, so tests of the happy path are not blocked by the gate.
+READY_TEA_DRAFT = {
+    "title": "How To Choose A Loose Leaf Tea For Everyday Drinking",
+    "summary": "A practical guide to choosing loose leaf tea: what to read on the pack, how to brew it well, "
+               "and how to find a cup you enjoy every day.",
+    "content": (
+        "## What To Look For In Everyday Tea\n\n" + _TEA_PARAGRAPH * 3
+        + "## How To Brew It Well\n\n"
+        + "- Use fresh, cold water for every pot.\n- Warm the cup first.\n- Taste before adding milk.\n\n"
+        + _TEA_PARAGRAPH * 3
+        + "## Frequently Asked Questions\n\n" + _TEA_PARAGRAPH * 3
+        + "## Ready To Find Your Next Tea\n\n" + _TEA_PARAGRAPH * 3
+        + "Browse the full collection and shop now."
+    ),
+}
+
+
 def _make_store(store_id: str = "store-test", name: str = "Test Store") -> dict:
     return {
         "id": store_id,
@@ -2658,22 +2683,7 @@ class TestPublishService:
         sid = "pub-s1"
         await db.upsert_store(_make_store(sid))
 
-        fake_blog_data = {
-            "title": "How To Choose The Best Everyday Product For Your Needs",
-            "summary": "A practical guide that helps shoppers compare options, understand tradeoffs, and decide which product is the best fit before they visit the store.",
-            "content": (
-                "## What Makes This Product Useful\n\n"
-                + ("useful buying advice " * 120)
-                + "\n\n## How To Choose The Right Option\n\n"
-                + ("practical shopper guidance " * 120)
-                + "\n\n## Why It Fits Real Customer Needs\n\n"
-                + ("specific store-focused examples " * 120)
-                + "\n\n## Ready To Browse The Full Range\n\n"
-                + ("shop now for the best fit " * 80)
-                + "\n\nBrowse the full collection and shop now."
-            ),
-            "keywords": ["k1"], "hashtags": ["#h1"],
-        }
+        fake_blog_data = {**READY_TEA_DRAFT, "keywords": ["k1"], "hashtags": ["#h1"]}
         fake_publish_result = MagicMock()
         fake_publish_result.article_id = "art-123"
         fake_publish_result.article_url = "https://store.com/blog/1"
@@ -2697,7 +2707,7 @@ class TestPublishService:
         # Verify the log was written to DB
         rows = await db.get_recent_generations(store_id=sid, limit=5)
         assert len(rows) == 1
-        assert rows[0]["title"] == "How To Choose The Best Everyday Product For Your Needs"
+        assert rows[0]["title"] == READY_TEA_DRAFT["title"]
         assert rows[0]["status"] == "published"
 
     async def test_run_pipeline_unknown_store_raises(self, tmp_db):
@@ -2934,23 +2944,7 @@ class TestQualityService:
     async def test_evaluate_draft_ready(self):
         from services.quality_service import evaluate_draft
 
-        content = (
-            "## What Makes This Product Useful\n\n"
-            + ("useful buying advice " * 120)
-            + "\n\n## How To Choose The Right Option\n\n"
-            + ("practical shopper guidance " * 120)
-            + "\n\n## Why It Fits Real Customer Needs\n\n"
-            + ("specific store-focused examples " * 120)
-            + "\n\n## Ready To Browse The Full Range\n\n"
-            + ("shop now for the best fit " * 80)
-            + "\n\nBrowse the full collection and shop now."
-        )
-        report = evaluate_draft(
-            title="How To Choose The Best Everyday Product For Your Needs",
-            summary="A practical guide that helps shoppers compare options, understand tradeoffs, and decide which product is the best fit before they visit the store.",
-            content=content,
-            image_count=1,
-        )
+        report = evaluate_draft(**READY_TEA_DRAFT, image_count=1)
 
         assert report.score >= 80
         assert report.publish_blocked is False
