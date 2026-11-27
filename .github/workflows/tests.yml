@@ -1,0 +1,37 @@
+name: Tests
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  python-server:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: ai-blog-generator-python-server
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+          cache: pip
+          cache-dependency-path: ai-blog-generator-python-server/requirements.txt
+      - run: pip install -r requirements.txt pytest pytest-asyncio
+      - run: python -m pytest -q
+
+  shopify-app:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: ai-blog-generator-app
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: ai-blog-generator-app/package-lock.json
+      - run: npm ci
+      - run: npm run typecheck

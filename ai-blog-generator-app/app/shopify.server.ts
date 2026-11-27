@@ -14,6 +14,7 @@ const shopify = shopifyApp({
   scopes: process.env.SCOPES?.split(","),
   appUrl: process.env.SHOPIFY_REACT_APP_URL || "",
   authPathPrefix: "/auth",
+  // @ts-expect-error shortcut: session-storage-prisma 8 is typed against shopify-api 12, the app uses 13 (same code at runtime); bump it to ^9.0.1 once the M5's node_modules can be refreshed.
   sessionStorage: new PrismaSessionStorage(prisma),
   distribution: AppDistribution.AppStore,
   future: {

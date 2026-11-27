@@ -26,6 +26,7 @@ dist/
 *.sqlite3
 ai-blog-generator-python-server/data/
 ai-blog-generator-python-server/logs/
+/logs/
 ai-blog-generator-python-server/run/
 
 # ── Node / React ─────────────────────────────────────────────────────────────
