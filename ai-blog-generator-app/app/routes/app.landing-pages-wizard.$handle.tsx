@@ -1,6 +1,6 @@
-import React, { useState, useEffect } from "react";
+import { useState, useEffect } from "react";
 import type { ActionFunctionArgs, LoaderFunctionArgs } from "react-router";
-import { useLoaderData, useNavigate, useParams, useSubmit, useActionData, useNavigation } from "react-router";
+import { useLoaderData, useNavigate, useSubmit, useActionData, useNavigation } from "react-router";
 import { authenticate } from "../shopify.server";
 import { loadShopifyStudioContext, requireShopifySession } from "../lib/blog-studio.server";
 import {
@@ -11,6 +11,56 @@ import {
 
 const BACKEND_URL = process.env.AI_BLOG_BACKEND_URL || "http://127.0.0.1:4000";
 const BACKEND_KEY = process.env.AI_BLOG_BACKEND_API_KEY || process.env.BLOG_GENERATOR_API_KEY || "";
+
+// Shapes of the backend's landing-page JSON, as far as this page reads them.
+type Credit = { can_start?: boolean; available_display?: string; minimum_display?: string; message?: string };
+type GenerationJob = {
+  id: string;
+  status: string;
+  progress?: number;
+  stage?: string;
+  message?: string;
+  error_type?: string;
+  error_message?: string;
+  timeline?: { at?: string; progress?: number; stage?: string; message?: string }[];
+};
+type Concept = { concept: string; image_prompt?: string; social_text?: string };
+type LandingPageData = {
+  persona?: { name?: string; age?: number | string; sex?: string; race?: string; ethnicity?: string; rationale?: string };
+  generation_diagnostics?: { status?: string; message?: string; requested_generator?: string; model?: string; completed_by?: string };
+  assets?: { preview_url?: string }[];
+  concepts?: Concept[];
+};
+type VideoScript = {
+  duration_seconds?: number;
+  speech_warning?: string;
+  spoken_script?: string;
+  video_prompt?: string;
+  scenes?: { start_second?: number; end_second?: number; visual_action?: string; camera?: string; on_screen_text?: string; speech?: string; voiceover?: string }[];
+};
+type SocialVideo = { script?: VideoScript; posting_text?: string; status?: string; approved?: boolean; last_error?: string; video_file?: string; preview_url?: string };
+type SocialItem = { concept: string; text: string; image_file?: string; preview_url?: string; video?: SocialVideo };
+type PublishResult = {
+  page?: { action?: string; url?: string };
+  rss?: {
+    action?: string;
+    entry_count: number;
+    replaced_count: number;
+    feed_url?: string;
+    entries?: { guid: string; title?: string; concept?: string; image_url?: string; video_url?: string }[];
+  };
+};
+type ActionResult = {
+  ok: boolean;
+  intent?: string;
+  error?: string;
+  concept?: string;
+  credit?: Credit | null;
+  job?: GenerationJob;
+  data?: LandingPageData;
+  socialItems?: SocialItem[] | null;
+  publishResult?: PublishResult;
+};
 
 async function backendFetch(path: string, opts: RequestInit = {}) {
   const res = await fetch(`${BACKEND_URL}${path}`, {
@@ -237,12 +287,13 @@ export const action = async ({ request, params }: ActionFunctionArgs) => {
     }
 
     return { ok: false, error: "Unknown intent" };
-  } catch (err: any) {
+  } catch (err) {
+    const message = err instanceof Error ? err.message : String(err);
     if (intent === "create_video_script" && submittedConcept) {
       const fetchRes = await backendFetch(`/api/landing-pages/social/${handle}`).catch(() => null);
       return {
         ok: false,
-        error: err.message,
+        error: message,
         intent,
         concept: submittedConcept,
         socialItems: fetchRes?.items
@@ -250,7 +301,7 @@ export const action = async ({ request, params }: ActionFunctionArgs) => {
           : null,
       };
     }
-    return { ok: false, error: err.message, intent, concept: submittedConcept };
+    return { ok: false, error: message, intent, concept: submittedConcept };
   }
 };
 
@@ -261,13 +312,13 @@ export default function LandingPageWizard() {
   const actionData = useActionData<typeof action>();
   const navigation = useNavigation();
   
-  const [data, setData] = useState<any>(initialData);
+  const [data, setData] = useState<LandingPageData | null>(initialData);
   const [step, setStep] = useState(initialPublishResult ? 4 : initialData ? 2 : 1);
   const [error, setError] = useState<string | null>(null);
-  const [socialItems, setSocialItems] = useState<any[] | null>(null);
-  const [publishResult, setPublishResult] = useState<any>(initialPublishResult);
-  const [credit, setCredit] = useState<any>(initialCredit);
-  const [generationJob, setGenerationJob] = useState<any>(null);
+  const [socialItems, setSocialItems] = useState<SocialItem[] | null>(null);
+  const [publishResult, setPublishResult] = useState<PublishResult | null>(initialPublishResult);
+  const [credit, setCredit] = useState<Credit | null>(initialCredit);
+  const [generationJob, setGenerationJob] = useState<GenerationJob | null>(null);
 
   const isSubmitting = navigation.state !== "idle";
 
@@ -280,13 +331,13 @@ export default function LandingPageWizard() {
 
   useEffect(() => {
     if (actionData) {
-      const result: any = actionData;
+      const result = actionData as ActionResult;
       if (result.credit) setCredit(result.credit);
       if (result.ok) {
         if (result.intent === "generate_prompts") {
-          setGenerationJob(result.job);
+          setGenerationJob(result.job ?? null);
         } else if (result.intent === "poll_generation") {
-          setGenerationJob(result.job);
+          setGenerationJob(result.job ?? null);
           if (result.job?.status === "succeeded" && result.data) {
             setData(result.data);
             setStep(2);
@@ -295,18 +346,18 @@ export default function LandingPageWizard() {
             setError(result.job.message || result.job.error_message || "Generation failed.");
           }
         } else if (result.intent === "save_edits") {
-          setData(result.data);
+          setData(result.data ?? null);
         } else if (["generate_social", "fetch_social", "create_video_script", "generate_video", "approve_video"].includes(result.intent || "")) {
           if (result.socialItems) {
             setSocialItems(result.socialItems);
           }
           setStep(3);
         } else if (result.intent === "publish") {
-          setPublishResult(result.publishResult);
+          setPublishResult(result.publishResult ?? null);
           setStep(4);
         }
       } else {
-        setError(result.error);
+        setError(result.error ?? null);
         if (result.socialItems) {
           setSocialItems(result.socialItems);
           setStep(3);
@@ -368,13 +419,13 @@ export default function LandingPageWizard() {
     submit({ intent: "create_video_script", concept }, { method: "post" });
   };
 
-  const updateLocalVideo = (concept: string, updater: (video: any) => any) => {
+  const updateLocalVideo = (concept: string, updater: (video: SocialVideo) => SocialVideo) => {
     setSocialItems((items) => items?.map((item) =>
       item.concept === concept ? { ...item, video: updater(item.video || {}) } : item
     ) || null);
   };
 
-  const handleVideoScriptChange = (concept: string, field: string, value: any) => {
+  const handleVideoScriptChange = (concept: string, field: "spoken_script" | "video_prompt", value: string) => {
     updateLocalVideo(concept, (video) => ({
       ...video,
       script: { ...(video.script || {}), [field]: value },
@@ -386,7 +437,7 @@ export default function LandingPageWizard() {
     updateLocalVideo(concept, (video) => ({ ...video, posting_text: value }));
   };
 
-  const handleSaveVideo = (item: any) => {
+  const handleSaveVideo = (item: SocialItem) => {
     if (!item.video) return;
     submit({
       intent: "update_video",
@@ -398,7 +449,7 @@ export default function LandingPageWizard() {
     }, { method: "post", navigate: false });
   };
 
-  const handleGenerateVideo = (item: any) => {
+  const handleGenerateVideo = (item: SocialItem) => {
     if (!item.video?.script) return;
     setError(null);
     submit({
@@ -411,7 +462,7 @@ export default function LandingPageWizard() {
     }, { method: "post" });
   };
 
-  const handleApproveVideo = (item: any) => {
+  const handleApproveVideo = (item: SocialItem) => {
     setError(null);
     submit({
       intent: "approve_video",
@@ -436,10 +487,10 @@ export default function LandingPageWizard() {
     submit({ intent: "publish" }, { method: "post" });
   };
 
-  const handleConceptTextChange = (idx: number, field: string, value: string) => {
-    const newData = { ...data };
-    newData.concepts[idx][field] = value;
-    setData(newData);
+  const handleConceptTextChange = (idx: number, field: "image_prompt" | "social_text", value: string) => {
+    if (!data?.concepts) return;
+    data.concepts[idx][field] = value;
+    setData({ ...data });
   };
 
   const isGenerationActive = Boolean(
@@ -536,7 +587,7 @@ export default function LandingPageWizard() {
               <details style={{ marginTop: "12px" }}>
                 <summary style={{ cursor: "pointer", fontWeight: 600 }}>Detailed progress log</summary>
                 <div style={{ marginTop: "8px", display: "flex", flexDirection: "column", gap: "6px" }}>
-                  {generationJob.timeline.map((entry: any, index: number) => (
+                  {generationJob.timeline.map((entry, index) => (
                     <div key={`${entry.at}-${index}`} style={{ fontSize: "0.84rem" }}>
                       <strong>{entry.progress}% · {entry.stage}</strong> — {entry.message}
                     </div>
@@ -587,7 +638,7 @@ export default function LandingPageWizard() {
           </div>
 
           <div style={{ display: "flex", gap: "20px", marginBottom: "20px", overflowX: "auto" }}>
-            {data.assets?.map((asset: any, idx: number) => (
+            {data.assets?.map((asset, idx) => (
               <div key={idx} style={{ flex: "0 0 auto", width: "150px" }}>
                 <img 
                   src={asset.preview_url}
@@ -599,19 +650,19 @@ export default function LandingPageWizard() {
           </div>
 
           <div style={{ display: "flex", flexDirection: "column", gap: "20px" }}>
-            {data.concepts?.map((c: any, idx: number) => (
+            {data.concepts?.map((c, idx) => (
               <div key={idx} style={{ padding: "16px", border: "1px solid #e1e3e5", borderRadius: "8px", background: "#fcfcfc" }}>
                 <h3 style={{ margin: "0 0 10px 0", fontSize: "1.1rem" }}>{c.concept}</h3>
                 
-                <label style={{ display: "block", marginBottom: "5px", fontWeight: "bold", fontSize: "0.85rem" }}>Image Prompt (for AI generation)</label>
-                <textarea 
+                <label htmlFor={`concept-${idx}-image-prompt`} style={{ display: "block", marginBottom: "5px", fontWeight: "bold", fontSize: "0.85rem" }}>Image Prompt (for AI generation)</label>
+                <textarea id={`concept-${idx}-image-prompt`}
                   value={c.image_prompt || ""} 
                   onChange={(e) => handleConceptTextChange(idx, "image_prompt", e.target.value)}
                   style={{ width: "100%", height: "80px", marginBottom: "15px", padding: "8px", borderRadius: "4px", border: "1px solid #ccc" }}
                 />
 
-                <label style={{ display: "block", marginBottom: "5px", fontWeight: "bold", fontSize: "0.85rem" }}>Social Post Text</label>
-                <textarea 
+                <label htmlFor={`concept-${idx}-social-text`} style={{ display: "block", marginBottom: "5px", fontWeight: "bold", fontSize: "0.85rem" }}>Social Post Text</label>
+                <textarea id={`concept-${idx}-social-text`}
                   value={c.social_text || ""} 
                   onChange={(e) => handleConceptTextChange(idx, "social_text", e.target.value)}
                   style={{ width: "100%", height: "80px", marginBottom: "15px", padding: "8px", borderRadius: "4px", border: "1px solid #ccc" }}
@@ -621,8 +672,8 @@ export default function LandingPageWizard() {
           </div>
 
           <div style={{ marginTop: "20px" }}>
-            <label style={{ display: "block", marginBottom: "5px", fontWeight: "bold", fontSize: "0.85rem" }}>Raw JSON (Advanced)</label>
-            <textarea 
+            <label htmlFor="landing-page-raw-json" style={{ display: "block", marginBottom: "5px", fontWeight: "bold", fontSize: "0.85rem" }}>Raw JSON (Advanced)</label>
+            <textarea id="landing-page-raw-json"
               value={JSON.stringify(data, null, 2)} 
               onChange={(e) => {
                 try {
@@ -699,8 +750,9 @@ export default function LandingPageWizard() {
                         </div>
                       </div>
                       <div style={{ flex: "1 1 320px" }}>
-                        <label style={{ display: "block", marginBottom: "5px", fontWeight: "bold", fontSize: "0.85rem", color: "#202223" }}>Final Social Text</label>
+                        <label htmlFor={`social-${idx}-text`} style={{ display: "block", marginBottom: "5px", fontWeight: "bold", fontSize: "0.85rem", color: "#202223" }}>Final Social Text</label>
                         <textarea
+                          id={`social-${idx}-text`}
                           value={item.text}
                           onChange={(e) => handleUpdateSocialText(item.concept, e.target.value)}
                           style={{ width: "100%", height: "250px", padding: "12px", borderRadius: "8px", border: "1px solid #ccc", fontSize: "0.95rem", lineHeight: "1.4" }}
@@ -734,6 +786,7 @@ export default function LandingPageWizard() {
 
                         {item.video.preview_url && (
                           <div style={{ maxWidth: "360px", marginBottom: "16px" }}>
+                            {/* eslint-disable-next-line jsx-a11y/media-has-caption -- generated videos have no caption file; the spoken script is shown in full below */}
                             <video controls playsInline preload="metadata" poster={item.preview_url} src={item.video.preview_url} style={{ display: "block", width: "100%", maxHeight: "640px", background: "#000", borderRadius: "10px" }} />
                             <a href={item.video.preview_url} download={item.video.video_file} style={{ display: "inline-block", marginTop: "8px", color: "#005bd3" }}>Download video</a>
                           </div>
@@ -742,8 +795,9 @@ export default function LandingPageWizard() {
                         {script && (
                           <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(280px, 1fr))", gap: "14px" }}>
                             <div style={{ gridColumn: "1 / -1" }}>
-                              <label style={{ display: "block", marginBottom: "5px", fontWeight: 700, fontSize: "0.85rem" }}>Exact Spoken Script for Lip-Sync</label>
+                              <label htmlFor={`social-${idx}-spoken-script`} style={{ display: "block", marginBottom: "5px", fontWeight: 700, fontSize: "0.85rem" }}>Exact Spoken Script for Lip-Sync</label>
                               <textarea
+                                id={`social-${idx}-spoken-script`}
                                 value={script.spoken_script || ""}
                                 onChange={(e) => handleVideoScriptChange(item.concept, "spoken_script", e.target.value)}
                                 onBlur={() => handleSaveVideo(item)}
@@ -754,8 +808,9 @@ export default function LandingPageWizard() {
                               </div>
                             </div>
                             <div>
-                              <label style={{ display: "block", marginBottom: "5px", fontWeight: 700, fontSize: "0.85rem" }}>Detailed UGC Video Prompt</label>
+                              <label htmlFor={`social-${idx}-video-prompt`} style={{ display: "block", marginBottom: "5px", fontWeight: 700, fontSize: "0.85rem" }}>Detailed UGC Video Prompt</label>
                               <textarea
+                                id={`social-${idx}-video-prompt`}
                                 value={script.video_prompt || ""}
                                 onChange={(e) => handleVideoScriptChange(item.concept, "video_prompt", e.target.value)}
                                 onBlur={() => handleSaveVideo(item)}
@@ -763,9 +818,9 @@ export default function LandingPageWizard() {
                               />
                             </div>
                             <div>
-                              <label style={{ display: "block", marginBottom: "5px", fontWeight: 700, fontSize: "0.85rem" }}>Shot-by-shot Script</label>
+                              <div style={{ display: "block", marginBottom: "5px", fontWeight: 700, fontSize: "0.85rem" }}>Shot-by-shot Script</div>
                               <div style={{ minHeight: "230px", padding: "11px", borderRadius: "8px", border: "1px solid #ccc", background: "#fff", fontSize: "0.85rem", lineHeight: 1.45 }}>
-                                {(script.scenes || []).map((scene: any, sceneIndex: number) => (
+                                {(script.scenes || []).map((scene, sceneIndex) => (
                                   <div key={sceneIndex} style={{ marginBottom: "12px" }}>
                                     <strong>{scene.start_second}–{scene.end_second}s</strong>: {scene.visual_action}
                                     {scene.camera && <div><strong>Camera:</strong> {scene.camera}</div>}
@@ -776,8 +831,9 @@ export default function LandingPageWizard() {
                               </div>
                             </div>
                             <div style={{ gridColumn: "1 / -1" }}>
-                              <label style={{ display: "block", marginBottom: "5px", fontWeight: 700, fontSize: "0.85rem" }}>Video Posting Text</label>
+                              <label htmlFor={`social-${idx}-posting-text`} style={{ display: "block", marginBottom: "5px", fontWeight: 700, fontSize: "0.85rem" }}>Video Posting Text</label>
                               <textarea
+                                id={`social-${idx}-posting-text`}
                                 value={item.video.posting_text || ""}
                                 onChange={(e) => handleVideoPostingTextChange(item.concept, e.target.value)}
                                 onBlur={() => handleSaveVideo(item)}
@@ -864,12 +920,13 @@ export default function LandingPageWizard() {
                 {publishResult.rss.feed_url}
               </a>
               <div style={{ display: "flex", flexDirection: "column", gap: "12px", marginTop: "16px" }}>
-                {publishResult.rss.entries?.map((entry: any) => (
+                {publishResult.rss.entries?.map((entry) => (
                   <div key={entry.guid} style={{ display: "flex", gap: "14px", padding: "12px", background: "#f6f6f7", borderRadius: "8px" }}>
                     {entry.image_url && (
                       <img src={entry.image_url} alt={entry.concept} style={{ width: "90px", height: "90px", objectFit: "cover", borderRadius: "6px" }} />
                     )}
                     {entry.video_url && (
+                      // eslint-disable-next-line jsx-a11y/media-has-caption -- thumbnail of a generated video, which has no caption file
                       <video controls playsInline preload="metadata" src={entry.video_url} style={{ width: "90px", height: "140px", objectFit: "cover", borderRadius: "6px", background: "#000" }} />
                     )}
                     <div style={{ minWidth: 0 }}>

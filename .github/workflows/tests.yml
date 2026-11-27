@@ -35,3 +35,4 @@ jobs:
           cache-dependency-path: ai-blog-generator-app/package-lock.json
       - run: npm ci
       - run: npm run typecheck
+      - run: npm run lint

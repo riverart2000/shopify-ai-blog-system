@@ -411,7 +411,7 @@ function escapeHtml(value: string) {
     .replace(/&/g, "&amp;")
     .replace(/</g, "&lt;")
     .replace(/>/g, "&gt;")
-    .replace(/\"/g, "&quot;")
+    .replace(/"/g, "&quot;")
     .replace(/'/g, "&#39;");
 }
 
@@ -918,7 +918,7 @@ export async function publishDraftToShopify(
     const available = context.blogs.map((entry) => entry.handle).join(", ");
     throw new Error(
       available
-        ? `Shopify blog handle \"${blogHandle}\" was not found. Available handles: ${available}`
+        ? `Shopify blog handle "${blogHandle}" was not found. Available handles: ${available}`
         : "No Shopify blogs were returned for this store.",
     );
   }

@@ -244,7 +244,7 @@ export function SettingsSections({ settings, providers, fallbackModels, collecti
               </Field>
               <Field label="Second-opinion reviewer" help="Asked only when Gemma rejects a post on its wording. If it finds nothing blocking, the post goes out.">
                 <select value={draft.verify_model_id} onChange={(event) => update({ verify_model_id: event.target.value })}>
-                  <option value="">None (Gemma's verdict stands)</option>
+                  <option value="">None (Gemma&apos;s verdict stands)</option>
                   {fallbackModels.filter((model) => (model.model_type ?? "text") === "text").map((model) => <option key={model.id} value={model.id}>{model.name} ({model.provider}{model.model_name ? ` · ${model.model_name}` : ""})</option>)}
                 </select>
               </Field>

@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useMemo } from "react";
+import { useState, useEffect, useMemo } from "react";
 import type { LoaderFunctionArgs } from "react-router";
 import { useLoaderData } from "react-router";
 import { useAppBridge } from "@shopify/app-bridge-react";
@@ -369,9 +369,9 @@ export default function ProductBlogsPage() {
               warnings: poll.warnings,
             },
           }));
-        } catch (pollErr: any) {
+        } catch (pollErr) {
           // Keep trying if temporary status error, unless failed status reported
-          const msg = pollErr.message || pollErr;
+          const msg = pollErr instanceof Error ? pollErr.message : pollErr;
           if (typeof msg === "string" && msg.includes("failed")) {
             throw pollErr;
           }
@@ -379,8 +379,8 @@ export default function ProductBlogsPage() {
       }
 
       throw new Error("Generation timed out on the backend (took > 5 minutes)");
-    } catch (err: any) {
-      const errMsg = err.message || "Unknown error";
+    } catch (err) {
+      const errMsg = (err instanceof Error && err.message) || "Unknown error";
       setProductStatuses(prev => ({
         ...prev,
         [p.id]: { ...prev[p.id], status: "failed", error: errMsg }
@@ -427,8 +427,8 @@ export default function ProductBlogsPage() {
       } else {
         throw new Error(resData.error || "Failed to check description");
       }
-    } catch (err: any) {
-      const errMsg = err.message || "Unknown error";
+    } catch (err) {
+      const errMsg = (err instanceof Error && err.message) || "Unknown error";
       setLogs(prev => [...prev, `[Failed] Description check for "${p.title}": ${errMsg}`]);
       return false;
     }

@@ -1,4 +1,3 @@
-import React, { useState, useEffect } from "react";
 import type { LoaderFunctionArgs } from "react-router";
 import { useLoaderData, useNavigate } from "react-router";
 import { authenticate } from "../shopify.server";
@@ -46,7 +45,7 @@ export const loader = async ({ request }: LoaderFunctionArgs) => {
     backendConfigured: !!BACKEND_KEY,
     products,
     storefrontDomain,
-    generatedData: (landingPagesData?.products || []) as any[],
+    generatedData: (landingPagesData?.products || []) as { handle: string; concepts_generated?: number; landing_page?: { url?: string } }[],
   };
 };
 

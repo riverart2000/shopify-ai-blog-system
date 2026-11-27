@@ -6,10 +6,6 @@ type ShopifySessionInfo = {
   accessToken: string;
 };
 
-function asTrimmedString(value: unknown) {
-  return typeof value === "string" ? value.trim() : "";
-}
-
 function getExtensionForMimeType(mimeType: string) {
   if (mimeType === "image/png") return "png";
   if (mimeType === "image/webp") return "webp";

@@ -67,7 +67,7 @@ export default function App() {
         </h1>
         <p className={styles.subheading}>
           Publish high-quality, SEO-ready blog content automatically — powered
-          by the world's best large language models, connected directly to your
+          by the world&apos;s best large language models, connected directly to your
           Shopify store.
         </p>
 

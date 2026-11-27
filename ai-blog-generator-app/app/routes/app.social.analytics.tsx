@@ -137,7 +137,7 @@ function StoreResultsSection({ store, tz, contentTypes }: { store: StoreResults;
               </table>
             </div>
           </div>
-        ) : <p className="sa-muted">No visit has arrived through a post's own link in this period.</p>}
+        ) : <p className="sa-muted">No visit has arrived through a post&apos;s own link in this period.</p>}
         {removed.length ? (
           <div className="sa-stack-sm">
             <h3>Guide articles whose product is no longer on sale</h3>

@@ -360,7 +360,7 @@ function checkPillStyle(s: string): React.CSSProperties {
   return { background: "rgba(239,68,68,0.14)", color: "#dc2626" };
 }
 
-function QualityPanel({ qr, onRecheck, onLlmReview, recheckState, llmReview, llmReviewState, models, formRef }: {
+function QualityPanel({ qr, onRecheck, onLlmReview, recheckState, llmReview, llmReviewState, models }: {
   qr: QualityReport;
   onRecheck: () => void;
   onLlmReview: (modelId: string) => void;
@@ -368,7 +368,6 @@ function QualityPanel({ qr, onRecheck, onLlmReview, recheckState, llmReview, llm
   llmReview: LlmReview | null;
   llmReviewState: "idle" | "loading";
   models: { id: string; name: string; provider: string }[];
-  formRef: React.RefObject<HTMLFormElement | null>;
 }) {
   const [llmModelId, setLlmModelId] = useState("");
   const bs = verdictBadgeStyle(qr.verdict);
@@ -554,7 +553,6 @@ function PreviewStep({ draft, models, onBack }: { draft: DraftData; models: { id
           llmReview={llmReview}
           llmReviewState={llmReviewState}
           models={models}
-          formRef={formRef}
         />
         {recheckStatus && <div style={{ fontSize: "0.78rem", color: "#6b7280", marginTop: "8px" }}>{recheckStatus}</div>}
       </s-section>
@@ -566,7 +564,7 @@ function PreviewStep({ draft, models, onBack }: { draft: DraftData; models: { id
             {draft.image_urls.map((url, i) => (
               <label key={i} style={{ cursor: "pointer", border: `2px solid ${selectedImage === i ? "#111827" : "#e5e7eb"}`, borderRadius: "12px", overflow: "hidden", display: "block" }}>
                 <input type="radio" name="_img_preview" value={i} checked={selectedImage === i} onChange={() => setSelectedImage(i)} style={{ display: "none" }} />
-                <img src={url} alt={`Image ${i + 1}`} style={{ width: "240px", height: "160px", objectFit: "cover", display: "block" }} />
+                <img src={url} alt={`Option ${i + 1}`} style={{ width: "240px", height: "160px", objectFit: "cover", display: "block" }} />
                 <div style={{ padding: "5px 10px", fontSize: "0.75rem", textAlign: "center", background: selectedImage === i ? "#111827" : "#f9fafb", color: selectedImage === i ? "white" : "#374151", fontWeight: selectedImage === i ? 700 : 400 }}>
                   {selectedImage === i ? "Selected ✓" : `Image ${i + 1} — ${draft.image_types[i] || ""}`}
                 </div>

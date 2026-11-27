@@ -74,6 +74,10 @@ module.exports = {
         "plugin:import/recommended",
         "plugin:import/typescript",
       ],
+      rules: {
+        // `({ secret: _drop, ...rest }) => rest` is how keys are left out of an object.
+        "@typescript-eslint/no-unused-vars": ["error", { ignoreRestSiblings: true }],
+      },
     },
 
     // Node
