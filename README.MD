@@ -355,14 +355,14 @@ Python server:
 
 ```bash
 cd ai-blog-generator-python-server
-/usr/local/bin/python3 -m pytest test_features.py -q --tb=short
+../.venv/bin/python -m pytest test_features.py -q --tb=short
 ```
 
 Scheduler:
 
 ```bash
 cd ai-blog-generator-python-server
-/usr/local/bin/python3 scheduler.py
+../.venv/bin/python scheduler.py
 ```
 
 Shopify app typecheck:
