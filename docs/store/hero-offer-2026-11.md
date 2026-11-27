@@ -1,6 +1,6 @@
 # Hero offers, coaching and workshops — build notes (2 November 2026)
 
-**Update 27 November 2026: the three kits are live without the videos; see section 11.** three kits with a value stack, a named guarantee, digital bonuses and a founder call; a coaching and workshops line; a lead magnet with email capture; upsells; and the WELCOME10 replacement. Everything is **unpublished**: a duplicate theme, draft products, a draft page. Nothing a customer can see has changed. Owner approves copy, records the videos, then publishes with the steps in section 9.
+**Update 27 November 2026: the three kits are live without the videos; see section 11.** Hormozi-style offers for Bio Luxe Lab: three kits with a value stack, a named guarantee, digital bonuses and a founder call; a coaching and workshops line; a lead magnet with email capture; upsells; and the WELCOME10 replacement. Everything is **unpublished**: a duplicate theme, draft products, a draft page. Nothing a customer can see has changed. Owner approves copy, records the videos, then publishes with the steps in section 9.
 
 Companion files
 - `docs/store/founder-video-briefs-2026-11.md`: the ten video briefs (FV-01 to FV-10).
