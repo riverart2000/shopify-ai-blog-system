@@ -1,6 +1,6 @@
 # Hero offers, coaching and workshops — build notes (2 November 2026)
 
-Hormozi-style offers for Bio Luxe Lab: three kits with a value stack, a named guarantee, digital bonuses and a founder call; a coaching and workshops line; a lead magnet with email capture; upsells; and the WELCOME10 replacement. Everything is **unpublished**: a duplicate theme, draft products, a draft page. Nothing a customer can see has changed. Owner approves copy, records the videos, then publishes with the steps in section 9.
+**Update 27 November 2026: the three kits are live without the videos; see section 11.** three kits with a value stack, a named guarantee, digital bonuses and a founder call; a coaching and workshops line; a lead magnet with email capture; upsells; and the WELCOME10 replacement. Everything is **unpublished**: a duplicate theme, draft products, a draft page. Nothing a customer can see has changed. Owner approves copy, records the videos, then publishes with the steps in section 9.
 
 Companion files
 - `docs/store/founder-video-briefs-2026-11.md`: the ten video briefs (FV-01 to FV-10).
@@ -299,3 +299,33 @@ python3 scripts/storefront/hero-offer/publish.py rollback-page
 8. Publish (section 9), then switch the Social Engine signature and deactivate WELCOME10.
 9. joebains.com: add a "Shop & coaching" link to `https://bioluxelab.com/pages/meet-joe` and point the Biohacking section's call to action at `https://bioluxelab.com/collections/coaching-and-workshops`; the site's "Video coming soon / Meet Joe on camera" slot can reuse FV-09.
 10. Optional: Shopify Forms (pop-up capture), a post-purchase upsell app, reconnect the Microsoft Channel so the kits reach Bing.
+
+---
+
+## 11. Kits published without the videos (27 November 2026)
+
+The owner asked for the three kits to go live before the founder videos exist. Sections 1, 3, 9 and 10 describe the full launch; this is what is live instead.
+
+Live now
+- The three kit products are **Active** on Online Store, Shop, Google & YouTube and Facebook & Instagram, plus both market catalogs. Pinterest and TikTok refuse bundle products ("does not support bundle products").
+- `templates/product.kit-evening.json`, `product.kit-pilates.json` and `product.kit-recovery.json` were **added to the live theme** (209606738265). Nothing else on the live theme changed. The duplicate theme was not published: the live theme has moved on since 2 November (header, home page, meta tags), so publishing the copy would have undone that.
+- Main menu: a **Kits** link to `/collections/hero-kits`, after "Our Fabulous Products".
+
+Changed for launch without videos (live templates and product descriptions; the duplicate theme still holds the full version)
+- Removed from the kit pages: the video sections (`kit_intro`, `kit_bonus`), the video row in the value stack, and the email signup (`kit_signup`, because the welcome emails are not built).
+- The 30-Night Promise is now a plain text section (the FV-08 video half is gone).
+- No copy promises a video, an order-email link or a Calendly link. The check-in call is booked by emailing info@bioluxelab.com with the order number. The 30-Day Routine Tracker is linked on the page to download.
+- The 7-Night Wind-Down Plan is not offered with the Evening kit for now: the PDF itself promises a follow-along video.
+- Pilates kit: the foam-roller warning was removed (the kit has no roller).
+
+Still not live: the four services, the Meet Joe page, the home-page sections, "Complete the routine" on component pages, the welcome emails.
+
+Undo
+- Products back to draft: `python3 scripts/storefront/hero-offer/publish.py rollback-products`.
+- Original descriptions and search descriptions: `.runtime/m5/backups/kits-publish-20261127.json`.
+- Menu as it was: `.runtime/m5/backups/menus-before-kits-20261127.json` (or delete the Kits item in Navigation).
+- The three templates can be deleted from the live theme once the kits are draft.
+
+When the videos are recorded: copy the three templates from the duplicate theme back over the live ones (with the video blocks filled in), restore the video lines in the descriptions from the backup, and put the 7-Night plan back.
+
+Not tested: a real kit order reaching DSers as component lines (section 2.4).
