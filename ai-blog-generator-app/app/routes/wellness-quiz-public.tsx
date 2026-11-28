@@ -1,5 +1,6 @@
 import type { ActionFunctionArgs, LoaderFunctionArgs } from "react-router";
-import { wellnessQuizBackendFetch, wellnessQuizBackendConfigured } from "../lib/wellness-quiz.server";
+import { BACKEND_KEY, backendFetch } from "../lib/backend.server";
+import { forwardQuizEvent } from "../lib/wellness-quiz.server";
 
 const PUBLIC_SHOP = (process.env.WELLNESS_QUIZ_PUBLIC_SHOP || "xfxs8g-hn.myshopify.com").toLowerCase();
 const ALLOWED_ORIGINS = new Set([
@@ -43,11 +44,11 @@ function validateStorefrontRequest(request: Request) {
 export const loader = async ({ request }: LoaderFunctionArgs) => {
   const invalid = validateStorefrontRequest(request);
   if (invalid) return jsonResponse(request, { ok: false, error: invalid }, 403);
-  if (!wellnessQuizBackendConfigured()) {
+  if (!BACKEND_KEY) {
     return jsonResponse(request, { ok: false, error: "Quiz service is not configured." }, 503);
   }
   try {
-    const result = await wellnessQuizBackendFetch(`/api/wellness-quiz/public?shop=${encodeURIComponent(PUBLIC_SHOP)}`);
+    const result = await backendFetch(`/api/wellness-quiz/public?shop=${encodeURIComponent(PUBLIC_SHOP)}`);
     return jsonResponse(request, result);
   } catch (error) {
     return jsonResponse(request, { ok: false, error: error instanceof Error ? error.message : "Quiz unavailable." }, 502);
@@ -61,16 +62,11 @@ export const action = async ({ request }: ActionFunctionArgs) => {
   }
   const invalid = validateStorefrontRequest(request);
   if (invalid) return jsonResponse(request, { ok: false, error: invalid }, 403);
-  if (!wellnessQuizBackendConfigured()) {
+  if (!BACKEND_KEY) {
     return jsonResponse(request, { ok: false, error: "Quiz service is not configured." }, 503);
   }
   try {
-    const payload = await request.json() as Record<string, unknown>;
-    const result = await wellnessQuizBackendFetch("/api/wellness-quiz/event", {
-      method: "POST",
-      body: JSON.stringify({ ...payload, shop: PUBLIC_SHOP }),
-    });
-    return jsonResponse(request, result);
+    return jsonResponse(request, await forwardQuizEvent(request, PUBLIC_SHOP));
   } catch (error) {
     return jsonResponse(request, { ok: false, error: error instanceof Error ? error.message : "Quiz event failed." }, 400);
   }

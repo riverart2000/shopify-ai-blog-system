@@ -2,11 +2,9 @@ import { useState, useEffect, useMemo } from "react";
 import type { LoaderFunctionArgs } from "react-router";
 import { useLoaderData } from "react-router";
 import { useAppBridge } from "@shopify/app-bridge-react";
+import { BACKEND_KEY, backendFetch } from "../lib/backend.server";
 import { authenticate } from "../shopify.server";
 import { loadShopifyStudioContext, requireShopifySession } from "../lib/blog-studio.server";
-
-const BACKEND_URL = process.env.AI_BLOG_BACKEND_URL || "http://127.0.0.1:4000";
-const BACKEND_KEY = process.env.AI_BLOG_BACKEND_API_KEY || process.env.BLOG_GENERATOR_API_KEY || "";
 
 type SyncProductFinding = {
   product_id: string;
@@ -39,29 +37,6 @@ type SyncResult = {
   products: SyncProductFinding[];
   orphans: Array<{ article_title: string; article_url: string; reason: string }>;
 };
-
-async function backendFetch(path: string, opts: RequestInit = {}) {
-  const res = await fetch(`${BACKEND_URL}${path}`, {
-    ...opts,
-    headers: {
-      "x-api-key": BACKEND_KEY,
-      "content-type": "application/json",
-      ...(opts.headers ?? {}),
-    },
-  });
-  if (!res.ok) {
-    let detail = `Backend ${res.status}`;
-    try {
-      const body = await res.json() as { detail?: string };
-      if (body.detail) detail = body.detail;
-    } catch {
-      const text = await res.text().catch(() => "");
-      if (text) detail = text.slice(0, 200);
-    }
-    throw new Error(detail);
-  }
-  return res.json() as Promise<Record<string, unknown>>;
-}
 
 export const loader = async ({ request }: LoaderFunctionArgs) => {
   const auth = await authenticate.admin(request);

@@ -1,10 +1,8 @@
 import React, { useState } from "react";
 import type { ActionFunctionArgs, LoaderFunctionArgs } from "react-router";
 import { Form, useActionData, useLoaderData, useNavigation } from "react-router";
+import { BACKEND_KEY, backendFetch } from "../lib/backend.server";
 import { authenticate } from "../shopify.server";
-
-const BACKEND_URL = process.env.AI_BLOG_BACKEND_URL || "http://127.0.0.1:4000";
-const BACKEND_KEY = process.env.AI_BLOG_BACKEND_API_KEY || process.env.BLOG_GENERATOR_API_KEY || "";
 
 type StoreSettings = {
   store_id: string;
@@ -17,33 +15,14 @@ type StoreSettings = {
   title_gen_prompt_id: string;
   default_prompt_id: string;
   social_x_handle: string;
-  has_tavily_key: boolean;
-  has_exa_key: boolean;
+  tavily_api_key_set: boolean;
+  exa_api_key_set: boolean;
 };
 
 type KeywordItem = { id: number; keyword: string; used: boolean };
 type TitleItem = { id: number; title: string; used: boolean };
 type Prompt = { id: string; name: string };
 type Model = { id: string; name: string };
-
-async function backendFetch(path: string, opts: RequestInit = {}) {
-  const res = await fetch(`${BACKEND_URL}${path}`, {
-    ...opts,
-    headers: { "x-api-key": BACKEND_KEY, "content-type": "application/json", ...(opts.headers ?? {}) },
-  });
-  if (!res.ok) {
-    let detail = `Backend ${res.status}`;
-    try {
-      const body = await res.json() as { detail?: string };
-      if (body.detail) detail = body.detail;
-    } catch {
-      const text = await res.text().catch(() => "");
-      if (text) detail = text.slice(0, 200);
-    }
-    throw new Error(detail);
-  }
-  return res.json() as Promise<Record<string, unknown>>;
-}
 
 export const loader = async ({ request }: LoaderFunctionArgs) => {
   await authenticate.admin(request);
@@ -215,18 +194,18 @@ export default function SettingsRoute() {
               <input name="keyword_max_pool" type="number" defaultValue={settings?.keyword_max_pool || 100} min={10} max={1000} style={inp} />
             </label>
             <label style={lbl}>
-              <span>Tavily API key {settings?.has_tavily_key ? <span style={{ color: "#059669" }}>✓ set</span> : <span style={{ color: "#dc2626" }}>not set</span>}</span>
+              <span>Tavily API key {settings?.tavily_api_key_set ? <span style={{ color: "#059669" }}>✓ set</span> : <span style={{ color: "#dc2626" }}>not set</span>}</span>
               <div style={{ display: "flex", gap: "6px" }}>
-                <input name="tavily_api_key" type={showTavilyKey ? "text" : "password"} placeholder={settings?.has_tavily_key ? "Leave blank to keep existing" : "tvly-…"} style={{ ...inp, flex: 1 }} autoComplete="off" />
+                <input name="tavily_api_key" type={showTavilyKey ? "text" : "password"} placeholder={settings?.tavily_api_key_set ? "Leave blank to keep existing" : "tvly-…"} style={{ ...inp, flex: 1 }} autoComplete="off" />
                 <button type="button" onClick={() => setShowTavilyKey(!showTavilyKey)} style={{ borderRadius: "8px", border: "1px solid #d1d5db", background: "white", padding: "8px 12px", cursor: "pointer", fontSize: "0.78rem", whiteSpace: "nowrap" }}>
                   {showTavilyKey ? "Hide" : "Show"}
                 </button>
               </div>
             </label>
             <label style={lbl}>
-              <span>Exa API key {settings?.has_exa_key ? <span style={{ color: "#059669" }}>✓ set</span> : <span style={{ color: "#dc2626" }}>not set</span>}</span>
+              <span>Exa API key {settings?.exa_api_key_set ? <span style={{ color: "#059669" }}>✓ set</span> : <span style={{ color: "#dc2626" }}>not set</span>}</span>
               <div style={{ display: "flex", gap: "6px" }}>
-                <input name="exa_api_key" type={showExaKey ? "text" : "password"} placeholder={settings?.has_exa_key ? "Leave blank to keep existing" : "exa-…"} style={{ ...inp, flex: 1 }} autoComplete="off" />
+                <input name="exa_api_key" type={showExaKey ? "text" : "password"} placeholder={settings?.exa_api_key_set ? "Leave blank to keep existing" : "exa-…"} style={{ ...inp, flex: 1 }} autoComplete="off" />
                 <button type="button" onClick={() => setShowExaKey(!showExaKey)} style={{ borderRadius: "8px", border: "1px solid #d1d5db", background: "white", padding: "8px 12px", cursor: "pointer", fontSize: "0.78rem", whiteSpace: "nowrap" }}>
                   {showExaKey ? "Hide" : "Show"}
                 </button>

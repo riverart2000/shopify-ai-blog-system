@@ -3,10 +3,8 @@ import {
   Form, useActionData, useLoaderData, useNavigation, useRevalidator,
 } from "react-router";
 import { useEffect } from "react";
+import { BACKEND_KEY, backendFetch } from "../lib/backend.server";
 import { authenticate } from "../shopify.server";
-
-const BACKEND_URL = process.env.AI_BLOG_BACKEND_URL || "http://127.0.0.1:4000";
-const BACKEND_KEY = process.env.AI_BLOG_BACKEND_API_KEY || process.env.BLOG_GENERATOR_API_KEY || "";
 
 type SeoRun = {
   id: string; trigger_type: string; status: string; stage: string; progress: number; period_days: number;
@@ -88,29 +86,6 @@ const emptyData: SeoData = {
     use_ga4_credentials: true, auto_enabled: false, auto_safe_repairs: false, period_days: 90,
   },
 };
-
-async function backendFetch(path: string, options: RequestInit = {}) {
-  const response = await fetch(`${BACKEND_URL}${path}`, {
-    ...options,
-    headers: {
-      "x-api-key": BACKEND_KEY,
-      "content-type": "application/json",
-      ...(options.headers ?? {}),
-    },
-  });
-  if (!response.ok) {
-    let detail = `Backend returned ${response.status}`;
-    try {
-      const body = await response.json() as { detail?: string };
-      detail = body.detail || detail;
-    } catch {
-      const text = await response.text().catch(() => "");
-      if (text) detail = text.slice(0, 500);
-    }
-    throw new Error(detail);
-  }
-  return response.json() as Promise<Record<string, unknown>>;
-}
 
 export const loader = async ({ request }: LoaderFunctionArgs) => {
   await authenticate.admin(request);

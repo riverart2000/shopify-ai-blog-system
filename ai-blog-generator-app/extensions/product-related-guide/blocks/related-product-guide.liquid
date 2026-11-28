@@ -26,14 +26,14 @@
       <h2 class="ai-blog-guide-card__heading">{{ heading }}</h2>
     {% endif %}
 
-    <p class="ai-blog-guide-card__title">{{ guide_title }}</p>
+    <p class="ai-blog-guide-card__title">{{ guide_title | escape }}</p>
 
     {% if guide_excerpt != blank %}
-      <p class="ai-blog-guide-card__excerpt">{{ guide_excerpt }}</p>
+      <p class="ai-blog-guide-card__excerpt">{{ guide_excerpt | escape }}</p>
     {% endif %}
 
     <div class="ai-blog-guide-card__actions">
-      <a class="ai-blog-guide-card__link" href="{{ guide_url }}">
+      <a class="ai-blog-guide-card__link" href="{{ guide_url | escape }}">
         {{ button_label | default: 'Read the guide' }}
       </a>
     </div>

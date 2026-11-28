@@ -1,10 +1,8 @@
 import React, { useState, useEffect } from "react";
 import type { ActionFunctionArgs, LoaderFunctionArgs } from "react-router";
 import { Form, useActionData, useLoaderData, useNavigation } from "react-router";
+import { BACKEND_KEY, backendFetch } from "../lib/backend.server";
 import { authenticate } from "../shopify.server";
-
-const BACKEND_URL = process.env.AI_BLOG_BACKEND_URL || "http://127.0.0.1:4000";
-const BACKEND_KEY = process.env.AI_BLOG_BACKEND_API_KEY || process.env.BLOG_GENERATOR_API_KEY || "";
 
 type AiModel = {
   id: string;
@@ -16,27 +14,9 @@ type AiModel = {
   endpoint: string;
   extra_json: string;
   priority: number;
-  is_active: boolean;
+  is_active: boolean | number; // the backend stores 0/1
+  api_key_set: boolean;
 };
-
-async function backendFetch(path: string, opts: RequestInit = {}) {
-  const res = await fetch(`${BACKEND_URL}${path}`, {
-    ...opts,
-    headers: { "x-api-key": BACKEND_KEY, "content-type": "application/json", ...(opts.headers ?? {}) },
-  });
-  if (!res.ok) {
-    let detail = `Backend ${res.status}`;
-    try {
-      const body = await res.json() as { detail?: string };
-      if (body.detail) detail = body.detail;
-    } catch {
-      const text = await res.text().catch(() => "");
-      if (text) detail = text.slice(0, 200);
-    }
-    throw new Error(detail);
-  }
-  return res.json() as Promise<Record<string, unknown>>;
-}
 
 export const loader = async ({ request }: LoaderFunctionArgs) => {
   await authenticate.admin(request);
@@ -134,20 +114,20 @@ function ModelForm({ storeId, model, onClose }: ModelFormProps) {
             <input name="model_name" required defaultValue={model?.model_name} placeholder="gpt-4o" style={inp} />
           </label>
           <label style={lbl}>
-            <span>API key</span>
-            <input name="api_key" type="password" placeholder={model ? "Leave blank to keep unchanged" : "sk-…"} style={inp} autoComplete="off" />
+            <span>API key {model?.api_key_set ? <span style={{ color: "#059669" }}>✓ key saved</span> : null}</span>
+            <input name="api_key" type="password" placeholder={model?.api_key_set ? "Leave blank to keep unchanged" : "sk-…"} style={inp} autoComplete="off" />
           </label>
           <label style={lbl}>
             <span>Endpoint URL (optional)</span>
             <input name="endpoint" defaultValue={model?.endpoint} placeholder="https://api.openai.com/v1" style={inp} />
           </label>
           <label style={lbl}>
-            <span>Priority (higher = preferred)</span>
+            <span>Priority (the lowest number is used first)</span>
             <input name="priority" type="number" defaultValue={model?.priority ?? 50} min={0} max={100} style={inp} />
           </label>
           <label style={lbl}>
             <span>Active</span>
-            <select name="is_active" defaultValue={String(model?.is_active ?? true)} style={inp}>
+            <select name="is_active" defaultValue={String(Boolean(model?.is_active ?? true))} style={inp}>
               <option value="true">Active</option>
               <option value="false">Inactive</option>
             </select>
@@ -208,7 +188,7 @@ export default function ModelsRoute() {
                   <div style={{ flex: 1, minWidth: 0 }}>
                     <div style={{ fontWeight: 600 }}>{m.name}</div>
                     <div style={{ fontSize: "0.8rem", color: "#6b7280" }}>
-                      {m.provider} · {m.model_type} · <code style={{ fontSize: "0.78rem" }}>{m.model_name}</code> · priority {m.priority}
+                      {m.provider} · {m.model_type} · <code style={{ fontSize: "0.78rem" }}>{m.model_name}</code> · priority {m.priority}{m.api_key_set ? " · key saved" : ""}
                     </div>
                   </div>
                   <span style={{ borderRadius: "999px", padding: "3px 10px", fontSize: "0.75rem", fontWeight: 600, background: m.is_active ? "#ecfdf5" : "#f3f4f6", color: m.is_active ? "#065f46" : "#6b7280", border: `1px solid ${m.is_active ? "#a7f3d0" : "#e5e7eb"}` }}>
@@ -253,7 +233,7 @@ export default function ModelsRoute() {
       <s-section heading="About AI models">
         <p style={{ color: "#6b7280", fontSize: "0.875rem", margin: 0 }}>
           Add your API keys for OpenAI, Anthropic, DeepSeek, Replicate, xAI, Google, Mistral or any custom endpoint.
-          Models with higher priority are preferred for generation. Only active models are used.
+          The active model with the lowest priority number is used for generation.
           Text models are used for content; image models are used for infographic generation.
         </p>
       </s-section>

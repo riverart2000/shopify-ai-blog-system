@@ -1,7 +1,7 @@
 import type { ActionFunctionArgs, LoaderFunctionArgs } from "react-router";
 import { Form, useActionData, useLoaderData, useNavigation } from "react-router";
 import { authenticate } from "../shopify.server";
-import { reviewsBackendConfigured, reviewsBackendJson } from "../lib/reviews.server";
+import { BACKEND_KEY, backendFetch } from "../lib/backend.server";
 
 type Review = {
   id: string; review_type: "product" | "store"; product_handle: string; product_title: string;
@@ -25,10 +25,10 @@ export const loader = async ({ request }: LoaderFunctionArgs) => {
   const url = new URL(request.url);
   const status = url.searchParams.get("status") ?? "pending";
   const reviewType = url.searchParams.get("review_type") ?? "";
-  if (!reviewsBackendConfigured()) return { data: EMPTY, error: "Reviews backend is not configured.", status, reviewType, apiKey: "", shop: context.session.shop };
+  if (!BACKEND_KEY) return { data: EMPTY, error: "Reviews backend is not configured.", status, reviewType, apiKey: "", shop: context.session.shop };
   try {
     const query = new URLSearchParams({ shop: context.session.shop, status, review_type: reviewType, limit: "200" });
-    const data = await reviewsBackendJson(`/api/reviews?${query.toString()}`) as unknown as ReviewData;
+    const data = await backendFetch(`/api/reviews?${query.toString()}`) as unknown as ReviewData;
     return { data, error: "", status, reviewType, apiKey: process.env.SHOPIFY_API_KEY || "", shop: context.session.shop };
   } catch (error) {
     return { data: EMPTY, error: error instanceof Error ? error.message : "Reviews could not be loaded.", status, reviewType, apiKey: process.env.SHOPIFY_API_KEY || "", shop: context.session.shop };
@@ -37,25 +37,25 @@ export const loader = async ({ request }: LoaderFunctionArgs) => {
 
 export const action = async ({ request }: ActionFunctionArgs) => {
   const context = await authenticate.admin(request);
-  if (!reviewsBackendConfigured()) return { ok: false, error: "Reviews backend is not configured." };
+  if (!BACKEND_KEY) return { ok: false, error: "Reviews backend is not configured." };
   const form = await request.formData();
   const intent = String(form.get("intent") || "");
   const reviewId = String(form.get("review_id") || "");
   try {
     if (intent === "delete") {
-      const result = await reviewsBackendJson("/api/reviews/delete", {
+      const result = await backendFetch("/api/reviews/delete", {
         method: "POST", body: JSON.stringify({ shop: context.session.shop, review_id: reviewId }),
       });
       return { ok: true, message: String(result.message || "Review deleted.") };
     }
     if (intent === "sync-cache") {
-      const result = await reviewsBackendJson("/api/reviews/sync-cache", {
+      const result = await backendFetch("/api/reviews/sync-cache", {
         method: "POST", body: JSON.stringify({ shop: context.session.shop }),
       });
       return { ok: true, message: String(result.message || "Shopify review cache refreshed.") };
     }
     if (intent === "import-facebook") {
-      const result = await reviewsBackendJson("/api/reviews/import-external", {
+      const result = await backendFetch("/api/reviews/import-external", {
         method: "POST",
         body: JSON.stringify({
           shop: context.session.shop,
@@ -71,7 +71,7 @@ export const action = async ({ request }: ActionFunctionArgs) => {
       return { ok: true, message: String(result.message || "Facebook recommendation imported.") };
     }
     if (intent === "moderate") {
-      const result = await reviewsBackendJson("/api/reviews/moderate", {
+      const result = await backendFetch("/api/reviews/moderate", {
         method: "POST",
         body: JSON.stringify({
           shop: context.session.shop, review_id: reviewId,

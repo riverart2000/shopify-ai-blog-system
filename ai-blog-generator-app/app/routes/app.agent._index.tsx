@@ -49,12 +49,6 @@ export default function AgentOverview() {
       <s-section>
         <div className="sa-grid-sm">
           <Kpi label="In progress" value={activeCount} to="/app/agent/tasks?tab=active" detail={counts.running ? "One is running now" : activeCount ? "Waiting their turn" : "Nothing waiting"} />
-          <Kpi
-            label="Needs your approval"
-            value={status.pending_approvals}
-            to="/app/agent/approvals"
-            detail={status.pending_approvals ? "Review them now" : "All caught up"}
-          />
           <Kpi label="Done" value={counts.done || 0} to="/app/agent/tasks?tab=done" />
           <Kpi label="Failed" value={counts.failed || 0} to="/app/agent/tasks?tab=failed" detail={counts.failed ? "Open one to see why" : undefined} />
           <Kpi label="Cancelled" value={counts.cancelled || 0} to="/app/agent/tasks?tab=cancelled" />

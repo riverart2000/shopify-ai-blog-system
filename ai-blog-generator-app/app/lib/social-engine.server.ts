@@ -9,6 +9,7 @@
  *   not carry the Shopify session token.
  * - `handlePostIntent` implements the post actions shared by the approval queue
  *   and the post detail page.
+ * - `seRequest` and `errorFromResponse` also carry the rest of the backend's API (backend.server.ts).
  */
 import { createHmac, timingSafeEqual } from "node:crypto";
 
@@ -27,6 +28,8 @@ const API_PREFIX = "/api/social-engine";
  */
 const APP_HEADERS = { "x-social-app": "1" } as const;
 const DEFAULT_TIMEOUT_MS = 30_000;
+/** A proxied image or video must finish streaming within this. */
+export const MEDIA_TIMEOUT_MS = 120_000;
 
 export class SocialEngineError extends Error {
   status: number;
@@ -88,7 +91,7 @@ function formatDetail(detail: unknown): string {
   return "";
 }
 
-async function errorFromResponse(response: Response): Promise<SocialEngineError> {
+export async function errorFromResponse(response: Response): Promise<SocialEngineError> {
   const text = await response.text().catch(() => "");
   let message = "";
   let type = "";
@@ -103,7 +106,7 @@ async function errorFromResponse(response: Response): Promise<SocialEngineError>
   } catch {
     message = text.trim().slice(0, 500);
   }
-  if (!message) message = `The Social Autopilot backend returned HTTP ${response.status}.`;
+  if (!message) message = `The backend returned HTTP ${response.status}.`;
   return new SocialEngineError(message, { status: response.status, type, code, retryAt });
 }
 
@@ -293,7 +296,7 @@ export async function proxyMedia(path: string, request: Request, query?: SeFetch
   const range = request.headers.get("range");
   let upstream: Response;
   try {
-    upstream = await seRequest(path, { query, headers: range ? { range } : {}, timeoutMs: 120_000, forActiveBrand: true });
+    upstream = await seRequest(path, { query, headers: range ? { range } : {}, timeoutMs: MEDIA_TIMEOUT_MS, forActiveBrand: true });
   } catch (error) {
     return new Response(`Media backend unreachable: ${errorMessage(error)}`, { status: 502 });
   }
@@ -342,10 +345,6 @@ export async function lookupProducts(ids: string[]): Promise<Record<string, Pick
 }
 
 // ------------------------------------------------------------------ shared post actions
-
-export const POST_INTENTS = new Set([
-  "approve", "reject", "regenerate", "publish_now", "retry", "cancel", "edit", "approve_bulk",
-]);
 
 function collectPrefixed(form: FormData, prefix: string): Record<string, string> | null {
   const out: Record<string, string> = {};

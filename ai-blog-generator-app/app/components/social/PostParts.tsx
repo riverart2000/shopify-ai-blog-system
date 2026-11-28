@@ -1,5 +1,5 @@
-import { useState, type ReactNode } from "react";
-import { Form, Link } from "react-router";
+import { useState } from "react";
+import { Form } from "react-router";
 
 import type { PostReview, PostSummary, PostTarget } from "../../lib/social-engine.types";
 import { epochToZonedInput, timezoneLabel } from "../../lib/social-time";
@@ -311,8 +311,4 @@ export function PostReviewPanel({ review, warnings, channels }: { review?: PostR
       ) : null}
     </div>
   );
-}
-
-export function PostLink({ post, children }: { post: Pick<PostSummary, "id">; children: ReactNode }) {
-  return <Link to={`/app/social/posts/${post.id}`}>{children}</Link>;
 }

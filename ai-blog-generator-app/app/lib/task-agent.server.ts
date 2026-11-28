@@ -96,10 +96,6 @@ function isConnectionRefused(error: unknown): boolean {
   return ["ECONNREFUSED", "ECONNRESET", "EHOSTUNREACH", "ENOTFOUND"].includes(code) || /ECONNREFUSED|fetch failed/i.test(error.message);
 }
 
-export function taskAgentConfigured(): boolean {
-  return Boolean(TASK_AGENT_KEY);
-}
-
 export async function taFetch<T = Record<string, unknown>>(path: string, options: TaFetchOptions = {}): Promise<T> {
   if (!TASK_AGENT_KEY) {
     throw new TaskAgentError(

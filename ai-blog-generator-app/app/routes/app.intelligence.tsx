@@ -1,9 +1,7 @@
 import type { ActionFunctionArgs, LoaderFunctionArgs } from "react-router";
 import { Form, useActionData, useLoaderData, useNavigation } from "react-router";
+import { BACKEND_KEY, backendFetch } from "../lib/backend.server";
 import { authenticate } from "../shopify.server";
-
-const BACKEND_URL = process.env.AI_BLOG_BACKEND_URL || "http://127.0.0.1:4000";
-const BACKEND_KEY = process.env.AI_BLOG_BACKEND_API_KEY || process.env.BLOG_GENERATOR_API_KEY || "";
 
 type Recommendation = {
   id: string; severity: "high" | "medium" | "low"; category: string;
@@ -41,25 +39,6 @@ type IntelligenceData = {
   history: Array<{ id: string; status: string; trigger_type: string; period_days: number; started_at: number }>;
   settings: { ga4_property_id: string; ga4_credentials_saved: boolean; auto_enabled: boolean; period_days: number };
 };
-
-async function backendFetch(path: string, opts: RequestInit = {}) {
-  const response = await fetch(`${BACKEND_URL}${path}`, {
-    ...opts,
-    headers: { "x-api-key": BACKEND_KEY, "content-type": "application/json", ...(opts.headers ?? {}) },
-  });
-  if (!response.ok) {
-    let detail = `Backend ${response.status}`;
-    try {
-      const body = await response.json() as { detail?: string };
-      if (body.detail) detail = body.detail;
-    } catch {
-      const text = await response.text().catch(() => "");
-      if (text) detail = text.slice(0, 300);
-    }
-    throw new Error(detail);
-  }
-  return response.json() as Promise<Record<string, unknown>>;
-}
 
 const emptyData: IntelligenceData = {
   store_id: "", latest: null, recommendations: [], history: [],

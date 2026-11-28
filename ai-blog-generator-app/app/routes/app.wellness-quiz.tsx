@@ -1,7 +1,7 @@
 import type { ActionFunctionArgs, LoaderFunctionArgs } from "react-router";
 import { Form, useActionData, useLoaderData, useNavigation } from "react-router";
 import { authenticate } from "../shopify.server";
-import { wellnessQuizBackendFetch, wellnessQuizBackendConfigured } from "../lib/wellness-quiz.server";
+import { BACKEND_KEY, backendFetch } from "../lib/backend.server";
 
 type Goal = { id: string; label: string; description: string };
 type QuizProduct = { handle: string; title: string; available: boolean; goal_scores: Record<string, number>; landing_page_url?: string; guide_url?: string };
@@ -29,9 +29,9 @@ const EMPTY: QuizData = {
 export const loader = async ({ request }: LoaderFunctionArgs) => {
   const context = await authenticate.admin(request);
   const shop = context.session.shop;
-  if (!wellnessQuizBackendConfigured()) return { data: EMPTY, error: "Backend API key is not configured.", apiKey: "", shop };
+  if (!BACKEND_KEY) return { data: EMPTY, error: "Backend API key is not configured.", apiKey: "", shop };
   try {
-    const data = await wellnessQuizBackendFetch(`/api/wellness-quiz?shop=${encodeURIComponent(shop)}&period_days=90`) as unknown as QuizData;
+    const data = await backendFetch(`/api/wellness-quiz?shop=${encodeURIComponent(shop)}&period_days=90`) as unknown as QuizData;
     return { data, error: "", apiKey: process.env.SHOPIFY_API_KEY || "", shop };
   } catch (error) {
     return { data: EMPTY, error: error instanceof Error ? error.message : "Could not load Wellness Quiz.", apiKey: process.env.SHOPIFY_API_KEY || "", shop };
@@ -40,12 +40,12 @@ export const loader = async ({ request }: LoaderFunctionArgs) => {
 
 export const action = async ({ request }: ActionFunctionArgs) => {
   const context = await authenticate.admin(request);
-  if (!wellnessQuizBackendConfigured()) return { ok: false, error: "Backend API key is not configured." };
+  if (!BACKEND_KEY) return { ok: false, error: "Backend API key is not configured." };
   const form = await request.formData();
   const intent = String(form.get("intent") || "");
   try {
     if (intent === "sync") {
-      const result = await wellnessQuizBackendFetch("/api/wellness-quiz/sync", {
+      const result = await backendFetch("/api/wellness-quiz/sync", {
         method: "POST",
         body: JSON.stringify({ shop: context.session.shop }),
       });

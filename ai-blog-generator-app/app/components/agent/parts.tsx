@@ -27,12 +27,6 @@ export const WORKER_STATE: Record<WorkerState, StatusInfo> = {
   offline: { label: "Agent offline", tone: "critical", help: "The Task Agent isn't running on the Mac" },
 };
 
-export const APPROVAL_STATUS: Record<string, StatusInfo> = {
-  pending: { label: "Waiting for you", tone: "attention" },
-  approved: { label: "Approved", tone: "success" },
-  rejected: { label: "Rejected", tone: "neutral" },
-};
-
 export const TASK_TYPE_LABELS: Record<string, string> = {
   research: "Research",
   promote_event: "Promote an event",

@@ -1,5 +1,13 @@
 import type { ActionFunctionArgs, LoaderFunctionArgs } from "react-router";
-import { reviewsBackendConfigured, reviewsBackendJson } from "../lib/reviews.server";
+import { BACKEND_KEY, backendFetch, readStorefrontJson } from "../lib/backend.server";
+
+/** The fields of a review (ReviewSubmitRequest on the backend); nothing else is passed on. */
+const REVIEW_FIELDS = [
+  "review_type", "product_id", "product_handle", "product_title", "rating", "review_title", "review_body",
+  "reviewer_name", "reviewer_email", "photo_data", "consent", "website", "source_path",
+];
+/** The backend accepts a photo of up to 3,000,000 characters, plus the text fields. */
+const MAX_REVIEW_BYTES = 3_100_000;
 
 const PUBLIC_SHOP = (process.env.REVIEWS_PUBLIC_SHOP || process.env.WELLNESS_QUIZ_PUBLIC_SHOP || "xfxs8g-hn.myshopify.com").toLowerCase();
 const ALLOWED_ORIGINS = new Set([
@@ -41,7 +49,7 @@ function validate(request: Request) {
 export const loader = async ({ request }: LoaderFunctionArgs) => {
   const invalid = validate(request);
   if (invalid) return json(request, { ok: false, error: invalid }, 403);
-  if (!reviewsBackendConfigured()) return json(request, { ok: false, error: "Reviews service is not configured." }, 503);
+  if (!BACKEND_KEY) return json(request, { ok: false, error: "Reviews service is not configured." }, 503);
   const input = new URL(request.url).searchParams;
   const query = new URLSearchParams({
     shop: PUBLIC_SHOP,
@@ -52,7 +60,7 @@ export const loader = async ({ request }: LoaderFunctionArgs) => {
     page: input.get("page") || "1",
   });
   try {
-    const result = await reviewsBackendJson(`/api/reviews/public?${query.toString()}`);
+    const result = await backendFetch(`/api/reviews/public?${query.toString()}`);
     return json(request, result);
   } catch (error) {
     return json(request, { ok: false, error: error instanceof Error ? error.message : "Reviews unavailable." }, 502);
@@ -66,13 +74,13 @@ export const action = async ({ request }: ActionFunctionArgs) => {
   }
   const invalid = validate(request);
   if (invalid) return json(request, { ok: false, error: invalid }, 403);
-  if (!reviewsBackendConfigured()) return json(request, { ok: false, error: "Reviews service is not configured." }, 503);
+  if (!BACKEND_KEY) return json(request, { ok: false, error: "Reviews service is not configured." }, 503);
   try {
-    const payload = await request.json() as Record<string, unknown>;
+    const review = await readStorefrontJson(request, MAX_REVIEW_BYTES, REVIEW_FIELDS);
     const forwarded = request.headers.get("cf-connecting-ip") || request.headers.get("x-forwarded-for")?.split(",")[0] || "";
-    const result = await reviewsBackendJson("/api/reviews/submit", {
+    const result = await backendFetch("/api/reviews/submit", {
       method: "POST",
-      body: JSON.stringify({ ...payload, shop: PUBLIC_SHOP, client_ip: forwarded.trim() }),
+      body: JSON.stringify({ ...review, shop: PUBLIC_SHOP, client_ip: forwarded.trim() }),
     });
     return json(request, result);
   } catch (error) {

@@ -1,29 +1,12 @@
-const BACKEND_URL = process.env.AI_BLOG_BACKEND_URL || "http://127.0.0.1:4000";
-const BACKEND_KEY = process.env.AI_BLOG_BACKEND_API_KEY || process.env.BLOG_GENERATOR_API_KEY || "";
+import { backendFetch, readStorefrontJson } from "./backend.server";
 
-export function wellnessQuizBackendConfigured() {
-  return Boolean(BACKEND_KEY);
-}
+/** The fields of a quiz event (QuizEventRequest on the backend); nothing else is passed on. */
+const EVENT_FIELDS = ["session_id", "event_type", "goal", "answers", "recommendations", "product_handle", "source_path"];
+/** An event is four answers and up to ten product handles. */
+const MAX_EVENT_BYTES = 20_000;
 
-export async function wellnessQuizBackendFetch(path: string, options: RequestInit = {}) {
-  const response = await fetch(`${BACKEND_URL}${path}`, {
-    ...options,
-    headers: {
-      "x-api-key": BACKEND_KEY,
-      "content-type": "application/json",
-      ...(options.headers || {}),
-    },
-  });
-  if (!response.ok) {
-    let detail = `Backend ${response.status}`;
-    try {
-      const payload = await response.json() as { detail?: string };
-      if (payload.detail) detail = payload.detail;
-    } catch {
-      const text = await response.text().catch(() => "");
-      if (text) detail = text.slice(0, 300);
-    }
-    throw new Error(detail);
-  }
-  return response.json() as Promise<Record<string, unknown>>;
+/** Pass one storefront quiz event on to the backend, recorded for `shop`. */
+export async function forwardQuizEvent(request: Request, shop: string) {
+  const event = await readStorefrontJson(request, MAX_EVENT_BYTES, EVENT_FIELDS);
+  return backendFetch("/api/wellness-quiz/event", { method: "POST", body: JSON.stringify({ ...event, shop }) });
 }

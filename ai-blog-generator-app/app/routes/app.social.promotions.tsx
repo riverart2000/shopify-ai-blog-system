@@ -146,9 +146,10 @@ export const action = async ({ request }: ActionFunctionArgs) => {
         await seFetch(`${base}/resume`, { body: {} });
         return { message: "Promotion resumed. It's planning its posts now." };
       case "remove": {
-        const removed = await seFetch<{ cancelled: number }>(`${base}/remove`, { body: {} });
+        const removed = await seFetch<{ cancelled: number; still_sending?: number }>(`${base}/remove`, { body: {} });
         return {
-          message: `Promotion removed. ${removed.cancelled} unpublished post(s) were cancelled (including any scheduled in Postiz). Published posts stay up.`,
+          message: `Promotion removed. ${removed.cancelled} unpublished post(s) were cancelled (including any scheduled in Postiz). Published posts stay up.`
+            + (removed.still_sending ? ` ${removed.still_sending} post(s) are being sent right now and could not be cancelled: cancel them from Posts in a few minutes.` : ""),
           data: removed,
         };
       }

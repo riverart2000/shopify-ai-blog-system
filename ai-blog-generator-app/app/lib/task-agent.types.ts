@@ -237,18 +237,6 @@ export type EmailAccount = {
   last_test_message: string;
 };
 
-export type Approval = {
-  id: number;
-  job_id: number;
-  job_title: string;
-  action: string;
-  preview: string;
-  status: "pending" | "approved" | "rejected";
-  created_at: string;
-  decided_at: string | null;
-  decided_by: string | null;
-};
-
 export type WorkerState = "running" | "idle" | "paused" | "offline";
 
 export type StatusResponse = {
@@ -256,7 +244,6 @@ export type StatusResponse = {
   model: string;
   thinking: boolean;
   counts: Partial<Record<JobStatus, number>>;
-  pending_approvals: number;
   recent_jobs: JobSummary[];
 };
 
@@ -273,8 +260,6 @@ export type JobActionResponse = { job: JobSummary; message: string };
 export type TemplatesResponse = { templates: Template[]; task_types: TaskType[] };
 export type PreviewResponse = { title: string; prompt: string; missing: string[] };
 export type TemplateSaveResponse = { template: Template; message: string };
-export type ApprovalsResponse = { approvals: Approval[]; counts: Record<string, number> };
-export type ApprovalDecideResponse = { approval: Approval; message: string };
 
 export type AgentSettings = {
   llm_model: string;

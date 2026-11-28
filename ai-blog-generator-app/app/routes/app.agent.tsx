@@ -30,7 +30,6 @@ const SECTIONS: Array<{ to: string; label: string; end?: boolean }> = [
   { to: "/app/agent/tasks", label: "Tasks" },
   { to: "/app/agent/new", label: "New task" },
   { to: "/app/agent/templates", label: "Templates" },
-  { to: "/app/agent/approvals", label: "Approvals" },
   { to: "/app/agent/settings", label: "Settings" },
 ];
 
@@ -51,7 +50,6 @@ export default function AgentLayout() {
           {SECTIONS.map((section) => (
             <NavLink key={section.to} to={section.to} end={section.end} className={({ isActive }) => (isActive ? "active" : "")}>
               {section.label}
-              {section.to === "/app/agent/approvals" && status?.pending_approvals ? <span className="sa-count">{status.pending_approvals}</span> : null}
             </NavLink>
           ))}
         </nav>

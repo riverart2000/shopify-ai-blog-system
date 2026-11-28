@@ -1,12 +1,17 @@
 import { createHmac, timingSafeEqual } from "node:crypto";
 
+import { BACKEND_KEY, backendRequest } from "./backend.server";
+import { MEDIA_TIMEOUT_MS, SocialEngineError } from "./social-engine.server";
+
 type PreviewKind = "product" | "social" | "video";
 type JsonRecord = Record<string, unknown>;
 
-const BACKEND_KEY =
-  process.env.AI_BLOG_BACKEND_API_KEY ||
-  process.env.BLOG_GENERATOR_API_KEY ||
-  "";
+/** Where the backend serves each kind, and the route that proxies it. */
+const MEDIA: Record<PreviewKind, { backend: string; route: string; type: string }> = {
+  product: { backend: "images", route: "images", type: "image/jpeg" },
+  social: { backend: "social/images", route: "social-images", type: "image/jpeg" },
+  video: { backend: "social/videos", route: "social-videos", type: "video/mp4" },
+};
 
 function signingSecret(): string {
   return (
@@ -58,8 +63,38 @@ function previewUrl(kind: PreviewKind, filename: string): string {
   const signature = signatureFor(kind, filename);
   if (!signature) return "";
 
-  const route = kind === "social" ? "social-images" : kind === "video" ? "social-videos" : "images";
-  return `/app/landing-pages/${route}/${encodeURIComponent(filename)}?signature=${signature}`;
+  return `/app/landing-pages/${MEDIA[kind].route}/${encodeURIComponent(filename)}?signature=${signature}`;
+}
+
+/**
+ * Signed proxy for one generated image or video (Range is passed on, so a video can seek).
+ * <img>/<video> requests from the admin iframe carry no session token; the signature grants access.
+ */
+export async function proxyLandingPageMedia(kind: PreviewKind, request: Request, filename = ""): Promise<Response> {
+  const signature = new URL(request.url).searchParams.get("signature") || "";
+  if (!verifyLandingPageImageSignature(kind, filename, signature)) {
+    return new Response("Forbidden", { status: 403 });
+  }
+  const range = request.headers.get("range");
+  let upstream: Response;
+  try {
+    upstream = await backendRequest(`/api/landing-pages/${MEDIA[kind].backend}/${encodeURIComponent(filename)}`, {
+      headers: range ? { range } : {},
+      timeoutMs: MEDIA_TIMEOUT_MS,
+    });
+  } catch (error) {
+    const status = error instanceof SocialEngineError && error.status ? error.status : 502;
+    return new Response(error instanceof Error ? error.message : "Media unavailable.", { status });
+  }
+  const headers = new Headers({
+    "Content-Type": upstream.headers.get("Content-Type") || MEDIA[kind].type,
+    "Cache-Control": "private, no-store",
+  });
+  for (const name of ["Accept-Ranges", "Content-Length", "Content-Range", "Content-Disposition"]) {
+    const value = upstream.headers.get(name);
+    if (value) headers.set(name, value);
+  }
+  return new Response(upstream.body, { status: upstream.status, headers });
 }
 
 function filenameFromPath(value: unknown): string {
