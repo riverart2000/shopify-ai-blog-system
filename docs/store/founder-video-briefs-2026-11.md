@@ -181,7 +181,7 @@ Beats: hook; gun thirty seconds each on calves, hamstrings, quads, glutes, upper
 | File name | `The 30-Night Promise guarantee FV-08.mp4` |
 | Engine reuse | YouTube full; one clip. |
 
-Script, say it almost word for word because it has to match the refund policy
+Script, say it almost word for word because it has to match the kit pages
 "Here's the promise. You get thirty nights from the day the kit arrives. Use it. If it hasn't earned a place in your evening, email info@bioluxelab.com with your order number, send it back, used is fine, and we refund you. Any reason. You cover the return postage if you've simply changed your mind; if anything arrives faulty, we cover it and replace it. That's it. No forms, no arguing."
 
 Do not say: "keep it and get your money back", "no questions asked" (we ask for the order number), "lifetime", any number other than thirty.
