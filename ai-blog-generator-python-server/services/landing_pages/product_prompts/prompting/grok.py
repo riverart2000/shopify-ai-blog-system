@@ -23,11 +23,10 @@ from ..models import (
     Product,
 )
 from ..utils import first_sentences, get_logger
-from .base import PromptGenerator
 from .specs import aspect_for, dimensions_for, needs_person
 from .template import (
-    TemplatePromptGenerator,
     audience_constraint,
+    fallback_persona,
     infer_fallback_persona_sex,
     infer_target_sex,
 )
@@ -92,91 +91,6 @@ def _product_evidence(product: Product, blog: BlogContent | None) -> str:
             "evidence for product design, presentation and intended use."
         )
     return "\n".join(lines)
-
-_PERSONA_PROMPT = """Profile the single IDEAL customer for the product below, so a
-marketing image can depict a believable, specific person.
-
-PRODUCT EVIDENCE:
-{evidence}
-AUDIENCE CONSTRAINT: {audience_constraint}
-{casting_rule}
-
-Derive every persona choice from the evidence. Product-title audience wording is
-binding. Do not use a generic wellness/beauty stereotype. Choose age, occupation,
-life stage, pain point and lifestyle because they fit the use case, price and copy.
-For a gender-neutral title, choose the most commercially likely primary buyer from
-the combined use cases, customer language and attached product photography; never
-default automatically to a woman or a man.
-If evidence does not support a narrow assumption, say so in the rationale rather
-than inventing certainty.
-
-Return STRICT JSON with exactly these keys:
-{{
-  "name": "first name",
-  "age": 42,
-  "sex": "woman|man",
-  "race": "White|Mixed Black and White",
-  "ethnicity": "White|Mixed Black and White (must match race)",
-  "appearance": "concrete visual description for an image model (hair, build, style, expression)",
-  "occupation": "short",
-  "location": "short",
-  "lifestyle": "short",
-  "pain_point": "the specific problem this product solves for them",
-  "description": "1-2 sentence summary of who they are",
-  "rationale": "1-2 sentences citing the product evidence behind sex, age, life stage and pain point"
-}}"""
-
-_CONCEPT_PROMPT = """Create ONE marketing creative for the product below.
-
-PRODUCT TITLE: {title}
-BRAND: {brand}
-PRODUCT SUMMARY: {summary}
-PRODUCT EVIDENCE:
-{evidence}
-AUDIENCE CONSTRAINT: {audience_constraint}
-{casting_rule}
-
-IDEAL CUSTOMER (depict this exact person if the concept includes a person):
-{persona}
-
-CREATIVE CONCEPT: {concept_name}
-CONCEPT GUIDANCE: {concept_desc}
-SHOULD THE IMAGE INCLUDE THE PERSON ABOVE: {include_person}
-TARGET ASPECT RATIO: {aspect} (render at 1024px on the longest side)
-
-PROMOTION TO FEATURE (if any): {offer}
-DISCOUNT CODE: {code}
-
-Requirements:
-- The image_prompt must be DETAILED and PRECISE: describe subject, setting,
-  composition/framing, lighting, mood, colours and style so the model produces
-  exactly this image. If a person is included, describe them using the ideal
-  customer above.
-- Supplier photographs are PRODUCT references only. Never preserve, copy or
-  imitate the face, identity or appearance of any person visible in a reference.
-  Replace every reference person with the fictional ideal customer above. If the
-  concept should contain no person, remove all reference people.
-- Specify the EXACT text to render inside the image via the image_text fields,
-  spelled correctly. Include the promotion as an offer badge when it makes sense
-  for the concept. Keep on-image text short and punchy.
-- The image_prompt should explicitly instruct the model to render that text
-  accurately and legibly, and state where each text element goes.
-- Provide 4-8 "keywords": specific long-tail search phrases (3-6 words) a real
-  buyer would type, mixing the product, brand and the problem it solves.
-
-Return STRICT JSON with exactly these keys:
-{{
-  "image_prompt": "detailed prompt (3-6 sentences) including where on-image text is placed",
-  "social_text": "scroll-stopping caption + call to action (this is posted alongside the image, NOT rendered in it)",
-  "image_text": {{
-    "headline": "", "subheadline": "", "call_to_action": "",
-    "offer_badge": "", "discount_code": ""
-  }},
-  "negative_prompt": "comma-separated things to avoid",
-  "hashtags": ["#tag1", "#tag2"],
-  "keywords": ["long-tail search phrase a buyer would type", "another 3-6 word phrase"]
-}}"""
-
 
 _BUNDLE_PROMPT = """You are creating a full marketing set for ONE product across
 several creative concepts, plus the ideal-customer profile.
@@ -261,13 +175,20 @@ Return STRICT JSON with EXACTLY this shape:
 Return one entry in "concepts" for every concept listed above, in the same order."""
 
 
-class GrokPromptGenerator(PromptGenerator):
+class GrokPromptGenerator:
+    """Turns a product, its blog and the creative concepts into the persona, one image prompt, on-image text and
+    caption per concept, and the landing-page plan."""
+
     name = "grok"
 
     def __init__(self, settings, session) -> None:
-        super().__init__(settings)
+        self.settings = settings
         self.session = session
-        self._fallback = TemplatePromptGenerator(settings)
+        self._set_diagnostics("success", self.name, False)
+
+    def generation_diagnostics(self) -> dict:
+        """User-visible generation status, including any fallback reason."""
+        return dict(self._generation_diagnostics)
 
     def _set_diagnostics(
         self,
@@ -280,7 +201,7 @@ class GrokPromptGenerator(PromptGenerator):
             "status": status,
             "requested_generator": self.name,
             "completed_by": completed_by,
-            "model": getattr(self.settings, "grok_model", "grok-4.3"),
+            "model": getattr(self.settings, "grok_model", ""),
             "fallback_used": fallback_used,
             "message": message,
         }
@@ -415,7 +336,7 @@ class GrokPromptGenerator(PromptGenerator):
                 product.title,
                 required,
             )
-            return self._fallback.build_persona(product, blog), True
+            return fallback_persona(product, blog), True
         return persona, False
 
     def _parse_persona(self, data: dict) -> ClientPersona:
@@ -483,72 +404,6 @@ class GrokPromptGenerator(PromptGenerator):
                 + ". The entire response was rejected; no fallback or retry was attempted.",
             )
         return outputs
-
-    # ------------------------------------------------------------------
-    def build_persona(self, product: Product, blog: BlogContent) -> ClientPersona:
-        if not self.settings.grok_api_key:
-            raise GrokGenerationError(
-                "configuration_error",
-                "Cannot generate persona: xAI inference API key is missing.",
-            )
-        prompt = _PERSONA_PROMPT.format(
-            evidence=_product_evidence(product, blog),
-            audience_constraint=audience_constraint(product, blog),
-            casting_rule=_BRAND_CASTING_RULE,
-        )
-        data = self._chat(prompt, product.image_urls)
-        persona = self._parse_persona(data)
-        _, contradicted = self._enforce_persona(product, blog, persona)
-        if contradicted:
-            raise GrokGenerationError(
-                "persona_validation_error",
-                "xAI persona contradicted the product audience. No fallback or retry "
-                "was attempted.",
-            )
-        self._validate_brand_casting(persona)
-        return persona
-
-    # ------------------------------------------------------------------
-    def generate(
-        self,
-        product: Product,
-        blog: BlogContent,
-        concept: CreativeConcept,
-        persona: ClientPersona,
-        campaign: Campaign,
-    ) -> ConceptOutput:
-        if not self.settings.grok_api_key:
-            raise GrokGenerationError(
-                "configuration_error",
-                f"Cannot generate '{concept.name}': xAI inference API key is missing.",
-            )
-        include_person = needs_person(concept.slug)
-        aspect = aspect_for(concept.slug)
-        data = self._call_concept(
-            product, blog, concept, persona, campaign, include_person, aspect
-        )
-        return self._to_output(data, concept, product, include_person, aspect, persona)
-
-    # ------------------------------------------------------------------
-    def _call_concept(
-        self, product, blog, concept, persona, campaign, include_person, aspect
-    ):
-        prompt = _CONCEPT_PROMPT.format(
-            title=product.title,
-            brand=product.vendor or "the brand",
-            summary=first_sentences(product.description_text or "", 400),
-            evidence=_product_evidence(product, blog),
-            audience_constraint=audience_constraint(product, blog),
-            casting_rule=_BRAND_CASTING_RULE,
-            persona=persona.description or persona.visual_description(),
-            concept_name=concept.name,
-            concept_desc=concept.description or concept.name,
-            include_person="YES" if include_person else "NO (product-focused)",
-            aspect=aspect,
-            offer=campaign.badge_text() or "none",
-            code=campaign.code or "none",
-        )
-        return self._chat(prompt, product.image_urls)
 
     def _chat(self, user_prompt: str, image_urls: Optional[List[str]] = None) -> dict:
         images = [url for url in (image_urls or []) if url][:2]

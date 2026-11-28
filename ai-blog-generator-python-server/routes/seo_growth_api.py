@@ -254,7 +254,9 @@ async def restore_repairs(request: Request, payload: RepairRequest):
     job = await db.get_seo_repair_job(sid, payload.job_id)
     if not job:
         raise HTTPException(status_code=404, detail="SEO repair backup was not found for this store.")
-    if job["status"] not in {"complete", "partial"}:
+    # "failed" too: a restart in the middle of an apply leaves changed articles behind. The restore only touches
+    # articles this job changed and that still hold exactly what it wrote, so running it again is safe.
+    if job["status"] not in {"complete", "partial", "failed", "restore_partial"}:
         raise HTTPException(
             status_code=409,
             detail=f"Rollback is unavailable while repair status is '{job['status']}'.",

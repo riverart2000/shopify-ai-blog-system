@@ -56,7 +56,6 @@ class Settings:
 
     # --- Paths ---
     project_root: Path = field(default=PROJECT_ROOT)
-    product_list: Path = field(default=PROJECT_ROOT / "services" / "landing_pages" / "product.list")
     concepts_list: Path = field(default=PROJECT_ROOT / "services" / "landing_pages" / "creative_concepts.list")
     campaign_file: Path = field(default=PROJECT_ROOT / "services" / "landing_pages" / "campaign.txt")
     output_dir: Path = field(default=PROJECT_ROOT / "data" / "landing_pages_output")
@@ -72,21 +71,20 @@ class Settings:
 
         return cls(
             grok_api_key=_get("GROK_API_KEY"),
-            grok_base_url=_get("GROK_BASE_URL", "https://api.x.ai/v1"),
-            grok_model=_get("GROK_MODEL", "grok-4.3"),
-            grok_image_model=_get("GROK_IMAGE_MODEL", "grok-imagine-image"),
-            grok_image_quality_model=_get(
-                "GROK_IMAGE_QUALITY_MODEL", "grok-imagine-image-quality"
-            ),
-            grok_video_model=_get("GROK_VIDEO_MODEL", "grok-imagine-video"),
+            # The values an environment variable does not set are the ones named once, above.
+            grok_base_url=_get("GROK_BASE_URL", cls.grok_base_url),
+            grok_model=_get("GROK_MODEL", cls.grok_model),
+            grok_image_model=_get("GROK_IMAGE_MODEL", cls.grok_image_model),
+            grok_image_quality_model=_get("GROK_IMAGE_QUALITY_MODEL", cls.grok_image_quality_model),
+            grok_video_model=_get("GROK_VIDEO_MODEL", cls.grok_video_model),
             myshopify_domain=_get("MYSHOPIFY_DOMAIN"),
-            shopify_api_version=_get("SHOPIFY_API_VERSION", "2026-01"),
+            shopify_api_version=_get("SHOPIFY_API_VERSION", cls.shopify_api_version),
             shopify_access_token=_get("SHOPIFY_ACCESS_TOKEN"),
             shopify_client_id=_get("SHOPIFY_CLIENT_ID"),
             shopify_client_secret=_get("SHOPIFY_CLIENT_SECRET"),
             storefront_domain=_get("SHOPIFY_STOREFRONT_DOMAIN"),
             storefront_access_token=_get("SHOPIFY_STOREFRONT_ACCESS_TOKEN"),
-            request_timeout=int(_get("REQUEST_TIMEOUT", "30")),
-            grok_timeout=int(_get("GROK_TIMEOUT", "300")),
-            max_retries=int(_get("MAX_RETRIES", "3")),
+            request_timeout=int(_get("REQUEST_TIMEOUT", str(cls.request_timeout))),
+            grok_timeout=int(_get("GROK_TIMEOUT", str(cls.grok_timeout))),
+            max_retries=int(_get("MAX_RETRIES", str(cls.max_retries))),
         )

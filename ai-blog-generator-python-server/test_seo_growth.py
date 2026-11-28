@@ -394,3 +394,68 @@ async def test_safe_repair_preview_apply_and_restore_are_reversible(tmp_path, mo
         assert current["body"] == managed
     finally:
         db.set_db_path(previous_path)
+
+
+@pytest.mark.asyncio
+async def test_a_repair_that_ended_as_failed_can_still_be_rolled_back(tmp_path, monkeypatch):
+    """A restart in the middle of an apply marks the job failed; the articles it had changed must not be stranded."""
+    import asyncio
+    from types import SimpleNamespace
+
+    from routes import seo_growth_api as api
+
+    previous_path = db.get_db_path()
+    db.set_db_path(str(tmp_path / "seo-repair-failed.db"))
+    managed = (
+        "<p>Keep this article.</p>"
+        '<div style="font-size:1px;color:transparent;line-height:1;overflow:hidden;height:1px;" '
+        'aria-hidden="true"><span>keyword</span></div>'
+    )
+    current = {"body": managed}
+
+    async def articles(_store, limit_per_blog=0):
+        return [_article(42, "Repair me", current["body"])]
+
+    async def fetch_body(_store, blog_id, article_id):
+        return current["body"]
+
+    async def update_body(_store, blog_id, article_id, body_html):
+        current["body"] = body_html
+        return body_html
+
+    async def no_audit(*_args, **_kwargs):
+        raise RuntimeError("database is locked")
+
+    monkeypatch.setattr(repair.shopify_client, "fetch_store_articles", articles)
+    monkeypatch.setattr(repair.shopify_client, "fetch_article_body_html", fetch_body)
+    monkeypatch.setattr(repair.shopify_client, "update_article_body_html", update_body)
+    monkeypatch.setattr(repair.db, "create_seo_growth_run", no_audit)
+    monkeypatch.setenv("AI_BLOG_BACKEND_API_KEY", "the-key")
+    request = SimpleNamespace(headers={"x-api-key": "the-key"})
+    try:
+        await db.init_db()
+        await db.upsert_store({
+            "id": "repair-store", "name": "BioLuxeLab",
+            "myshopify_domain": "bio.myshopify.com", "custom_domain": "bioluxelab.com",
+            "client_id": "id", "client_secret": "secret", "default_blog_handle": "news",
+            "default_author": "Team", "sort_order": 0,
+        })
+        job_id = await db.create_seo_repair_job("repair-store", repair.RULE_KEY)
+        await repair.scan_managed_keyword_blocks(job_id, "repair-store")
+        assert await db.begin_seo_repair_phase(
+            "repair-store", job_id, expected_status="awaiting_approval",
+            status="applying", stage="starting_apply",
+        )
+        await repair.apply_managed_keyword_blocks(job_id, "repair-store")
+        # The audit that follows a repair could not start: the repair itself is still complete.
+        assert (await db.get_seo_repair_job("repair-store", job_id))["status"] == "complete"
+        assert current["body"] == "<p>Keep this article.</p>"
+
+        await db.fail_seo_repair_job(job_id, "ServiceRestart", "interrupted by a service restart")
+        payload = api.RepairRequest(store_id="repair-store", job_id=job_id, confirmed=True)
+        assert (await api.restore_repairs(request, payload))["status"] == "restoring"
+        await asyncio.gather(*api._tasks)
+        assert (await db.get_seo_repair_job("repair-store", job_id))["status"] == "restored"
+        assert current["body"] == managed
+    finally:
+        db.set_db_path(previous_path)

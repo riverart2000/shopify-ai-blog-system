@@ -150,25 +150,14 @@ _PAGE_CSS = """
 class LandingPagePublisher:
     def __init__(self, settings: Settings, concept_filter: Optional[List[str]] = None) -> None:
         self.settings = settings
-        self.session = build_session(settings.user_agent, settings.max_retries)
+        self.session = build_session(settings.user_agent, settings.max_retries, settings.request_timeout)
         self.fetcher = ShopifyAdminFetcher(settings, self.session)
         self.token = self.fetcher._access_token()
         self.endpoint = self.fetcher._endpoint()
         self.concept_filter = (
             {c.strip().lower() for c in concept_filter} if concept_filter else None
         )
-
-    def run(self, input_dir: Path, social_dir: Path, published: bool) -> None:
-        if not input_dir.exists():
-            log.error("Input directory %s not found.", input_dir)
-            return
-
-        for json_path in sorted(input_dir.glob("*.json")):
-            log.info("Processing %s for landing page", json_path.name)
-            with open(json_path, "r", encoding="utf-8") as f:
-                data = json.load(f)
-            
-            self._publish_product_page(json_path.stem, data, social_dir, published)
+        self.uploaded_videos: dict = {}  # concept slug -> what this publish uploaded, for the product file
 
     def _publish_product_page(self, handle: str, data: dict, social_dir: Path, published: bool) -> dict:
         product = data.get("product", {})
@@ -212,10 +201,13 @@ class LandingPagePublisher:
         if not concept_data:
             raise RuntimeError(f"No generated images found for {handle}")
 
-        # 2. Upload images to Shopify
+        # 2. Upload images to Shopify (an image already uploaded by an earlier publish is not uploaded again)
         log.info("Uploading %d images to Shopify for %s...", len(concept_data), handle)
+        stored = data.get("shopify_images")
+        if not isinstance(stored, dict):
+            stored = data["shopify_images"] = {}
         for cd in concept_data:
-            url = self._upload_image(cd["image_path"])
+            url = self._shopify_image_url(cd["image_path"], stored)
             if url:
                 cd["cdn_url"] = url
             else:
@@ -252,6 +244,9 @@ class LandingPagePublisher:
                     file_id, shopify_url = self._upload_video(video_path)
                     record["shopify_file_id"] = file_id
                     record["shopify_url"] = shopify_url
+                    self.uploaded_videos[concept_slug] = {
+                        "video_file": video_file, "shopify_file_id": file_id, "shopify_url": shopify_url,
+                    }
                 video_data.append({
                     "slug": concept_slug,
                     "concept": str(record.get("concept") or concept_slug),
@@ -290,10 +285,17 @@ class LandingPagePublisher:
             log.info("✅ Created Draft Landing Page for %s: ID %s", handle, page_id)
 
         # 5. Link the Landing Page back into the Original Blog Post (if applicable)
-        blog = data.get("blog", {})
-        blog_url = blog.get("url")
+        blog_url = (data.get("blog") or {}).get("url")
+        blog_cta = ""
         if blog_url and url:
-            self._update_blog_article_with_link(blog_url, url)
+            try:    # the page is live by now: a problem with the blog post is reported, not raised
+                kept = self._update_blog_article_with_link(blog_url, url)
+                blog_cta = "added" if kept else "not added (already there, or the post was not found)"
+                if kept:    # the post as it was before the first banner, so it can be put back by hand
+                    data.setdefault("blog_cta_backup", {**kept, "blog_url": blog_url})
+            except Exception as exc:  # noqa: BLE001
+                blog_cta = f"failed: {exc}"
+                log.error("Could not add the landing page CTA to %s: %s", blog_url, exc)
 
         rss_result = write_product_section(
             self.settings.project_root / "social" / "feed.xml",
@@ -313,7 +315,20 @@ class LandingPagePublisher:
                 "duplicate_prevented": page_action == "updated",
             },
             "rss": rss_result,
+            "blog_cta": blog_cta,
         }
+
+    def _shopify_image_url(self, image_path: Path, stored: dict) -> Optional[str]:
+        """The image's address on Shopify: the one from an earlier publish while the file is unchanged, else a
+        new upload. `stored` (kept in the product file) maps file name -> {"url", "version"}."""
+        version = image_path.stat().st_mtime_ns
+        known = stored.get(image_path.name) or {}
+        if known.get("url") and known.get("version") == version:
+            return known["url"]
+        url = self._upload_image(image_path)
+        if url:
+            stored[image_path.name] = {"url": url, "version": version}
+        return url
 
     @staticmethod
     def _find_generated_image(social_dir: Path, handle: str, slug: str) -> Optional[Path]:
@@ -340,86 +355,70 @@ class LandingPagePublisher:
                 ordered_data.append(match)
         return ordered_data or concept_data[:3]
 
-    def _update_blog_article_with_link(self, blog_url: str, landing_page_url: str) -> None:
-        """Update a Shopify blog article's content to append a CTA to the landing page."""
-        parsed = urlparse(blog_url)
-        path_parts = parsed.path.strip("/").split("/")
-        # Path looks like: blogs/{blog_handle}/{article_handle}
-        if len(path_parts) >= 3 and path_parts[-3] == "blogs":
-            article_handle = path_parts[-1]
-            
-            # Find the article ID by handle
-            query_find = """
-            query getArticles($query: String!) {
-              articles(first: 1, query: $query) {
-                edges {
-                  node {
-                    id
-                    bodyHtml
-                  }
-                }
-              }
-            }
-            """
-            variables_find = {"query": f"handle:{article_handle}"}
-            resp = self.session.post(
-                self.endpoint, 
-                json={"query": query_find, "variables": variables_find}, 
-                headers={"X-Shopify-Access-Token": self.token}
-            )
-            
-            edges = resp.json().get("data", {}).get("articles", {}).get("edges", [])
-            if not edges:
-                log.warning("Could not find article on Shopify with handle: %s", article_handle)
-                return
-                
-            article_node = edges[0]["node"]
-            article_id = article_node["id"]
-            body_html = article_node.get("bodyHtml", "") or ""
-            
-            # Check if we already linked it to avoid duplicates
-            if landing_page_url in body_html:
-                log.info("Blog article %s already links to the landing page.", article_handle)
-                return
-                
-            # Append a highly visible CTA banner to the end of the blog post
-            banner_html = f"""
+    def _update_blog_article_with_link(self, blog_url: str, landing_page_url: str) -> Optional[dict]:
+        """Append a CTA to the landing page at the end of the blog post at `blog_url`.
+
+        Only the article with exactly that blog and article handle is changed. Returns its id and the body it had
+        before, or None when nothing was changed (already linked, or no such article). Raises when Shopify fails.
+        """
+        match = re.search(r"/blogs/([^/?#]+)/([^/?#]+)", urlparse(blog_url).path)
+        if not match:
+            return None
+        blog_handle, article_handle = match.groups()
+        found = self._graphql(
+            """query getArticles($query: String!) {
+                 articles(first: 10, query: $query) { nodes { id handle body blog { handle } } }
+               }""",
+            {"query": f"handle:{article_handle}"},
+        )
+        # Article handles are only unique inside one blog, and the search can return near matches.
+        article = next(
+            (
+                node for node in (found.get("articles") or {}).get("nodes") or []
+                if node.get("handle") == article_handle and (node.get("blog") or {}).get("handle") == blog_handle
+            ),
+            None,
+        )
+        if article is None:
+            log.warning("Could not find article %s in blog %s on Shopify", article_handle, blog_handle)
+            return None
+        body = article.get("body") or ""
+        if landing_page_url in body:
+            log.info("Blog article %s already links to the landing page.", article_handle)
+            return None
+
+        link = escape(landing_page_url, quote=True)
+        banner = f"""
             <div style="margin-top: 40px; padding: 30px; background-color: #f5f5f7; border-radius: 12px; text-align: center; border: 2px solid #000;">
                 <h3 style="margin-bottom: 15px; font-weight: bold; color: #1d1d1f;">Ready to experience the results yourself?</h3>
                 <p style="margin-bottom: 25px; color: #515154;">We've put together a special offer just for our readers.</p>
-                <a href="{landing_page_url}" style="display: inline-block; background-color: #0071e3; color: #fff; padding: 12px 24px; border-radius: 980px; text-decoration: none; font-weight: bold;">Unlock Your Special Offer</a>
+                <a href="{link}" style="display: inline-block; background-color: #0071e3; color: #fff; padding: 12px 24px; border-radius: 980px; text-decoration: none; font-weight: bold;">Unlock Your Special Offer</a>
             </div>
             """
-            
-            new_body = body_html + banner_html
-            
-            # Update the article
-            query_update = """
-            mutation articleUpdate($id: ID!, $article: ArticleUpdateInput!) {
-              articleUpdate(id: $id, article: $article) {
-                article { id }
-                userErrors { field message }
-              }
-            }
-            """
-            variables_update = {
-                "id": article_id,
-                "article": {
-                    "bodyHtml": new_body
-                }
-            }
-            resp_update = self.session.post(
-                self.endpoint, 
-                json={"query": query_update, "variables": variables_update}, 
-                headers={"X-Shopify-Access-Token": self.token}
-            )
-            
-            update_data = resp_update.json()
-            errors = update_data.get("data", {}).get("articleUpdate", {}).get("userErrors", [])
-            if errors:
-                log.error("Failed to update blog article %s: %s", article_handle, errors)
-            else:
-                log.info("✅ Added landing page CTA to blog post: %s", article_handle)
+        updated = self._graphql(
+            """mutation articleUpdate($id: ID!, $article: ArticleUpdateInput!) {
+                 articleUpdate(id: $id, article: $article) { article { id } userErrors { field message } }
+               }""",
+            {"id": article["id"], "article": {"body": body + banner}},
+        )
+        errors = (updated.get("articleUpdate") or {}).get("userErrors") or []
+        if errors:
+            raise RuntimeError("; ".join(str(error.get("message") or error) for error in errors))
+        log.info("Added landing page CTA to blog post: %s/%s", blog_handle, article_handle)
+        return {"article_id": article["id"], "body": body}
+
+    def _graphql(self, query: str, variables: dict) -> dict:
+        """One Admin GraphQL call; its `data`, or RuntimeError with Shopify's own message."""
+        response = self.session.post(
+            self.endpoint,
+            json={"query": query, "variables": variables},
+            headers={"X-Shopify-Access-Token": self.token},
+        )
+        response.raise_for_status()
+        payload = response.json()
+        if payload.get("errors") or not isinstance(payload.get("data"), dict):
+            raise RuntimeError(f"Shopify refused the request: {json.dumps(payload.get('errors') or payload)[:400]}")
+        return payload["data"]
 
     def _build_html(self, product: dict, campaign: dict, concept_data: list, video_data: Optional[list] = None) -> str:
         blocks = [_PAGE_CSS, "<div class='mkt-page'>"]
@@ -427,6 +426,7 @@ class LandingPagePublisher:
         # We will use the first concept (usually Lifestyle) as the hero
         hero = concept_data[0]
         rest = concept_data[1:]
+        product_title = escape(str(product.get("title") or ""))
         
         product_url = product.get("url", "")
         if campaign.get("code"):
@@ -434,19 +434,21 @@ class LandingPagePublisher:
             params = [(k, v) for k, v in parse_qsl(parts.query, keep_blank_values=True) if k != "discount"]
             params.append(("discount", campaign.get("code")))
             product_url = urlunparse(parts._replace(query=urlencode(params)))
-            
+        product_url = escape(product_url, quote=True)
+
         offer_text = campaign.get("raw", "")
         if not offer_text and campaign.get("discount"):
             offer_text = f"{campaign.get('discount')} OFF"
             if campaign.get("free_shipping"):
                 offer_text += " + FREE SHIPPING"
+        offer_text = escape(str(offer_text))
 
         # HERO SECTION
         blocks.append(f'''
         <div class="mkt-hero">
             <div class="mkt-container" style="align-items: center;">
-                <h1 class="mkt-title">{hero["concept"].get("image_text", {}).get("headline") or product.get("title")}</h1>
-                <p class="mkt-text">{hero["concept"].get("social_text", "")}</p>
+                <h1 class="mkt-title">{escape(str(hero["concept"].get("image_text", {}).get("headline") or "")) or product_title}</h1>
+                <p class="mkt-text">{escape(str(hero["concept"].get("social_text", "")))}</p>
                 <div class="mkt-image-wrapper" style="max-width: 800px; margin: 0 auto 40px auto;">
                     <img src="{hero['cdn_url']}" class="mkt-image" alt="Hero Image">
                 </div>
@@ -459,8 +461,8 @@ class LandingPagePublisher:
         for i, cd in enumerate(rest):
             concept = cd["concept"]
             reverse_class = "reverse" if i % 2 == 1 else ""
-            headline = concept.get("image_text", {}).get("headline") or concept.get("concept")
-            text = concept.get("social_text", "")
+            headline = escape(str(concept.get("image_text", {}).get("headline") or concept.get("concept") or ""), quote=True)
+            text = escape(str(concept.get("social_text", "")))
             
             blocks.append(f'''
             <div class="mkt-section">
@@ -472,7 +474,7 @@ class LandingPagePublisher:
                         <div class="mkt-content">
                             <h2 class="mkt-subtitle">{headline}</h2>
                             <p class="mkt-text">{text}</p>
-                            <a href="{product_url}" class="mkt-cta">Shop {product.get('title')}</a>
+                            <a href="{product_url}" class="mkt-cta">Shop {product_title}</a>
                         </div>
                     </div>
                 </div>
@@ -496,7 +498,7 @@ class LandingPagePublisher:
                         </video>
                     </div>
                     <p class="mkt-text" style="max-width: 760px;">{caption}</p>
-                    <a href="{product_url}" class="mkt-cta">Shop {escape(str(product.get('title') or 'Now'))}</a>
+                    <a href="{product_url}" class="mkt-cta">Shop {product_title or 'Now'}</a>
                 </div>
             </div>
             ''')

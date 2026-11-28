@@ -5,8 +5,10 @@ Two uses, both set in rules/search_demand.json (the code has no values of its ow
 * **Refresh** — a blog post that Google already shows at positions `position_from`
   to `position_to` for a real phrase gets a search title and description written
   for that phrase, and a short section that answers it. A few posts per run, the
-  old version kept (`seo_refreshes` table), and a post is not touched again until
-  `wait_days_before_touching_again` have passed.
+  old version saved before Shopify is changed (`seo_refreshes` table), and a post
+  is not touched again until `wait_days_before_touching_again` have passed, also
+  when it was put back by hand. Putting a post back is refused when the post was
+  changed after its refresh.
 * **New posts** — real phrases with no page inside `no_page_within_position` are
   handed to the blog title generator as the searches to write for.
 
@@ -17,6 +19,7 @@ that page. Its verdict is remembered for `remember_days`.
 """
 from __future__ import annotations
 
+import hashlib
 import html
 import json
 import logging
@@ -36,6 +39,7 @@ import db
 import providers
 import shopify_client
 from config import StoreConfig
+from db.seo_refresh import finish_seo_refresh
 
 from .search_console import collect_search_console
 
@@ -253,8 +257,9 @@ _REAL_SYSTEM = (
 )
 
 
-async def real_phrases(store_id: str, phrases: list[Phrase], titles: dict[str, str], rules: SearchDemandRules) -> list[Phrase]:
-    """The phrases a person would really type, by the rules and (when switched on) the model's remembered verdict."""
+async def real_phrases(store_id: str, phrases: list[Phrase], titles_for, rules: SearchDemandRules) -> list[Phrase]:
+    """The phrases a person would really type, by the rules and (when switched on) the model's remembered verdict.
+    `titles_for(pages)` gives the headlines of those pages; it is only asked for phrases with no verdict yet."""
     candidates = [p for p in phrases if passes_word_rules(p.text, rules.phrases)]
     if not rules.phrases.ask_model_if_real or not candidates:
         return candidates
@@ -267,6 +272,7 @@ async def real_phrases(store_id: str, phrases: list[Phrase], titles: dict[str, s
     verdicts: dict[str, list] = {k: v for k, v in saved.items() if isinstance(v, list) and len(v) == 2 and v[1] >= keep_after}
     unknown = [p for p in candidates if p.text not in verdicts]
     if unknown:
+        titles = await titles_for({p.page for p in unknown})
         provider = await _model(store_id, rules)
         size = rules.phrases.model_batch_size
         for start in range(0, len(unknown), size):
@@ -353,7 +359,7 @@ _ARTICLE = """query($q:String!){ articles(first:5, query:$q){ nodes{
   titleTag: metafield(namespace:"global", key:"title_tag"){value}
   descriptionTag: metafield(namespace:"global", key:"description_tag"){value} } } }"""
 _UPDATE = """mutation($id:ID!, $article:ArticleUpdateInput!){ articleUpdate(id:$id, article:$article){
-  article{id} userErrors{field message} } }"""
+  article{id body} userErrors{field message} } }"""
 _DELETE_METAFIELDS = """mutation($m:[MetafieldIdentifierInput!]!){ metafieldsDelete(metafields:$m){ userErrors{field message} } }"""
 
 
@@ -367,6 +373,10 @@ async def _article(store: StoreConfig, path: str) -> dict[str, Any] | None:
         if node["handle"] == handle and node["blog"]["handle"] == blog and node["isPublished"]:
             return node
     return None
+
+
+def _sha(text: str) -> str:
+    return hashlib.sha256(text.encode("utf-8")).hexdigest()
 
 
 def _plain(body: str, limit: int) -> str:
@@ -468,6 +478,14 @@ async def refresh_article(store_id: str, store: StoreConfig, plan: RefreshPlan, 
         "description_tag": (article.get("descriptionTag") or {}).get("value"),
         "body": article["body"],
     }
+    after = {"title_tag": texts["seo_title"], "description_tag": texts["meta_description"],
+             "question": texts["question"], "answer": texts["answer"]}
+    # The old version is saved first, so a post is never changed without a copy of what was there.
+    refresh_id = await db.record_seo_refresh(
+        store_id, article_gid=article["id"], path=plan.path, phrase=plan.phrase.text,
+        impressions=plan.phrase.impressions, position=plan.phrase.position, before=before, after=after,
+        status="pending",
+    )
     new_body = with_answer(article["body"], texts["question"], texts["answer"], plan.phrase.text)
     result = await shopify_client.graphql_request(store, _UPDATE, {"id": article["id"], "article": {
         "body": new_body,
@@ -478,13 +496,11 @@ async def refresh_article(store_id: str, store: StoreConfig, plan: RefreshPlan, 
     }})
     errors = (result.get("articleUpdate") or {}).get("userErrors") or []
     if errors:
+        await finish_seo_refresh(refresh_id, "refused")
         return {"status": "skipped", "path": plan.path, "reason": f"Shopify refused the change: {errors}"}
-    refresh_id = await db.record_seo_refresh(
-        store_id, article_gid=article["id"], path=plan.path, phrase=plan.phrase.text,
-        impressions=plan.phrase.impressions, position=plan.phrase.position, before=before,
-        after={"title_tag": texts["seo_title"], "description_tag": texts["meta_description"],
-               "question": texts["question"], "answer": texts["answer"]},
-    )
+    written = ((result.get("articleUpdate") or {}).get("article") or {}).get("body")
+    await finish_seo_refresh(
+        refresh_id, "applied", {**after, **({"body_sha256": _sha(written)} if isinstance(written, str) else {})})
     logger.info("Search demand: refreshed %s for '%s' (position %.1f, %d impressions)", plan.path, plan.phrase.text,
                 plan.phrase.position, plan.phrase.impressions,
                 extra={"operation": "search_demand_refresh", "store_id": store_id, "correlation_id": refresh_id})
@@ -492,12 +508,18 @@ async def refresh_article(store_id: str, store: StoreConfig, plan: RefreshPlan, 
 
 
 async def restore_refresh(store_id: str, refresh_id: str) -> dict[str, Any]:
-    """Put a refreshed post back exactly as it was."""
+    """Put a refreshed post back exactly as it was, unless it was changed after the refresh."""
     entry = await db.get_seo_refresh(store_id, refresh_id)
-    if not entry or entry["status"] != "applied":
+    if not entry or entry["status"] not in ("applied", "pending"):   # pending: the run stopped mid-change
         return {"restored": False, "reason": "no applied refresh with that id"}
     store = StoreConfig.from_row(await db.get_store(store_id))
     before = entry["before"]
+    written = entry["after"].get("body_sha256")     # older refreshes have none and are put back unchecked
+    if written:
+        live = await _article(store, entry["path"])
+        if not live or _sha(live["body"]) != written:
+            return {"restored": False, "reason": "the post was changed after the refresh (or is no longer "
+                    "published), so putting the old version back would undo that change"}
     keep = [{"namespace": "global", "key": key, "type": "single_line_text_field", "value": before[key]}
             for key in ("title_tag", "description_tag") if before.get(key)]
     result = await shopify_client.graphql_request(store, _UPDATE, {"id": entry["article_gid"], "article": {
@@ -548,11 +570,11 @@ async def demand(store_id: str, *, rules: SearchDemandRules | None = None) -> di
     phrases = summarise(rows)
     worth_judging = [p for p in phrases if passes_word_rules(p.text, rules.phrases)
                      and p.impressions >= min(rules.refresh.min_impressions, rules.new_posts.min_impressions)]
-    titles = await _titles(store, {p.page for p in worth_judging if _BLOG_POST.match(p.page)})
-    real = await real_phrases(store_id, worth_judging, titles, rules)
+    real = await real_phrases(store_id, worth_judging, lambda pages: _titles(store, pages), rules)
     since = int(time.time()) - rules.refresh.wait_days_before_touching_again * 86400
+    # A post put back by hand counts too: the next run must not undo that. Only a change Shopify refused doesn't.
     touched = {entry["path"] for entry in await db.list_seo_refreshes(store_id, since=since, limit=2000)
-               if entry["status"] == "applied"}
+               if entry["status"] != "refused"}
     return {
         "phrases": len(phrases), "judged": len(worth_judging), "real": real,
         "refresh": plan_refreshes(real, rules.refresh, recently_touched=touched) if rules.refresh.enabled else [],

@@ -55,17 +55,22 @@ class FakeShop:
             for i, p in enumerate(paths, start=1)
         }
         self.deleted = []
+        self.title_lookups = 0
+        self.refuse_updates = False     # Shopify (or the network) fails the update
 
     async def __call__(self, store, query, variables=None, timeout=45):
         if "articles(" in query:
+            self.title_lookups += 1
             handle = variables["q"].split(":", 1)[1]
             return {"articles": {"nodes": [a for a in self.articles.values() if a["handle"] == handle]}}
         if "articleUpdate" in query:
+            if self.refuse_updates:
+                raise RuntimeError("Shopify did not answer")
             article = next(a for a in self.articles.values() if a["id"] == variables["id"])
             article["body"] = variables["article"]["body"]
             for field in variables["article"].get("metafields", []):
                 article["titleTag" if field["key"] == "title_tag" else "descriptionTag"] = {"value": field["value"]}
-            return {"articleUpdate": {"article": {"id": article["id"]}, "userErrors": []}}
+            return {"articleUpdate": {"article": {"id": article["id"], "body": article["body"]}, "userErrors": []}}
         if "metafieldsDelete" in query:
             self.deleted += [m["key"] for m in variables["m"]]
             return {"metafieldsDelete": {"userErrors": []}}
@@ -129,11 +134,14 @@ async def test_model_filters_machine_made_phrases_once_and_remembers(world):
     judged = [p for p in phrases if sd.passes_word_rules(p.text, rules.phrases)]
     order = [p.text for p in judged]
     world["model"].answers = [{"real": [i + 1 for i, t in enumerate(order) if "genealogy" not in t and "new dads" not in t]}]
-    real = await sd.real_phrases(world["store"], phrases, {MATS: "Best Yoga Mats for Beginners"}, rules)
+    async def titles(pages):
+        return {MATS: "Best Yoga Mats for Beginners"}
+
+    real = await sd.real_phrases(world["store"], phrases, titles, rules)
     assert {"genealogy equipment for light sleepers", "best yoga mat for new dads", "mats"}.isdisjoint(p.text for p in real)
     assert "best yoga mat for beginners" in [p.text for p in real]
     assert "shown with: Best Yoga Mats for Beginners" in world["model"].prompts[0]
-    await sd.real_phrases(world["store"], phrases, {}, rules)
+    await sd.real_phrases(world["store"], phrases, titles, rules)
     assert len(world["model"].prompts) == 1                              # remembered
 
 
@@ -179,6 +187,42 @@ async def test_cycle_refreshes_a_post_keeps_the_old_version_and_can_put_it_back(
     assert (await sd.restore_refresh(world["store"], entry["id"]))["restored"]
     assert article["body"] == entry["before"]["body"] and sorted(world["shop"].deleted) == ["description_tag", "title_tag"]
     assert not (await sd.restore_refresh(world["store"], entry["id"]))["restored"]
+
+    world["model"].answers = [GOOD]
+    later = await sd.run_cycle(world["store"], apply=False)              # put back by hand: left alone for the wait
+    assert MATS not in [p["path"] for p in later["plan"]]
+
+
+@pytest.mark.asyncio
+async def test_the_old_version_is_saved_before_shopify_is_changed(world):
+    world["model"].answers = [{"real": list(range(1, 9))}, GOOD]
+    world["shop"].refuse_updates = True
+    done = await sd.run_cycle(world["store"])
+    assert all(r["status"] == "skipped" for r in done["results"])
+    entry = next(e for e in await db.list_seo_refreshes(world["store"]) if e["path"] == MATS)
+    assert entry["status"] == "pending" and entry["before"]["body"].startswith("<p>Intro paragraph.</p>")
+
+
+@pytest.mark.asyncio
+async def test_a_post_edited_after_its_refresh_is_not_overwritten_by_a_restore(world):
+    world["model"].answers = [{"real": list(range(1, 9))}, GOOD]
+    await sd.run_cycle(world["store"])
+    entry = next(e for e in await db.list_seo_refreshes(world["store"]) if e["path"] == MATS)
+    article = world["shop"].articles[MATS]
+    article["body"] += "<p>Added by Joe last week.</p>"
+    result = await sd.restore_refresh(world["store"], entry["id"])
+    assert not result["restored"] and "changed" in result["reason"]
+    assert article["body"].endswith("<p>Added by Joe last week.</p>") and sd.ANSWER_CLASS in article["body"]
+
+
+@pytest.mark.asyncio
+async def test_post_titles_are_only_fetched_for_phrases_not_judged_yet(world):
+    world["model"].answers = [{"real": list(range(1, 9))}]
+    await sd.demand(world["store"])
+    assert world["shop"].title_lookups > 0
+    world["shop"].title_lookups = 0
+    await sd.demand(world["store"])                                        # every verdict is remembered
+    assert world["shop"].title_lookups == 0
 
 
 @pytest.mark.asyncio

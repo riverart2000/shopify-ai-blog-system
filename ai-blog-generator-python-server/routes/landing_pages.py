@@ -4,7 +4,7 @@ import logging
 import re
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import List, Optional
+from typing import Callable, List, Optional
 from fastapi import APIRouter, Depends, HTTPException, BackgroundTasks
 from fastapi.responses import FileResponse
 from pydantic import BaseModel
@@ -12,6 +12,7 @@ from starlette.concurrency import run_in_threadpool
 
 import db
 from providers import ModelRecord
+from routes.api import _verify_backend_api_key
 
 # Note: We're going to import from services.landing_pages
 from services.landing_pages.product_prompts.config import Settings
@@ -27,6 +28,8 @@ router = APIRouter(
     prefix="/api/landing-pages",
     tags=["landing_pages"],
 )
+# Everything but the public RSS feed needs the backend key: `/api/` is open to anything on this Mac.
+private = APIRouter(dependencies=[Depends(_verify_backend_api_key)])
 logger = logging.getLogger("landing_pages")
 
 class GeneratePromptsRequest(BaseModel):
@@ -37,7 +40,6 @@ class GeneratePromptsRequest(BaseModel):
 
 class GenerateSocialRequest(BaseModel):
     handle: str
-    backend: str = "grok"
     quality: bool = False
     variations: int = 1
     concept_filter: Optional[List[str]] = None
@@ -79,12 +81,33 @@ def _read_product_json(settings: Settings, handle: str) -> tuple[Path, dict]:
     return json_path, json.loads(json_path.read_text(encoding="utf-8"))
 
 
-def _write_product_json(json_path: Path, data: dict) -> None:
+def _update_product_json(json_path: Path, change: Callable[[dict], None]) -> dict:
+    """Apply `change` to the product file as it is on disk now and write it back in one step.
+
+    Routes wait minutes on Grok or Shopify. Writing back the copy they read at the start would wipe whatever
+    was saved meanwhile (another concept's script, edited text), so every write goes through here.
+    """
+    data = json.loads(json_path.read_text(encoding="utf-8"))
+    change(data)
     temporary_path = json_path.with_suffix(".json.tmp")
     temporary_path.write_text(
         json.dumps(data, indent=2, ensure_ascii=False), encoding="utf-8"
     )
     temporary_path.replace(json_path)
+    return data
+
+
+def _edit_video(json_path: Path, concept_slug: str, edit: Callable[[dict], None]) -> dict:
+    """Change one concept's video record in the product file; returns the record as saved."""
+    def change(data: dict) -> None:
+        videos = data.get("marketing_videos")
+        if not isinstance(videos, dict):
+            videos = data["marketing_videos"] = {}
+        record = videos.get(concept_slug) if isinstance(videos.get(concept_slug), dict) else {}
+        edit(record)
+        videos[concept_slug] = record
+
+    return _update_product_json(json_path, change)["marketing_videos"][concept_slug]
 
 
 def _find_creative_concept(data: dict, concept_slug: str) -> dict:
@@ -122,10 +145,9 @@ def _apply_store_grok_model(settings: Settings, row: dict) -> bool:
     settings.grok_api_key = api_key
     settings.grok_base_url = endpoint
     configured_name = (model.model_name or "").strip()
-    settings.grok_model = (
-        "grok-4.3" if configured_name in ("", "grok-latest", "grok-4.3-latest")
-        else configured_name
-    )
+    # A store model left on "latest" uses the landing-page model (Settings.grok_model, the one place it is named).
+    default = Settings.grok_model
+    settings.grok_model = default if configured_name in ("", "grok-latest", f"{default}-latest") else configured_name
     timeout = model.extra.get("timeout")
     if timeout:
         settings.grok_timeout = int(timeout)
@@ -193,7 +215,7 @@ def landing_page_product_summary(json_file: Path, data: dict) -> dict:
         },
     }
 
-@router.get("/products")
+@private.get("/products")
 async def list_products():
     """
     List all generated products by scanning the output_dir.
@@ -211,14 +233,14 @@ async def list_products():
                 pass
     return {"products": products}
 
-@router.get("/credits")
+@private.get("/credits")
 async def landing_page_credits(shop: str = ""):
     """Read xAI prepaid balance before any paid generation is attempted."""
     credit = await run_in_threadpool(check_xai_credit)
     return {"success": True, "shop": shop, "credit": credit}
 
 
-@router.post("/generate-prompts")
+@private.post("/generate-prompts")
 async def generate_prompts(
     req: GeneratePromptsRequest, background_tasks: BackgroundTasks
 ):
@@ -289,7 +311,7 @@ async def generate_prompts(
     }
 
 
-@router.get("/generate-prompts/jobs/{job_id}")
+@private.get("/generate-prompts/jobs/{job_id}")
 async def generation_job_status(job_id: str):
     """Poll persisted progress or the exact terminal failure."""
     job = await run_in_threadpool(get_job, job_id)
@@ -297,7 +319,7 @@ async def generation_job_status(job_id: str):
         raise HTTPException(status_code=404, detail=f"Generation job '{job_id}' was not found.")
     return {"success": True, "job": job}
 
-@router.post("/generate-social")
+@private.post("/generate-social")
 async def generate_social(req: GenerateSocialRequest):
     """Run generate_social.py logic for a product handle."""
     settings = get_settings()
@@ -307,7 +329,6 @@ async def generate_social(req: GenerateSocialRequest):
     def run_publisher():
         publisher = SocialPublisher(
             settings,
-            backend_name=req.backend,
             quality=req.quality,
             variations=req.variations,
             concept_filter=req.concept_filter,
@@ -355,7 +376,7 @@ async def generate_social(req: GenerateSocialRequest):
         logger.exception("Social image generation failed for handle=%s", safe_handle)
         raise HTTPException(status_code=500, detail=str(e))
 
-@router.get("/products/{handle}")
+@private.get("/products/{handle}")
 async def get_product(handle: str):
     """Get the generated JSON data for a specific product."""
     settings = get_settings()
@@ -372,7 +393,7 @@ async def get_product(handle: str):
     except Exception as e:
         raise HTTPException(status_code=500, detail=str(e))
 
-@router.put("/products/{handle}")
+@private.put("/products/{handle}")
 async def update_product(handle: str, update_data: dict):
     """Update the generated JSON data for a specific product (e.g. edited text)."""
     settings = get_settings()
@@ -383,14 +404,15 @@ async def update_product(handle: str, update_data: dict):
     if not json_path.exists():
         raise HTTPException(status_code=404, detail="Product JSON not found")
     
-    try:
-        current_data = json.loads(json_path.read_text(encoding="utf-8"))
+    def change(current_data: dict) -> None:
         if "data" in update_data:
-            current_data = update_data["data"]
+            current_data.clear()
+            current_data.update(update_data["data"])
         else:
             current_data.update(update_data)
-            
-        json_path.write_text(json.dumps(current_data, indent=2, ensure_ascii=False), encoding="utf-8")
+
+    try:
+        _update_product_json(json_path, change)
         return {"success": True, "message": "Updated successfully"}
     except Exception as e:
         raise HTTPException(status_code=500, detail=str(e))
@@ -405,7 +427,7 @@ async def get_rss_feed():
     
     return FileResponse(feed_path, media_type="application/rss+xml")
 
-@router.get("/rss/{handle}")
+@private.get("/rss/{handle}")
 async def get_product_rss_section(handle: str):
     """Return the landing-page RSS items for one product."""
     settings = get_settings()
@@ -417,7 +439,7 @@ async def get_product_rss_section(handle: str):
     section["feed_url"] = landing_pages_rss_url()
     return {"success": True, "rss": section}
 
-@router.get("/images/{filename}")
+@private.get("/images/{filename}")
 async def get_image(filename: str):
     """Serve images from the output directory."""
     settings = get_settings()
@@ -427,7 +449,7 @@ async def get_image(filename: str):
     
     return FileResponse(img_path)
 
-@router.get("/social/images/{filename}")
+@private.get("/social/images/{filename}")
 async def get_social_image(filename: str):
     """Serve images from the social directory."""
     settings = get_settings()
@@ -437,7 +459,7 @@ async def get_social_image(filename: str):
     
     return FileResponse(img_path)
 
-@router.get("/social/videos/{filename}")
+@private.get("/social/videos/{filename}")
 async def get_social_video(filename: str):
     """Serve a generated marketing video from the social directory."""
     settings = get_settings()
@@ -448,7 +470,7 @@ async def get_social_video(filename: str):
         raise HTTPException(status_code=404, detail="Marketing video not found")
     return FileResponse(video_path, media_type="video/mp4", filename=filename)
 
-@router.post("/videos/script")
+@private.post("/videos/script")
 async def create_video_script(req: VideoScriptRequest):
     """Ask Grok to create and persist a 6–12 second video plan."""
     settings = get_settings()
@@ -471,23 +493,21 @@ async def create_video_script(req: VideoScriptRequest):
         script = await run_in_threadpool(
             service.create_script, data, concept, social_text
         )
-        videos = data.setdefault("marketing_videos", {})
-        record = videos.get(concept_slug) if isinstance(videos.get(concept_slug), dict) else {}
-        record.update({
-            "concept": str(concept.get("concept") or req.concept),
-            "concept_slug": concept_slug,
-            "script": script,
-            "posting_text": script.get("posting_text") or social_text,
-            "status": "script_ready",
-            "approved": False,
-            "last_error": "",
-        })
-        # A new script invalidates any old render and approval for this concept.
-        for key in ("video_file", "video_version", "shopify_url", "shopify_file_id", "generated_at", "request_id"):
-            record.pop(key, None)
-        videos[concept_slug] = record
-        _write_product_json(json_path, data)
-        return {"success": True, "video": record}
+        def new_script(record: dict) -> None:
+            record.update({
+                "concept": str(concept.get("concept") or req.concept),
+                "concept_slug": concept_slug,
+                "script": script,
+                "posting_text": script.get("posting_text") or social_text,
+                "status": "script_ready",
+                "approved": False,
+                "last_error": "",
+            })
+            # A new script invalidates any old render and approval for this concept.
+            for key in ("video_file", "video_version", "shopify_url", "shopify_file_id", "generated_at", "request_id"):
+                record.pop(key, None)
+
+        return {"success": True, "video": _edit_video(json_path, concept_slug, new_script)}
     except Exception as exc:
         error_message = f"{type(exc).__name__}: {exc}"
         logger.error(
@@ -499,32 +519,23 @@ async def create_video_script(req: VideoScriptRequest):
             extra={"operation": "create_ugc_video_script"},
         )
         if json_path is not None and data:
-            videos = data.setdefault("marketing_videos", {})
-            record = (
-                videos.get(concept_slug)
-                if isinstance(videos.get(concept_slug), dict)
-                else {}
-            )
-            record.update({
+            _edit_video(json_path, concept_slug, lambda record: record.update({
                 "concept": str(record.get("concept") or req.concept),
                 "concept_slug": concept_slug,
                 "status": "error",
                 "approved": False,
                 "last_error": error_message,
-            })
-            videos[concept_slug] = record
-            _write_product_json(json_path, data)
+            }))
         raise HTTPException(status_code=500, detail=str(exc))
 
-@router.post("/videos/generate")
+@private.post("/videos/generate")
 async def generate_marketing_video(req: GenerateVideoRequest):
     """Render a previously reviewed Grok script and persist the MP4."""
     settings = get_settings()
     await _configure_store_grok(settings, req.shop)
     safe_handle = slugify(req.handle)
     concept_slug = slugify(req.concept)
-    json_path: Optional[Path] = None
-    data: dict = {}
+    has_record = False   # the "generating" mark was saved, so a failure is saved on the record too
     try:
         json_path, data = _read_product_json(settings, safe_handle)
         videos = data.get("marketing_videos") or {}
@@ -538,10 +549,10 @@ async def generate_marketing_video(req: GenerateVideoRequest):
                 f"No source social image was found for concept: {concept_slug}"
             )
         output_path = social_dir / f"{safe_handle}__{concept_slug}.mp4"
-        record["status"] = "generating"
-        record["last_error"] = ""
-        record["approved"] = False
-        _write_product_json(json_path, data)
+        _edit_video(json_path, concept_slug, lambda record: record.update(
+            {"status": "generating", "last_error": "", "approved": False}
+        ))
+        has_record = True
 
         service = LandingPageVideoService(
             settings, build_session(settings.user_agent, settings.max_retries)
@@ -549,33 +560,30 @@ async def generate_marketing_video(req: GenerateVideoRequest):
         generated = await run_in_threadpool(
             service.generate_video, record["script"], image_path, output_path
         )
-        record.update(generated)
-        record.update({"status": "generated", "approved": False, "last_error": ""})
-        record.pop("shopify_url", None)
-        record.pop("shopify_file_id", None)
-        _write_product_json(json_path, data)
-        return {"success": True, "video": record}
+
+        def rendered(record: dict) -> None:
+            record.update(generated)
+            record.update({"status": "generated", "approved": False, "last_error": ""})
+            record.pop("shopify_url", None)
+            record.pop("shopify_file_id", None)
+
+        return {"success": True, "video": _edit_video(json_path, concept_slug, rendered)}
     except Exception as exc:
-        if json_path is not None and data:
-            videos = data.get("marketing_videos") or {}
-            record = videos.get(concept_slug)
-            if isinstance(record, dict):
-                record["status"] = "error"
-                record["last_error"] = str(exc)
-                _write_product_json(json_path, data)
+        if has_record:
+            _edit_video(json_path, concept_slug, lambda record: record.update(
+                {"status": "error", "last_error": str(exc)}
+            ))
         raise HTTPException(status_code=500, detail=str(exc))
 
-@router.put("/videos/{handle}/{concept}")
+@private.put("/videos/{handle}/{concept}")
 async def update_marketing_video(handle: str, concept: str, req: UpdateVideoRequest):
     """Save script/posting-text edits or approve a generated video."""
     settings = get_settings()
     safe_handle = slugify(handle)
     concept_slug = slugify(concept)
-    try:
-        json_path, data = _read_product_json(settings, safe_handle)
-        videos = data.get("marketing_videos") or {}
-        record = videos.get(concept_slug)
-        if not isinstance(record, dict):
+
+    def edit(record: dict) -> None:
+        if not record:
             raise ValueError("Create the video script before editing or approving it.")
         if req.script is not None:
             duration = int(req.script.get("duration_seconds") or 0)
@@ -596,12 +604,13 @@ async def update_marketing_video(handle: str, concept: str, req: UpdateVideoRequ
                 raise ValueError("Generate the video before approving it.")
             record["approved"] = req.approved
             record["status"] = "approved" if req.approved else "generated"
-        _write_product_json(json_path, data)
-        return {"success": True, "video": record}
+
+    try:
+        return {"success": True, "video": _edit_video(_product_json_path(settings, safe_handle), concept_slug, edit)}
     except Exception as exc:
         raise HTTPException(status_code=500, detail=str(exc))
 
-@router.get("/social/{handle}")
+@private.get("/social/{handle}")
 async def get_social_items(handle: str):
     """Get the generated social images and texts for a product."""
     settings = get_settings()
@@ -641,7 +650,7 @@ async def get_social_items(handle: str):
             })
     return {"success": True, "items": items}
 
-@router.put("/social/{handle}/{concept}")
+@private.put("/social/{handle}/{concept}")
 async def update_social_text(handle: str, concept: str, update_data: dict):
     """Update the text for a specific social post."""
     settings = get_settings()
@@ -655,7 +664,7 @@ async def update_social_text(handle: str, concept: str, update_data: dict):
     
     raise HTTPException(status_code=400, detail="Missing text in update payload")
 
-@router.post("/publish")
+@private.post("/publish")
 async def publish_landing_page(req: PublishLandingPageRequest):
     """Run publish_landing_page.py logic."""
     settings = get_settings()
@@ -679,16 +688,26 @@ async def publish_landing_page(req: PublishLandingPageRequest):
         )
         result["rss"]["feed_url"] = landing_pages_rss_url()
         result["published_at"] = datetime.now(timezone.utc).isoformat()
-        data["landing_page_publication"] = result
-        temporary_path = json_path.with_suffix(".json.tmp")
-        temporary_path.write_text(
-            json.dumps(data, indent=2, ensure_ascii=False), encoding="utf-8"
-        )
-        temporary_path.replace(json_path)
+
+        def published(fresh: dict) -> None:
+            fresh["landing_page_publication"] = result
+            for key in ("shopify_images", "blog_cta_backup"):    # what this publish uploaded or backed up
+                if key in data:
+                    fresh[key] = data[key]
+            videos = fresh.get("marketing_videos") if isinstance(fresh.get("marketing_videos"), dict) else {}
+            for slug, uploaded in publisher.uploaded_videos.items():
+                record = videos.get(slug)
+                if isinstance(record, dict) and record.get("video_file") == uploaded["video_file"]:
+                    record.update(uploaded)
+
+        _update_product_json(json_path, published)
         return result
-    
+
     try:
         result = await run_in_threadpool(run_publish)
         return {"success": True, "publication": result}
     except Exception as e:
         raise HTTPException(status_code=500, detail=str(e))
+
+
+router.include_router(private)

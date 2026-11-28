@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import functools
 import logging
 import re
 import unicodedata
@@ -21,27 +22,20 @@ _LOGGER_NAME = "product_prompts"
 
 
 def get_logger(name: Optional[str] = None) -> logging.Logger:
-    """Return a package logger; configured once by :func:`configure_logging`."""
+    """Return a package logger (it logs through the server's own logging set-up)."""
     return logging.getLogger(_LOGGER_NAME if name is None else f"{_LOGGER_NAME}.{name}")
 
 
-def configure_logging(verbose: bool = False) -> None:
-    level = logging.DEBUG if verbose else logging.INFO
-    logger = logging.getLogger(_LOGGER_NAME)
-    logger.setLevel(level)
-    if not logger.handlers:
-        handler = logging.StreamHandler()
-        handler.setFormatter(
-            logging.Formatter("%(asctime)s %(levelname)-7s %(name)s | %(message)s")
-        )
-        logger.addHandler(handler)
-    logger.propagate = False
+def build_session(user_agent: str, max_retries: int = 3, timeout: Optional[float] = None) -> requests.Session:
+    """Retry safe reads only. Paid POST operations are always attempted once.
 
-
-def build_session(user_agent: str, max_retries: int = 3) -> requests.Session:
-    """Retry safe reads only. Paid POST operations are always attempted once."""
+    `timeout` (seconds) applies to every call that does not set its own: requests has none by default, so a
+    stalled connection would otherwise hang the request for good.
+    """
     session = requests.Session()
     session.headers.update({"User-Agent": user_agent})
+    if timeout:
+        session.request = functools.partial(session.request, timeout=timeout)  # type: ignore[method-assign]
     if Retry is not None:
         retry = Retry(
             total=max_retries,

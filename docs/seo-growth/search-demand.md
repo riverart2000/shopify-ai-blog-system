@@ -52,7 +52,10 @@ python -m services.seo_growth.search_demand --restore <id>  # put one post back 
 ```
 
 Every refresh is kept in the `seo_refreshes` table with the post's earlier body, search title and
-description. The scheduler runs the cycle every `run_every_days` days for each store with Search Console
+description. The earlier version is saved before Shopify is changed (`pending`), then marked `applied`,
+or `refused` if Shopify said no. A restored post is left alone for the rest of its wait, like a refreshed
+one. `--restore` refuses when the post was edited after its refresh, so it never undoes a later edit.
+The scheduler runs the cycle every `run_every_days` days for each store with Search Console
 connected (Settings on the SEO Growth page).
 
 ## Judging whether it works

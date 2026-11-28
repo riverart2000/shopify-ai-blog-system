@@ -61,3 +61,14 @@ async def mark_seo_refresh_restored(refresh_id: str) -> None:
             "UPDATE seo_refreshes SET status='restored', restored_at=? WHERE id=?", (int(time.time()), refresh_id),
         )
         await conn.commit()
+
+
+async def finish_seo_refresh(refresh_id: str, status: str, after: Optional[dict[str, Any]] = None) -> None:
+    """What became of a refresh recorded as 'pending' before Shopify was changed: 'applied' or 'refused'."""
+    async with aiosqlite.connect(get_db_path()) as conn:
+        await conn.execute("UPDATE seo_refreshes SET status=? WHERE id=?", (status, refresh_id))
+        if after is not None:
+            await conn.execute(
+                "UPDATE seo_refreshes SET after_json=? WHERE id=?", (json.dumps(after, ensure_ascii=False), refresh_id),
+            )
+        await conn.commit()

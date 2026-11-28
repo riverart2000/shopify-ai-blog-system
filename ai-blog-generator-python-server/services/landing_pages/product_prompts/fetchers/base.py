@@ -16,8 +16,8 @@ from ..models import Product
 class ProductFetcher(abc.ABC):
     """Fetch a normalised :class:`Product` from a source.
 
-    Concrete implementations decide *how* the data is retrieved (public web
-    JSON, Shopify Admin GraphQL, Storefront API, ...). The pipeline only
+    Concrete implementations decide *how* the data is retrieved (today: the
+    Shopify Admin GraphQL API). The pipeline only
     depends on this interface, so new sources can be added without touching
     orchestration code.
     """

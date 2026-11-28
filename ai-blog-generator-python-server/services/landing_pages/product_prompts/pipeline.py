@@ -1,50 +1,42 @@
-"""Pipeline orchestration: URL list -> per-product JSON + images."""
+"""Pipeline orchestration: one product URL -> its JSON file + images."""
 
 from __future__ import annotations
 
 import json
 from pathlib import Path
-from typing import Callable, List, Optional
+from typing import Callable, Optional
 
 from .blog import BlogScraper
 from .campaign import load_campaign
 from .config import Settings
-from .fetchers import get_fetcher
+from .fetchers.shopify import ShopifyAdminFetcher
 from .images import ImageDownloader
 from .models import BlogContent, ProductOutput
 from .concepts import load_concepts
-from .prompting import get_generator
+from .prompting.grok import GrokPromptGenerator
 from .utils import build_session, get_logger, slugify
 
 log = get_logger("pipeline")
-
-
-def read_url_list(path: Path) -> List[str]:
-    if not path.exists():
-        raise FileNotFoundError(f"Product list not found: {path}")
-    urls: List[str] = []
-    for line in path.read_text(encoding="utf-8").splitlines():
-        stripped = line.strip()
-        if stripped and not stripped.startswith("#"):
-            urls.append(stripped)
-    if not urls:
-        raise ValueError(f"No product URLs found in {path}")
-    return urls
 
 
 class Pipeline:
     def __init__(
         self,
         settings: Settings,
-        fetcher_name: str = "web",
+        fetcher_name: str = "shopify",
         generator_name: str = "grok",
         max_images: int = 3,
         progress_callback: Optional[Callable[[str, int, str], None]] = None,
     ) -> None:
         self.settings = settings
         self.session = build_session(settings.user_agent, settings.max_retries)
-        self.fetcher = get_fetcher(fetcher_name, settings, self.session)
-        self.generator = get_generator(generator_name, settings, self.session)
+        # The names are still passed by services/landing_page_jobs.py; Shopify and Grok are all there is.
+        if fetcher_name.lower() not in ("shopify", "admin", "admin-api"):
+            raise ValueError(f"Unknown fetcher '{fetcher_name}'. Products are read from Shopify.")
+        if generator_name.lower() not in ("grok", "xai", "llm"):
+            raise ValueError(f"Unknown prompt generator '{generator_name}'. Prompts are written by Grok.")
+        self.fetcher = ShopifyAdminFetcher(settings, self.session)
+        self.generator = GrokPromptGenerator(settings, self.session)
         self.blog_scraper = BlogScraper(settings, self.session)
         self.downloader = ImageDownloader(settings, self.session)
         self.concepts = load_concepts(settings.concepts_list)
@@ -64,15 +56,6 @@ class Pipeline:
         log.info("%s (%d%%): %s", stage, progress, message)
         if self.progress_callback:
             self.progress_callback(stage, progress, message)
-
-    def run(self, urls: List[str]) -> List[Path]:
-        outputs: List[Path] = []
-        for url in urls:
-            try:
-                outputs.append(self.process_one(url))
-            except Exception as exc:  # noqa: BLE001 - one bad URL shouldn't stop the batch
-                log.error("Failed to process %s: %s", url, exc)
-        return outputs
 
     def process_one(self, url: str) -> Path:
         log.info("Processing %s", url)
@@ -104,8 +87,7 @@ class Pipeline:
             assets[0].local_path if assets else None,
         )
 
-        # 3. Profile the ideal client and generate every concept. Backends may
-        #    do this in a single API call (Grok) or per-concept (template).
+        # 3. Profile the ideal client and generate every concept in one Grok request.
         self._progress(
             "waiting_for_grok", 55,
             f"Sent one request to {self.settings.grok_model}; waiting for its response. No retries are enabled.",

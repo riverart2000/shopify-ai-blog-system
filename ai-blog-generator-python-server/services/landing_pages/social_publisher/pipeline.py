@@ -10,8 +10,7 @@ from services.landing_pages.product_prompts.config import Settings
 from services.landing_pages.product_prompts.utils import build_session, get_logger, slugify
 
 from .caption import build_post_text
-from .image_backends import get_image_backend
-from .loader import iter_products
+from .image_backends.grok import GrokImageBackend
 
 log = get_logger("social.pipeline")
 
@@ -20,7 +19,6 @@ class SocialPublisher:
     def __init__(
         self,
         settings: Settings,
-        backend_name: str = "grok",
         quality: bool = False,
         variations: int = 1,
         concept_filter: Optional[List[str]] = None,
@@ -29,9 +27,7 @@ class SocialPublisher:
     ) -> None:
         self.settings = settings
         self.session = build_session(settings.user_agent, settings.max_retries)
-        self.backend = get_image_backend(
-            backend_name, settings, self.session, quality=quality
-        )
+        self.backend = GrokImageBackend(settings, self.session, quality=quality)
         self.variations = max(1, variations)
         self.concept_filter = (
             {c.strip().lower() for c in concept_filter} if concept_filter else None
@@ -48,15 +44,6 @@ class SocialPublisher:
             self.variations,
             self.max_references,
         )
-
-    # ------------------------------------------------------------------
-    def run(self, input_dir: Path, output_dir: Path) -> List[Path]:
-        output_dir.mkdir(parents=True, exist_ok=True)
-        produced: List[Path] = []
-        for path, data in iter_products(input_dir):
-            log.info("Publishing from %s", path.name)
-            produced.extend(self._process_product(path, data, output_dir))
-        return produced
 
     # ------------------------------------------------------------------
     def _process_product(self, path: Path, data: dict, output_dir: Path) -> List[Path]:

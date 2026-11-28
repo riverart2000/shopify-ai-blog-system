@@ -30,8 +30,7 @@ class ImageBackend(abc.ABC):
     """Turn a text prompt into one or more rendered images.
 
     Concrete backends encapsulate a specific image model / API. The pipeline
-    depends only on this interface, so new providers can be added by dropping in
-    a new subclass and registering it in ``get_image_backend``.
+    depends only on this interface, so a new provider is a new subclass.
     """
 
     name: str = "base"

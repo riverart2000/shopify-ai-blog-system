@@ -47,7 +47,7 @@ from services.landing_page_jobs import (
     update_progress,
 )
 from services.landing_pages.product_prompts.prompting.template import (
-    TemplatePromptGenerator,
+    fallback_persona,
     infer_target_sex,
 )
 
@@ -119,9 +119,7 @@ def test_persona_uses_explicit_mens_title_over_female_blog_copy() -> None:
         "A home fitness solution discussed by men and women.",
     )
     blog = BlogContent(text="Sarah explains why women enjoy convenient home workouts.")
-    generator = TemplatePromptGenerator(SimpleNamespace())
-
-    persona = generator.build_persona(product, blog)
+    persona = fallback_persona(product, blog)
 
     assert infer_target_sex(product, blog) == "man"
     assert persona.sex == "man"
@@ -130,7 +128,7 @@ def test_persona_uses_explicit_mens_title_over_female_blog_copy() -> None:
 
 def test_persona_uses_explicit_womens_title_over_male_description() -> None:
     product = _product("Women's Recovery Support", "Men also use recovery products.")
-    persona = TemplatePromptGenerator(SimpleNamespace()).build_persona(product, BlogContent())
+    persona = fallback_persona(product, BlogContent())
     assert persona.sex == "woman"
 
 
@@ -332,7 +330,7 @@ def test_strength_product_fallback_is_not_default_woman() -> None:
         "Build Stronger Grip Daily with This Easy Hand Trainer",
         "Improve grip strength for weightlifting and forearm training.",
     )
-    persona = TemplatePromptGenerator(SimpleNamespace()).build_persona(
+    persona = fallback_persona(
         product, BlogContent()
     )
     assert persona.sex == "man"
@@ -341,7 +339,7 @@ def test_strength_product_fallback_is_not_default_woman() -> None:
 
 def test_neutral_fallback_has_no_gender_default() -> None:
     product = _product("Portable Wellness Carry Case", "Keeps daily items organised.")
-    persona = TemplatePromptGenerator(SimpleNamespace()).build_persona(
+    persona = fallback_persona(
         product, BlogContent()
     )
     assert persona.sex == "person"
@@ -897,3 +895,174 @@ def test_shopify_video_upload_uses_video_staging_and_returns_mp4(tmp_path: Path)
         "contentType": "VIDEO",
         "originalSource": "https://staged.test/video",
     }
+
+
+def test_every_landing_page_route_needs_the_backend_key_except_the_public_feed(monkeypatch) -> None:
+    """`/api/` is open to anything on this Mac, so each route checks the key itself. The RSS feed is public."""
+    import re
+
+    from fastapi import FastAPI
+    from fastapi.testclient import TestClient
+
+    from routes.landing_pages import router
+
+    monkeypatch.setenv("AI_BLOG_BACKEND_API_KEY", "the-key")
+    app = FastAPI()
+    app.include_router(router)
+    client = TestClient(app)
+    checked = 0
+    for route in router.routes:
+        path = re.sub(r"\{[^}]+\}", "x", route.path)
+        for method in route.methods:
+            status = client.request(method, path).status_code
+            if (method, route.path) == ("GET", "/api/landing-pages/rss"):
+                assert status != 401
+            else:
+                assert status == 401, f"{method} {route.path} answered {status} without the key"
+                checked += 1
+    assert checked >= 17
+    assert client.get("/api/landing-pages/products", headers={"x-api-key": "the-key"}).status_code == 200
+
+
+ARTICLES = [
+    {"id": "gid://shopify/Article/1", "handle": "guide", "body": "<p>Other blog.</p>", "blog": {"handle": "news"}},
+    {"id": "gid://shopify/Article/2", "handle": "guide", "body": "<p>Right one.</p>", "blog": {"handle": "wellness"}},
+]
+
+
+def test_blog_cta_goes_on_the_exact_article_only_and_the_old_body_is_kept() -> None:
+    publisher = publisher_with_payloads([
+        {"data": {"articles": {"nodes": ARTICLES}}},
+        {"data": {"articleUpdate": {"article": {"id": "gid://shopify/Article/2"}, "userErrors": []}}},
+    ])
+    kept = publisher._update_blog_article_with_link(
+        "https://shop.test/blogs/wellness/guide", "https://shop.test/pages/item-offer"
+    )
+    assert kept == {"article_id": "gid://shopify/Article/2", "body": "<p>Right one.</p>"}
+    update = publisher.session.calls[1]["json"]["variables"]
+    assert update["id"] == "gid://shopify/Article/2"
+    assert update["article"]["body"].startswith("<p>Right one.</p>") and "item-offer" in update["article"]["body"]
+
+    # The same article handle exists only in another blog: nothing is changed.
+    publisher = publisher_with_payloads([{"data": {"articles": {"nodes": ARTICLES[:1]}}}])
+    assert publisher._update_blog_article_with_link(
+        "https://shop.test/blogs/wellness/guide", "https://shop.test/pages/item-offer"
+    ) is None
+    assert len(publisher.session.calls) == 1
+
+
+def test_blog_cta_reports_a_shopify_error_instead_of_success() -> None:
+    publisher = publisher_with_payloads([{"errors": [{"message": "Throttled"}]}])
+    with pytest.raises(RuntimeError, match="Throttled"):
+        publisher._update_blog_article_with_link(
+            "https://shop.test/blogs/wellness/guide", "https://shop.test/pages/item-offer"
+        )
+    publisher = publisher_with_payloads([
+        {"data": {"articles": {"nodes": ARTICLES}}},
+        {"data": {"articleUpdate": {"article": None, "userErrors": [{"message": "Body is too long"}]}}},
+    ])
+    with pytest.raises(RuntimeError, match="Body is too long"):
+        publisher._update_blog_article_with_link(
+            "https://shop.test/blogs/wellness/guide", "https://shop.test/pages/item-offer"
+        )
+
+
+def test_landing_page_text_is_escaped_everywhere() -> None:
+    publisher = publisher_with_payloads([])
+    concept = {"concept": "Hero", "image_text": {"headline": 'The "Glow" <Ritual>'}, "social_text": "5 < 6 & <b>7</b>"}
+    html = publisher._build_html(
+        {"title": "Tom & <Jerry>", "url": "https://shop.test/products/item"},
+        {"raw": "20% <off>"},
+        [{"concept": concept, "cdn_url": "https://cdn.test/a.jpg"},
+         {"concept": concept, "cdn_url": "https://cdn.test/b.jpg"}],
+    )
+    assert 'alt="The &quot;Glow&quot; &lt;Ritual&gt;"' in html
+    assert "Shop Tom &amp; &lt;Jerry&gt;" in html and "20% &lt;off&gt;" in html
+    for raw in ("<Ritual>", "<b>7</b>", "<Jerry>", "<off>"):
+        assert raw not in html
+
+
+def test_session_calls_have_a_timeout_unless_the_call_sets_its_own() -> None:
+    import requests
+
+    seen: list = []
+
+    class Adapter(requests.adapters.BaseAdapter):
+        def send(self, request, timeout=None, **kwargs):
+            seen.append(timeout)
+            response = requests.Response()
+            response.status_code, response.request, response.url = 200, request, request.url
+            return response
+
+        def close(self) -> None:
+            return None
+
+    session = build_session("test-agent", 0, timeout=7)
+    session.mount("https://", Adapter())
+    session.post("https://shop.test/graphql.json", json={})
+    session.get("https://shop.test/slow", timeout=99)
+    assert seen == [7, 99]
+
+
+def test_an_unchanged_image_is_not_uploaded_to_shopify_again(tmp_path: Path) -> None:
+    import os
+
+    publisher = publisher_with_payloads([])
+    uploads: list[str] = []
+
+    def upload(path: Path) -> str:
+        uploads.append(path.name)
+        return f"https://cdn.test/{path.name}?n={len(uploads)}"
+
+    publisher._upload_image = upload
+    image = tmp_path / "item__lifestyle-image.jpg"
+    image.write_bytes(b"one")
+    stored: dict = {}
+    first = publisher._shopify_image_url(image, stored)
+    assert publisher._shopify_image_url(image, stored) == first and len(uploads) == 1     # a republish
+
+    image.write_bytes(b"a new picture")
+    os.utime(image, ns=(1, 1))
+    assert publisher._shopify_image_url(image, stored) != first and len(uploads) == 2     # regenerated
+
+
+@pytest.mark.asyncio
+async def test_a_long_video_render_does_not_wipe_what_was_saved_meanwhile(tmp_path: Path, monkeypatch) -> None:
+    import json
+
+    from routes import landing_pages as routes
+
+    output, social = tmp_path / "out", tmp_path / "social"
+    output.mkdir()
+    social.mkdir()
+    (social / "item__hero.jpg").write_bytes(b"jpg")
+    product_file = output / "item.json"
+    product_file.write_text(json.dumps({
+        "product": {"title": "Item"},
+        "marketing_videos": {"hero": {"script": {"duration_seconds": 8}, "status": "script_ready"}},
+    }))
+    settings = SimpleNamespace(output_dir=output, project_root=tmp_path, user_agent="t", max_retries=0,
+                               request_timeout=5)
+
+    async def no_store_model(_settings, _shop) -> bool:
+        return False
+
+    def render(_self, _script, _image, _output) -> dict:
+        # While Grok renders, Joe saves a script for another concept and edits the product text.
+        saved = json.loads(product_file.read_text())
+        saved["marketing_videos"]["benefits"] = {"script": {"duration_seconds": 6}, "status": "script_ready"}
+        saved["product"]["title"] = "Item, edited"
+        product_file.write_text(json.dumps(saved))
+        return {"video_file": "item__hero.mp4", "duration_seconds": 8}
+
+    monkeypatch.setattr(routes, "get_settings", lambda: settings)
+    monkeypatch.setattr(routes, "_configure_store_grok", no_store_model)
+    monkeypatch.setattr(routes.LandingPageVideoService, "generate_video", render)
+
+    done = await routes.generate_marketing_video(routes.GenerateVideoRequest(handle="item", concept="hero"))
+
+    assert done["video"]["status"] == "generated"
+    saved = json.loads(product_file.read_text())
+    assert saved["marketing_videos"]["hero"]["video_file"] == "item__hero.mp4"
+    assert saved["marketing_videos"]["benefits"]["status"] == "script_ready"
+    assert saved["product"]["title"] == "Item, edited"

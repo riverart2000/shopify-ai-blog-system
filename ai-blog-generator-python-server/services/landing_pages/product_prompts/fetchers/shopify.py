@@ -1,4 +1,4 @@
-"""Shopify Admin GraphQL fetcher (alternative to the public web fetcher).
+"""Shopify Admin GraphQL fetcher.
 
 Authentication order:
 1. ``SHOPIFY_ACCESS_TOKEN`` if provided.

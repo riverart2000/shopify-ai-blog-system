@@ -190,21 +190,30 @@ async def apply_managed_keyword_blocks(
             skipped_items=skipped, failed_items=failed, message=message, complete=True,
         )
 
-        if refresh_audit:
-            period_raw = await db.get_store_setting(store_id, "seo_growth_period_days", "90")
-            try:
-                period_days = min(max(int(period_raw), 28), 365)
-            except ValueError:
-                period_days = 90
-            audit_id = await db.create_seo_growth_run(store_id, period_days, "post_repair")
-            if audit_id:
-                from .orchestrator import run_audit
-                await run_audit(audit_id, store_id, period_days)
     except Exception as exc:
         await db.fail_seo_repair_job(job_id, type(exc).__name__, str(exc) or repr(exc))
         logger.error(
             "SEO repair apply failed store=%s job=%s; no retry attempted",
             store_id, job_id, exc_info=True,
+            extra={"operation": "seo_repair_apply", "store_id": store_id, "correlation_id": job_id},
+        )
+        return
+
+    if not refresh_audit:
+        return
+    try:    # the repair is finished by now: a problem starting the audit must not mark it failed
+        period_raw = await db.get_store_setting(store_id, "seo_growth_period_days", "90")
+        try:
+            period_days = min(max(int(period_raw), 28), 365)
+        except ValueError:
+            period_days = 90
+        audit_id = await db.create_seo_growth_run(store_id, period_days, "post_repair")
+        if audit_id:
+            from .orchestrator import run_audit
+            await run_audit(audit_id, store_id, period_days)
+    except Exception:
+        logger.error(
+            "The audit after SEO repair could not start store=%s job=%s", store_id, job_id, exc_info=True,
             extra={"operation": "seo_repair_apply", "store_id": store_id, "correlation_id": job_id},
         )
 
@@ -216,7 +225,7 @@ async def restore_managed_keyword_blocks(job_id: str, store_id: str) -> None:
         items = await db.list_seo_repair_items(
             store_id, job_id, limit=50000, include_html=True,
         )
-        candidates = [item for item in items if item["status"] in {"changed", "restored"}]
+        candidates = [item for item in items if item["status"] in {"changed", "restored", "restore_failed"}]
         total = len(candidates)
         restored = skipped = failed = 0
         for index, item in enumerate(candidates, start=1):
