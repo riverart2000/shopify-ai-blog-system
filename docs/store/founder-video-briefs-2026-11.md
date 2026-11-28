@@ -14,7 +14,7 @@ Ten videos, one per placement on the storefront and in the welcome emails. Each 
 
 - No health, medical, weight-loss, body-shaping, pain, sleep-disorder or condition claims, about products, routines or coaching. Say what you do and how it feels, not what it fixes. Allowed: "I use this every evening", "this is the routine I actually follow", "it helps me switch off from the day". Not allowed: "cures", "treats", "fixes", "relieves pain", "improves sleep quality", "anti-ageing", "burns fat", "tones", "detox", condition names, percentages, "stronger at 58 than at 28".
 - Nothing about a product that is not in its Shopify description: sizes, materials, what is in the box, how to use, delivery and returns only. If unsure, leave it out.
-- The guarantee is worded exactly as the refund policy allows: 30 days from delivery, any reason, item unused and in its packaging, email info@bioluxelab.com to start, you pay return postage for a change of mind, we pay if faulty. Call it "The 30-Night Promise" and say "send it back for a refund", never "keep it and we refund".
+- The kit guarantee (changed 28 November 2026): 30 days from delivery, any reason, used returns accepted on kits, email info@bioluxelab.com to start, you pay return postage for a change of mind, we pay if faulty. Call it "The 30-Night Promise" and say "send it back for a refund", never "keep it and we refund".
 - Delivery promise: "free UK delivery, dispatched in 1 to 3 working days, usually with you in 3 to 14 days". Never promise next day.
 - No discount codes. The first-order bonus is the Routine Tracker pack and early access to the videos, "no code needed".
 - Coaching and workshop videos: routines, habits, breathwork, meditation practice, sleep hygiene, training and recovery, measurement and accountability. Never outcomes for a condition. You may say you rebuilt your own routines in your fifties; do not name any condition or imply a cure.
@@ -182,7 +182,7 @@ Beats: hook; gun thirty seconds each on calves, hamstrings, quads, glutes, upper
 | Engine reuse | YouTube full; one clip. |
 
 Script, say it almost word for word because it has to match the refund policy
-"Here's the promise. You get thirty nights from the day the kit arrives. Use it. If it hasn't earned a place in your evening, email info@bioluxelab.com with your order number, send it back in its packaging, and we refund you. Any reason. You cover the return postage if you've simply changed your mind; if anything arrives faulty, we cover it and replace it. That's it. No forms, no arguing."
+"Here's the promise. You get thirty nights from the day the kit arrives. Use it. If it hasn't earned a place in your evening, email info@bioluxelab.com with your order number, send it back, used is fine, and we refund you. Any reason. You cover the return postage if you've simply changed your mind; if anything arrives faulty, we cover it and replace it. That's it. No forms, no arguing."
 
 Do not say: "keep it and get your money back", "no questions asked" (we ask for the order number), "lifetime", any number other than thirty.
 

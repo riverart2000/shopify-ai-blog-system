@@ -121,9 +121,9 @@ The kits are Shopify Bundles (fixed bundles, one quantity of each component). Ho
 
 ### 2.5 The 30-Night Promise (worded from the refund policy of 1 Nov 2026)
 
-> You get thirty nights from the day it arrives. Use it. If it has not earned a place in your routine, email info@bioluxelab.com with your order number, send it back unused in its packaging, and we refund you. Any reason. Return postage is yours if you have simply changed your mind; if anything arrives faulty, we cover it and replace it. This sits on top of your legal rights, not instead of them.
+> You get thirty nights from the day it arrives. Use it. If it has not earned a place in your routine, email info@bioluxelab.com with your order number, send it back, used is fine, and we refund you. Any reason. Return postage is yours if you have simply changed your mind; if anything arrives faulty, we cover it and replace it. This sits on top of your legal rights, not instead of them.
 
-It promises nothing the policy does not already give (30 days from delivery, any reason, unused and in packaging, customer pays change-of-mind postage). "Thirty nights" is the policy's thirty days. Do not let it drift to "keep it and get a refund" in any video or email. The FV-08 video script repeats this wording.
+**Changed 28 November 2026 (owner decision): kits can be returned used.** This now goes beyond the refund policy, which asks for goods unused and in packaging; the promise applies to the three kits only. A returned kit costs roughly £26–30. Still 30 days from delivery, any reason, customer pays change-of-mind postage. "Thirty nights" is the policy's thirty days. Do not let it drift to "keep it and get a refund" in any video or email. The FV-08 video script repeats this wording.
 
 ---
 
