@@ -92,11 +92,6 @@ async def _retry_task(ctx: BotContext, p: dict[str, Any]) -> str:
     return "Back in the queue."
 
 
-async def _decide_approval(ctx: BotContext, p: dict[str, Any]) -> str:
-    row = ctx.store.decide_approval(int(p["approval_id"]), p["decision"], by="telegram")
-    return "Approved." if row["status"] == "approved" else "Rejected."
-
-
 ACTIONS: dict[str, Executor] = {
     "approve_post": _approve_post,
     "reject_post": _reject_post,
@@ -105,7 +100,6 @@ ACTIONS: dict[str, Executor] = {
     "queue_task": _queue_task,
     "cancel_task": _cancel_task,
     "retry_task": _retry_task,
-    "decide_approval": _decide_approval,
 }
 
 

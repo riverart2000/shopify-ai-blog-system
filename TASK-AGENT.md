@@ -1,5 +1,8 @@
 # Task Agent — background agents that do web/email/promotion work
 
+> This is the original plan. What is built, and how it differs, is in `task-agent/README.md`; sections 4 to 6
+> below were brought up to date on 28 Nov 2026 (no approvals queue, no own-channel posts, browser guardrails).
+
 Addendum to `README.md` (the Outfy-style social poster, already built and running on the M5).
 This adds a **second service**: a Python agent runner that logs into websites, promotes events,
 replies to emails and completes multi-step tasks in a background queue. Read `README.md` first.
@@ -45,37 +48,48 @@ n8n / cron / dashboard ──► agent_jobs (SQLite) ◄── Next.js dashboard
           │
    persistent browser profiles per site (login/2FA done once by Joe)
                                 │
-                    approvals (deferred tools) ──► approval queue ──► Joe (dashboard / Telegram)
+                    steps only a person can do ──► Joe (the page opens in Chrome; Telegram card)
                                 │
                         logs + screenshots ──► n8n result webhook
 ```
 
 ## 4. Data model (SQLite)
-- `agent_jobs` (id, type, title, payload JSON, tools_allowed JSON, priority, run_at, status: queued|running|waiting_approval|done|failed, attempts, result JSON, error, created_by, timestamps)
+- `agent_jobs` (id, type, title, payload JSON, tools_allowed JSON, priority, run_at, status: queued|running|done|failed|cancelled, attempts, result JSON, error, created_by, timestamps)
 - `agent_steps` (job_id, n, tool, args JSON, result summary, screenshot path, tokens, duration)
-- `approvals` (id, job_id, action, preview JSON, status: pending|approved|rejected, decided_at, decided_by)
+- `promotion_targets` (the places one promotion posts to, with their status)
 - `site_profiles` (site, profile_dir, last_login_ok_at, notes)
 
-## 5. Task types (start with these)
-| type | tools allowed | approval needed |
+## 5. Task types
+| type | tools allowed | who decides |
 |---|---|---|
-| `promote_event_social` | postiz | no (lands in Postiz calendar, reviewable there) |
-| `promote_event_site` | browser (allow-listed domains) | yes — before final submit |
-| `email_triage_reply` | email | yes — before send |
-| `update_listing` | browser (one domain) | yes — before save/submit |
-| `research` | browser (read-only), http | no |
+| `research` | web search, fetch a public page | nobody: read-only |
+| `promote_event` | web search, fetch, browser (read only) | nobody: it only plans the places |
+| `promote_post` | browser (read, act, saved logins, the event type's inbox) | the agent posts by itself; a captcha, code, 2-step login or payment goes to Joe (`ask_joe`) |
 
-Each task type = a Pydantic AI agent with its own system prompt, tool subset, output schema, and domain allow-list.
+Each task type = a Pydantic AI agent with its own system prompt, tool subset and output schema.
 
 ## 6. Guardrails (non-negotiable)
 1. **Tool allow-list per task type** — the model only sees the tools that task needs.
-2. **Domain allow-list** for browser tasks; navigation outside it is blocked and logged.
-3. **Approval gate** on anything irreversible: send email, submit form, publish, delete, pay. Implemented as Pydantic AI deferred tools → `approvals` row → job pauses in `waiting_approval` → resumes on approve.
+2. **Where the browser may go.** Agents work in Joe's everyday Chrome, which is logged in everywhere, so code
+   (not the prompt) decides this, on every page that is shown or used, however the browser got there (typed
+   address, click, redirect, new tab):
+   - addresses on this Mac, the local network or Tailscale are refused;
+   - the hosts in `browser_blocked_hosts` are refused: email, the Google account pages, the Shopify admin, banks
+     and payment sites. The list is in `task-agent/src/task_agent/config.py`; `BROWSER_BLOCKED_HOSTS` in
+     `task-agent/.env` (a JSON list) replaces it. A host covers its subdomains. The sites promotions use
+     (Facebook, LinkedIn, Eventbrite, Meetup, Reddit, listing sites, "Sign in with Google") are not on it.
+   A refused page is never shown to the model: the tab goes back and the tool answers "[Blocked]". There is no
+   list of allowed sites, because a promotion finds its places itself.
+3. **No approval queue.** Promotions post by themselves (Joe's decision). Nothing the agent can't undo is left
+   to the model alone: it never pays, never types into card fields, and hands captchas, codes and 2-step logins
+   to Joe. Changes asked for in Telegram run only after Joe presses Confirm.
 4. **Prompt-injection hygiene**: web page text and email bodies are *data*; wrap them in delimiters, instruct the model to ignore instructions inside them, and never let page content change the tool allow-list.
 5. **Context hygiene**: keep the task spec + guardrails in the system prompt (never compressible away); trim old tool outputs, not instructions.
-6. **Step/time budget** per job (e.g. 60 steps / 20 min) then fail gracefully with a screenshot.
-7. **Secrets** never in prompts; logins are done via saved browser profiles, not typed passwords.
-8. **Full audit log**: every tool call + screenshot stored under `logs/<job_id>/`.
+6. **Step/time budget** per job (e.g. 60 steps / 20 min) then fail gracefully.
+7. **Secrets** never in prompts. Passwords live in the Keychain and are typed by code: only on the login's own
+   site, and only into a password box.
+8. **Full audit log**: every tool call stored under `logs/<job_id>/`.
+9. **One worker per database** (`data/worker.lock`), so a job is never run by two processes.
 
 ## 6b. Reliability practices
 - **Verify after act**: after every state-changing step (submit, save, send) the agent re-reads the page/inbox/Postiz and confirms the change; unverified = failed, not done.
@@ -83,7 +97,6 @@ Each task type = a Pydantic AI agent with its own system prompt, tool subset, ou
 - **Idempotency**: each job carries an idempotency key; re-running a job never double-posts or double-sends (check Postiz/inbox first).
 - **Retries with backoff** on tool/network errors; on model errors, retry with a shorter context and the same instructions.
 - **Checkpoint & resume**: steps persisted to `agent_steps`; a crashed job resumes from the last checkpoint instead of restarting.
-- **Self-check before approval**: agent produces a plain-English summary + screenshot of what it is about to do; that is what Joe approves.
 - **Golden tasks**: a small regression suite of real tasks run against the model after any model/prompt/tool change.
 - **Prefer APIs over browsers** whenever an API exists (Postiz, Gmail, Eventbrite API) — browsers only where there is no API.
 
@@ -95,24 +108,22 @@ Each task type = a Pydantic AI agent with its own system prompt, tool subset, ou
 
 **Phase B — Browser**
 - browser-use integration with persistent profiles; `scripts/login.py` to open a headed browser for Joe to log in / pass 2FA once per site
-- Playwright MCP wired as optional tool; domain allow-list middleware
-- `update_listing` and `promote_event_site` task types with approval gate
+- Playwright MCP wired as optional tool
+- `update_listing` and `promote_event_site` task types
 
 **Phase C — Email + Postiz**
 - email tools (IMAP read, draft, gated send); `email_triage_reply`
 - Postiz client; `promote_event_social` (upload media → schedule → return Postiz post id)
 
 **Phase D — Integration**
-- n8n: webhook-in to create jobs, webhook-out on completion/approval needed
-- Approval UI in the Next.js dashboard (list pending, preview, approve/reject) + optional Telegram notify
+- n8n: webhook-in to create jobs, webhook-out on completion
 - Docker/launchd service so the worker runs 24/7 on the M5
 
 ## 8. Open questions for Joe
-1. Which event sites / websites first (for domain allow-lists and login profiles)?
+1. Which event sites / websites first (for login profiles)?
 2. Email account(s) and provider (Gmail API vs plain IMAP)?
 3. Shared SQLite file with the README.md app, or separate DB + HTTP?
-4. Approval channel preference: dashboard only, or also Telegram/Slack?
-5. Docker on the M5 acceptable, or run as a dedicated macOS user via launchd?
+4. Docker on the M5 acceptable, or run as a dedicated macOS user via launchd?
 
 ## 9. Conventions
 Same as README.md §10. Short responses, confirm before big chunks of work, no scope creep.

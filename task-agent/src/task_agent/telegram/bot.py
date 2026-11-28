@@ -22,7 +22,7 @@ from task_agent.social import SocialClient
 from task_agent.telegram.actions import BotContext, execute
 from task_agent.telegram.assistant import AssistantDeps, answer
 from task_agent.telegram.client import TelegramAPI, TelegramError
-from task_agent.telegram.notify import APPROVE_REJECT, EMAIL, Notifier
+from task_agent.telegram.notify import APPROVE_REJECT, Notifier
 from task_agent.telegram.store import TelegramStore
 
 log = logging.getLogger("task_agent.telegram")
@@ -31,7 +31,7 @@ HELP = """I'm your BioluxeLab assistant. You can:
 • Ask anything: “what's posting tomorrow?”, “how did last week go?”, “which codes are running?”
 • Give instructions: “pause the Halloween campaign”, “research free listing sites in Leeds”.
   I'll show what I'm about to do, and nothing happens until you press Confirm.
-• Approve or reject posts and emails with the buttons on their cards.
+• Approve or reject posts with the buttons on their cards.
 
 Commands: /summary (morning summary now) · /queue (everything waiting for you) · /help"""
 
@@ -158,8 +158,7 @@ class TelegramBot:
             await self.notifier.morning(api, chat_id, force=True)
         elif command == "/queue":
             sent = await self.notifier.post_cards(api, chat_id, resend=True)
-            emails = len(self.ctx.store.approvals("pending"))
-            if not sent and not emails:
+            if not sent:
                 await api.send_message(chat_id, "Nothing is waiting for you. 🎉")
         else:
             task = asyncio.create_task(self.reply(api, chat_id, text))
@@ -219,14 +218,6 @@ class TelegramBot:
                 action = "approve_post" if choice == "a" else "reject_post"
                 result = await execute(self.ctx, action, {"post_id": ref})
                 self.tg.close_card(APPROVE_REJECT, ref)
-                await finish(("✅ " if choice == "a" else "✖ ") + result)
-            elif kind == "appr":
-                result = await execute(
-                    self.ctx,
-                    "decide_approval",
-                    {"approval_id": int(ref), "decision": "approve" if choice == "a" else "reject"},
-                )
-                self.tg.close_card(EMAIL, ref)
                 await finish(("✅ " if choice == "a" else "✖ ") + result)
             elif kind == "task" and choice == "retry":
                 await finish("🔁 " + await execute(self.ctx, "retry_task", {"job_id": int(ref)}))

@@ -7,7 +7,8 @@ The Shopify admin app calls it server-side only; the browser never sees the key.
   Wrong key → 401. No key configured on the Task Agent → 503.
 - Errors: `{"detail": "message"}` (400/404/409), or FastAPI's 422 list `{"detail": [{"loc": [...], "msg": "..."}]}`.
 - Times are ISO 8601 UTC strings, e.g. `2026-10-30T23:28:00+00:00`.
-- Job statuses: `queued`, `running`, `waiting_approval`, `done`, `failed`, `cancelled`.
+- Job statuses: `queued`, `running`, `done`, `failed`, `cancelled`. (`waiting_approval` is still accepted as a
+  filter and counted, always 0: the approvals queue was removed and nothing sets it.)
 
 ## Objects
 
@@ -58,7 +59,7 @@ Passwords are write-only: they go to the macOS Keychain and are never returned.
 
 | Method | Path | Body / query | Returns |
 |---|---|---|---|
-| GET | `/api/status` | | `{"worker": {"state": "running\|idle\|paused\|offline", "last_seen_at": "…\|null", "current_job": {"id", "title"}\|null}, "model", "thinking", "counts": {status: n}, "pending_approvals": n, "recent_jobs": [JobSummary]}` |
+| GET | `/api/status` | | `{"worker": {"state": "running\|idle\|paused\|offline", "last_seen_at": "…\|null", "current_job": {"id", "title"}\|null}, "model", "thinking", "counts": {status: n}, "recent_jobs": [JobSummary]}` |
 | GET | `/api/jobs` | `?status=a,b&q=&page=1&page_size=20` | `{"jobs": [JobSummary], "total", "page", "page_size", "counts": {status: n}}` |
 | GET | `/api/jobs/{id}` | | `{"job": JobDetail, "steps": [Step]}` |
 | POST | `/api/jobs` | `{"template_key", "values": {name: value}, "title"?: str, "priority"?: int}` | `{"job": JobSummary, "message"}` |
@@ -69,8 +70,6 @@ Passwords are write-only: they go to the macOS Keychain and are never returned.
 | POST | `/api/templates/preview` | `{"template_key", "values"}` | `{"title", "prompt", "missing": [field names]}` |
 | POST | `/api/templates` | `{"key"?: (update this user template), "name", "description", "task_type", "prompt", "defaults"?: {}, "enabled"?: bool}` | `{"template", "message"}` |
 | POST | `/api/templates/{key}/delete` | | `{"message"}` |
-| GET | `/api/approvals` | `?status=pending\|approved\|rejected\|all` | `{"approvals": [{"id", "job_id", "job_title", "action", "preview", "status", "created_at", "decided_at", "decided_by"}], "counts": {…}}` |
-| POST | `/api/approvals/{id}/decide` | `{"decision": "approve\|reject"}` | `{"approval", "message"}` |
 | GET | `/api/settings` | | `{"settings": {"llm_model", "llm_thinking", "max_steps", "max_minutes", "max_attempts", "paused"}, "limits": {"max_steps": [min, max], "max_minutes": […], "max_attempts": […]}, "models": [ids], "recommended_model"}` |
 | POST | `/api/settings` | any subset of `settings` | `{"settings", "message"}` |
 | GET | `/api/accounts` | | `{"accounts": [Account], "email": Email}` |
@@ -117,7 +116,7 @@ title Joe typed is in `"_title"`) and
 
 **Target** (one place to promote on)
 ```json
-{"id": 5, "kind": "listing|group|forum|page|own_social", "name": "AllEvents", "url": "https://…", "why": "…",
+{"id": 5, "kind": "listing|group|forum|page", "name": "AllEvents", "url": "https://…", "why": "…",
  "account": "Facebook: joe.bains", "source": "found|reused|own",
  "status": "planned|queued|working|posted|already_listed|needs_you|skipped|failed",
  "job_id": 14|null, "scheduled_at": "…|null", "result_url": "…|null", "note": "…|null",
@@ -131,8 +130,8 @@ there, `done` puts the place back in the queue straight away; it otherwise waits
 for list fields, `"options": [{"value", "label"}]` (show a drop-down). Only `promote_event` templates get options for
 `event_type` (a research template's free-text "event_type", e.g. "talk", stays free text).
 
-`page` targets are the event type's own Facebook/LinkedIn Page (`source` "own"). `own_social` targets are from
-before event types (Social Autopilot is only for Bio Luxe Lab now) and are no longer created.
+`page` targets are the event type's own Facebook/LinkedIn Page (`source` "own"). Promotions never post through
+Social Autopilot (it is only for Bio Luxe Lab).
 
 | Method | Path | Body | Returns |
 |---|---|---|---|

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import fcntl
 import logging
 import re
 import signal
@@ -278,12 +279,30 @@ class Worker:
         self.settings = settings  # .env values; the page's saved settings are layered on per job
         self.model = model
         self.current: Job | None = None
+        self._lock = None  # the open lock file, once this worker is the one for its database
         self.accounts = AccountStore(store, settings.path(settings.profiles_dir))
         # One shared browser for every agent, the login tabs and Telegram's "Done" buttons.
         self.browser = browser or make_browser(settings, self.accounts.shared_profile)
 
+    def be_the_only_worker(self) -> None:
+        """One worker per database. A second one would put the first one's running job back in the queue and run
+        it again (the same post twice), so it stops here instead. The lock goes when this process ends."""
+        if self._lock is not None:
+            return
+        lock = self.store.path.with_name("worker.lock").open("w")
+        try:
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except OSError:
+            lock.close()
+            raise SystemExit(
+                f"A Task Agent worker is already running on {self.store.path} (the background service?). "
+                "Stop it first; two workers would run the same job twice."
+            ) from None
+        self._lock = lock
+
     async def drain(self) -> int:
         """Run ready jobs until none are left (or the worker is paused). Returns how many ran."""
+        self.be_the_only_worker()
         count = 0
         while True:
             settings, paused = runtime.effective(self.settings, self.store)
@@ -309,6 +328,7 @@ class Worker:
     async def run_forever(self, serve_api: bool = True) -> None:
         # The "skipped: maximum number of running instances" notice is the one-at-a-time rule working.
         logging.getLogger("apscheduler").setLevel(logging.ERROR)
+        self.be_the_only_worker()
         requeued = self.store.requeue_interrupted()
         if requeued:
             log.info("worker.requeued_interrupted", job_ids=requeued)

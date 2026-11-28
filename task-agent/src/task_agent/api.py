@@ -100,10 +100,6 @@ class TemplateSave(BaseModel):
     enabled: bool = True
 
 
-class Decision(BaseModel):
-    decision: str
-
-
 class AccountSave(BaseModel):
     site: str | None = None
     label: str = Field(max_length=80)
@@ -171,11 +167,6 @@ def job_summary(job: Job, step_count: int = 0) -> dict[str, Any]:
 def summaries(store: JobStore, jobs: list[Job]) -> list[dict[str, Any]]:
     counts = store.step_counts([j.id for j in jobs])
     return [job_summary(j, counts.get(j.id, 0)) for j in jobs]
-
-
-def approval_view(row: dict[str, Any]) -> dict[str, Any]:
-    keys = ("id", "job_id", "job_title", "action", "preview", "status", "created_at", "decided_at", "decided_by")
-    return {k: row.get(k) for k in keys}
 
 
 def worker_status(ctx: AppContext) -> dict[str, Any]:
@@ -255,7 +246,6 @@ def create_app(ctx: AppContext) -> FastAPI:
             "model": rt.llm_model,
             "thinking": rt.llm_thinking,
             "counts": ctx.store.counts(),
-            "pending_approvals": ctx.store.approval_counts()["pending"],
             "recent_jobs": summaries(ctx.store, jobs),
         }
 
@@ -413,20 +403,6 @@ def create_app(ctx: AppContext) -> FastAPI:
         ctx.templates.delete(key)
         return {"message": f"Deleted the template '{name}'."}
 
-    # Approvals -----------------------------------------------------------------
-
-    @app.get("/api/approvals", dependencies=auth)
-    async def list_approvals(status: str = "pending") -> dict[str, Any]:
-        if status not in ("pending", "approved", "rejected", "all"):
-            raise JobError("Status must be pending, approved, rejected or all.")
-        rows = ctx.store.approvals(None if status == "all" else status)
-        return {"approvals": [approval_view(r) for r in rows], "counts": ctx.store.approval_counts()}
-
-    @app.post("/api/approvals/{approval_id}/decide", dependencies=auth)
-    async def decide(approval_id: int, body: Decision) -> dict[str, Any]:
-        row = ctx.store.decide_approval(approval_id, body.decision, by="admin")
-        return {"approval": approval_view(row), "message": "Approved." if row["status"] == "approved" else "Rejected."}
-
     # Settings ------------------------------------------------------------------
 
     @app.get("/api/settings", dependencies=auth)
@@ -551,7 +527,7 @@ def create_app(ctx: AppContext) -> FastAPI:
 
     @app.post("/api/targets/{target_id}/retry", dependencies=auth)
     async def target_again(target_id: int) -> dict[str, Any]:
-        target, message = await target_retry(ctx.store, target_id, ctx.settings)
+        target, message = await target_retry(ctx.store, target_id)
         return {"target": target_view(target), "message": message}
 
     # Event types -----------------------------------------------------------------

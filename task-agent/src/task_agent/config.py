@@ -54,6 +54,19 @@ class Settings(BaseSettings):
     browser: str = "chrome"
     openclaw_dir: Path = Path.home() / "openclaw"
     openclaw_browser_profile: str = "chrome"  # the OpenClaw browser profile that is the extension relay
+    # Sites agents never use, whatever a page says: Joe's Chrome is logged in to all of them. A host matches itself
+    # and its subdomains. Change the list with BROWSER_BLOCKED_HOSTS in .env (a JSON list replaces this one).
+    browser_blocked_hosts: list[str] = [
+        # email
+        "mail.google.com", "outlook.live.com", "outlook.office.com", "mail.yahoo.com", "mail.proton.me",
+        # the Google account itself (accounts.google.com stays open: "Sign in with Google" goes through it)
+        "myaccount.google.com", "passwords.google.com",
+        # the shop's admin
+        "admin.shopify.com", "accounts.shopify.com", "partners.shopify.com", "myshopify.com",
+        # money
+        "paypal.com", "stripe.com", "wise.com", "revolut.com", "monzo.com", "starlingbank.com", "barclays.co.uk",
+        "hsbc.co.uk", "lloydsbank.com", "halifax.co.uk", "natwest.com", "santander.co.uk", "nationwide.co.uk",
+    ]  # fmt: skip
 
     # Private API for the Shopify admin app (this Mac only)
     api_host: str = "127.0.0.1"

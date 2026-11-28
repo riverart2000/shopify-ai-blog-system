@@ -224,3 +224,17 @@ async def test_page_settings_apply_to_the_next_job(store, settings):
 
     await Worker(store, settings, FunctionModel(endless)).drain()
     assert "5 steps" in store.list()[0].error
+
+
+async def test_a_second_worker_on_the_same_database_does_not_start(store, settings):
+    """It would put the first worker's running job back in the queue and run it again: the same post twice."""
+    first = Worker(store, settings, FunctionModel(researcher))
+    assert await first.drain() == 0
+    job_id = enqueue(store)
+    second = Worker(store, settings, FunctionModel(researcher))
+    with pytest.raises(SystemExit, match="already running"):
+        await second.drain()
+    with pytest.raises(SystemExit, match="already running"):
+        await second.run_forever(serve_api=False)
+    assert store.require(job_id).status == "queued"  # the second worker touched nothing
+    assert await first.drain() == 1

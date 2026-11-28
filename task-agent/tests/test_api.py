@@ -231,21 +231,6 @@ async def test_email_account_and_connection_test(client, memory_keyring, monkeyp
     assert result["email"]["last_test_ok"] is True
 
 
-async def test_approvals(client, store):
-    job_id, _ = store.enqueue("research", "Reply to venue", {}, [])
-    with store._connect() as db:
-        db.execute(
-            "INSERT INTO approvals (job_id, action, preview, created_at) VALUES (?, 'send_email', 'Hi', 't')", (job_id,)
-        )
-    pending = (await client.get("/api/approvals")).json()
-    assert pending["counts"]["pending"] == 1 and pending["approvals"][0]["job_title"] == "Reply to venue"
-    approval_id = pending["approvals"][0]["id"]
-    decided = (await client.post(f"/api/approvals/{approval_id}/decide", json={"decision": "approve"})).json()
-    assert decided["approval"]["status"] == "approved" and decided["approval"]["decided_by"] == "admin"
-    again = await client.post(f"/api/approvals/{approval_id}/decide", json={"decision": "reject"})
-    assert again.status_code == 400
-
-
 async def test_telegram_settings(client, ctx, memory_keyring):
     import respx
 

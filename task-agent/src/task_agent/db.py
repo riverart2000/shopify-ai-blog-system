@@ -1,4 +1,4 @@
-"""SQLite store: jobs, steps, approvals, templates, site logins, email account, settings, worker state.
+"""SQLite store: jobs, steps, templates, site logins, email account, settings, worker state.
 
 One file (WAL mode) shared by the worker and its API, which run in the same process.
 """
@@ -14,8 +14,9 @@ from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
+# "waiting_approval" is never set any more (the approvals queue was removed); it stays a known status because the
+# admin app still lists it and the table's CHECK allows it.
 JOB_STATUSES = ("queued", "running", "waiting_approval", "done", "failed", "cancelled")
-ACTIVE_STATUSES = ("queued", "running", "waiting_approval")
 
 JOBS_TABLE = """
 CREATE TABLE IF NOT EXISTS agent_jobs (
@@ -96,18 +97,6 @@ CREATE TABLE IF NOT EXISTS agent_steps (
     created_at      TEXT NOT NULL
 );
 CREATE INDEX IF NOT EXISTS idx_agent_steps_job ON agent_steps (job_id, n);
-
-CREATE TABLE IF NOT EXISTS approvals (
-    id          INTEGER PRIMARY KEY,
-    job_id      INTEGER NOT NULL REFERENCES agent_jobs (id),
-    action      TEXT NOT NULL,
-    preview     TEXT NOT NULL,
-    status      TEXT NOT NULL DEFAULT 'pending' CHECK (status IN ('pending', 'approved', 'rejected')),
-    created_at  TEXT NOT NULL,
-    decided_at  TEXT,
-    decided_by  TEXT
-);
-CREATE INDEX IF NOT EXISTS idx_approvals_status ON approvals (status, created_at);
 
 CREATE TABLE IF NOT EXISTS site_profiles (
     site             TEXT PRIMARY KEY,
@@ -458,7 +447,7 @@ class JobStore:
         job = self.require(job_id)
         stamp = iso(now())
         with self._connect() as db:
-            if job.status in ("queued", "waiting_approval"):
+            if job.status == "queued":
                 db.execute(
                     """UPDATE agent_jobs SET status = 'cancelled', error = 'Cancelled from the Task Agent page.',
                            finished_at = ?, updated_at = ? WHERE id = ?""",
@@ -504,7 +493,7 @@ class JobStore:
         """The job, if its details may still be changed (it isn't running and hasn't finished)."""
         job = self.require(job_id)
         if job.status not in self.EDITABLE_STATUSES:
-            what = "is running" if job.status in ("running", "waiting_approval") else f"has finished ({job.status})"
+            what = "is running" if job.status == "running" else f"has finished ({job.status})"
             raise JobError(f"Task {job_id} {what}, so it can't be edited. Clone it to make a changed copy.")
         return job
 
@@ -694,45 +683,6 @@ class JobStore:
         with self._connect() as db:
             rows = db.execute("SELECT * FROM agent_steps WHERE job_id = ? ORDER BY n", (job_id,)).fetchall()
         return [dict(r) for r in rows]
-
-    # ── Approvals ──────────────────────────────────────────────────────────
-
-    def approvals(self, status: str | None = "pending", limit: int = 100) -> list[dict[str, Any]]:
-        clause, params = ("WHERE a.status = ?", [status]) if status else ("", [])
-        with self._connect() as db:
-            rows = db.execute(
-                f"""SELECT a.*, j.title AS job_title FROM approvals a JOIN agent_jobs j ON j.id = a.job_id
-                    {clause} ORDER BY a.id DESC LIMIT ?""",
-                [*params, limit],
-            ).fetchall()
-        return [dict(r) for r in rows]
-
-    def approval_counts(self) -> dict[str, int]:
-        result = {"pending": 0, "approved": 0, "rejected": 0}
-        with self._connect() as db:
-            for row in db.execute("SELECT status, COUNT(*) AS n FROM approvals GROUP BY status"):
-                result[row["status"]] = int(row["n"])
-        return result
-
-    def decide_approval(self, approval_id: int, decision: str, by: str) -> dict[str, Any]:
-        status = {"approve": "approved", "reject": "rejected"}.get(decision)
-        if status is None:
-            raise JobError("Decision must be 'approve' or 'reject'.")
-        with self._connect() as db:
-            row = db.execute("SELECT status FROM approvals WHERE id = ?", (approval_id,)).fetchone()
-            if row is None:
-                raise LookupError(f"No approval {approval_id}.")
-            if row["status"] != "pending":
-                raise JobError(f"Approval {approval_id} was already {row['status']}.")
-            db.execute(
-                "UPDATE approvals SET status = ?, decided_at = ?, decided_by = ? WHERE id = ?",
-                (status, iso(now()), by, approval_id),
-            )
-            found = db.execute(
-                "SELECT a.*, j.title AS job_title FROM approvals a JOIN agent_jobs j ON j.id = a.job_id WHERE a.id = ?",
-                (approval_id,),
-            ).fetchone()
-        return dict(found)
 
     # ── Settings saved from the admin page (override .env) ──────────────────
 

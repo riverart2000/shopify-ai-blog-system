@@ -610,8 +610,6 @@ async def place_starting(store: Any, job: Any, browser: Any) -> str | None:
     target = ps.by_job(job.id)
     if target is None:
         return None
-    if target["status"] == "skipped":
-        return "Skipped by you."
     if target["status"] == "needs_you":  # the day's wait ran out without Done
         ps.update(target["id"], status="skipped", note="Waited a day for you, so it was skipped. Retry it any time.")
         if browser is not None:

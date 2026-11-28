@@ -35,6 +35,15 @@ def secret_name(site: str) -> str:
 SHARED_PROFILE = "shared"
 
 
+def host_matches(host: str, login_url: str) -> bool:
+    """Is `host` the site a login is for: its login page's host, or a sub- or parent domain of it?"""
+    host = host.lower().removeprefix("www.")
+    login_host = (urlsplit(login_url).hostname or "").lower().removeprefix("www.")
+    return bool(host and login_host) and (
+        host == login_host or host.endswith("." + login_host) or login_host.endswith("." + host)
+    )
+
+
 class AccountStore:
     def __init__(self, store: JobStore, profiles_dir: Path) -> None:
         self.store = store
@@ -55,14 +64,7 @@ class AccountStore:
         return get_secret(secret_name(site)) or ""
 
     def find_by_host(self, host: str) -> dict[str, Any] | None:
-        host = host.lower().removeprefix("www.")
-        for account in self.list():
-            login_host = (urlsplit(account["login_url"]).hostname or "").lower().removeprefix("www.")
-            if login_host and (
-                host == login_host or host.endswith("." + login_host) or login_host.endswith("." + host)
-            ):
-                return account
-        return None
+        return next((a for a in self.list() if host_matches(host, a["login_url"])), None)
 
     def list(self, event_type: str | None = None) -> list[dict[str, Any]]:
         """Every login, or (with `event_type`) that type's own logins plus the shared ones."""

@@ -6,9 +6,9 @@ with thinking turned on for agent work). Spec: `../TASK-AGENT.md`.
 
 ## Status
 - **Done:** job queue (SQLite), worker, audit log, crash-safe resume, cancel/pause, `research` task,
-  task templates, the **Task Agent** page in the Shopify admin app (tasks, templates, approvals,
+  task templates, the **Task Agent** page in the Shopify admin app (tasks, templates,
   settings, email account, site logins), Telegram, and **event promotion** in one shared browser.
-- Next: C email (approval queue), D triggers from other systems (planned for n8n, which was removed on 5 Nov 2026).
+- Next: C email, D triggers from other systems (planned for n8n, which was removed on 5 Nov 2026).
 
 ## Admin page
 Shopify admin → **Task Agent**. The app talks to the worker's private API on `127.0.0.1:4100`
@@ -83,7 +83,7 @@ A stop or restart mid-job is safe: the job goes back in the queue and resumes fr
 Approve, ask and instruct from your phone. Set the bot token and your username on the **Settings** page,
 then send `/start` to the bot. Only that account can use it, locked to its permanent Telegram id on the first
 message. The bot runs inside the worker and long-polls Telegram, so no public address is needed.
-- **Sends:** posts and emails waiting for approval (with Approve/Reject buttons), failures, results of tasks
+- **Sends:** posts waiting for approval (with Approve/Reject buttons), failures, results of tasks
   queued from Telegram, and a summary every morning (`TELEGRAM_SUMMARY_HOUR`, default 08:00).
 - **Answers:** questions from live Social Autopilot and Task Agent data, using the shared local model.
 - **Changes:** pause/resume campaigns, approve/reject posts, auto promotions on/off, queue/cancel/retry tasks.
@@ -136,8 +136,19 @@ instructions. The Task Agent turns thinking on per request; the Social Engine ke
 - Web pages and search results are wrapped as `<untrusted_data>`; the rules (sent on every request,
   never trimmable) tell the model it's data, not instructions.
 - Fetches to this Mac, the local network or Tailscale are blocked (so a page can't steer the agent
-  at oMLX's admin API or the live server).
+  at oMLX's admin API or the live server). In the browser the same check runs on every page that is shown or
+  used, so it also covers where a click, a redirect or a new tab led: the tab goes back and the agent is told
+  "[Blocked]".
+- Sites agents never use in Joe's Chrome, whatever a page says: email, the Google account pages, the Shopify
+  admin, banks and payment sites. The list is `browser_blocked_hosts` in `src/task_agent/config.py`; replace it
+  with `BROWSER_BLOCKED_HOSTS` (a JSON list) in `.env`. A host covers its subdomains. Facebook, LinkedIn,
+  Eventbrite, Meetup and "Sign in with Google" (accounts.google.com) are not on it.
+- A saved login is only typed on its own site (the host of its login page, or a sub- or parent domain), and
+  the password only into a password box. If a site logs in on another address, save that address as the login
+  page.
+- One worker per database (`data/worker.lock`): a second `task-agent worker` or `run-once` stops at once
+  instead of running the same job again.
 - Research results may only cite pages the agent actually opened, or they're sent back.
-- The agent never pays; payment steps go to Joe. Outgoing email will wait in an approvals queue (Phase C).
+- The agent never pays; payment steps go to Joe.
 - Browser agents never see passwords (code types them from the Keychain), can't type into card fields,
   and only keep the latest two page views in memory (older ones are trimmed to their address).

@@ -4,7 +4,8 @@ The model sees each page as a compact list of its links, buttons and fields, eac
 by ref. Code keeps a few hard lines the model can't cross:
 - passwords are only ever typed by code from the Keychain (`type_saved_login`), never seen or invented by the model;
 - payment card fields are refused;
-- addresses on this Mac or the local network are refused.
+- addresses on this Mac or the local network, and the sites in `browser_blocked_hosts` (task_agent.config), are
+  refused: a page there is never shown to the model or acted on, however the browser got to it.
 """
 
 from __future__ import annotations
@@ -19,6 +20,7 @@ from urllib.parse import urlsplit
 from pydantic_ai import RunContext, Tool
 from pydantic_ai.messages import ModelMessage, ModelRequest, ToolReturnPart
 
+from task_agent.accounts import host_matches
 from task_agent.guardrails import wrap_untrusted
 from task_agent.tasks.base import JobDeps
 from task_agent.tools.web import BlockedURL, check_public_url
@@ -106,6 +108,11 @@ async def snapshot(deps: JobDeps, *, note: str = "", max_chars: int = SNAPSHOT_M
         raw = await page.aria_snapshot(mode="ai", timeout=15_000)
     except Exception as exc:
         raw = f"- text: [This page couldn't be read ({type(exc).__name__}). Try wait_for_page or open it again.]"
+    if blocked := await _off_limits(deps, page.url):
+        with _suppress():
+            await page.go_back(wait_until="domcontentloaded", timeout=20_000)
+            await page.evaluate("() => location.href")  # Joe's Chrome only tells its address in an answer
+        return f"[Blocked: {blocked} The browser went back: carry on from the page before, or use open_page.]"
     view = compact_snapshot(raw)
     deps.seen_domains.update(_domains(view))
     title = ""
@@ -136,6 +143,22 @@ async def snapshot(deps: JobDeps, *, note: str = "", max_chars: int = SNAPSHOT_M
     if deps.browser and deps.browser.take_reopened(deps.owner):
         note = _join(note, "(The browser restarted and this page was reloaded: check what you typed.)")
     return (note + "\n" if note else "") + wrap_untrusted(page.url, head + body)
+
+
+async def _off_limits(deps: JobDeps, url: str) -> str:
+    """Why agents may not use the page at `url` ('' = they may): a site on the `browser_blocked_hosts` list, or an
+    address on this Mac or the local network. open_page checks the address it is given; this is checked on every
+    page that is shown or used, so it also covers where a click, a redirect or a new tab led."""
+    if not url.startswith(("http://", "https://")):
+        return ""
+    host = (urlsplit(url).hostname or "").lower()
+    if any(host == blocked or host.endswith("." + blocked) for blocked in deps.settings.browser_blocked_hosts):
+        return f"{host} is one of the sites agents never use."
+    try:
+        await check_public_url(url)
+    except BlockedURL as exc:
+        return str(exc)
+    return ""
 
 
 def _join(note: str, more: str) -> str:
@@ -208,6 +231,8 @@ async def _locate(deps: JobDeps, ref: str) -> Any:
         if page.refs is None:  # no look at this page yet (e.g. after a restart): read it so old refs are caught
             with _suppress():
                 await page.aria_snapshot(mode="ai", timeout=15_000)
+    if blocked := await _off_limits(deps, page.url):
+        raise _ToolProblem(f"Blocked: {blocked}")
     locator = page.locator(f"aria-ref={match.group(1)}")
     try:
         if await locator.count() == 0:
@@ -313,6 +338,8 @@ async def find_on_page(ctx: RunContext[JobDeps], text: str) -> str:
         view = compact_snapshot(await page.aria_snapshot(mode="ai", timeout=15_000))
     except Exception as exc:
         return f"[Couldn't read the page: {type(exc).__name__}]"
+    if blocked := await _off_limits(ctx.deps, page.url):
+        return f"[Blocked: {blocked}]"
     lines = view.splitlines()
     words = text.lower().split()
     hits = [i for i, line in enumerate(lines) if all(w in line.lower() for w in words)]
@@ -564,8 +591,19 @@ async def type_saved_login(ctx: RunContext[JobDeps], ref: str, site: str, part: 
     value = account["username"] if part == "username" else ctx.deps.accounts.password(site)
     if not value:
         return f"[The saved login for {account['label']} has no {part}.]"
+    # A login is only ever typed on its own site: a page can't talk the agent into typing it somewhere else.
+    login_url = account.get("login_url") or ""
+    if not host_matches(urlsplit((await _page(ctx.deps)).url).hostname or "", login_url):
+        return (
+            f"[Refused: the saved login for {account['label']} is only typed on its own site "
+            f"({urlsplit(login_url).hostname or 'no login page saved'}), and this page is another site. "
+            f"Open {login_url or 'its login page'} to log in there.]"
+        )
     try:
         locator = await _locate(ctx.deps, ref)
+        if part == "password" and (await _attributes(locator)).get("type") != "password":
+            # In any other box the password would show on the page, and so to the model and in the logs.
+            return "[Refused: that isn't a password box. Give the ref of the password box.]"
         await locator.fill(value, timeout=10_000)
     except _ToolProblem as exc:
         return await _failed(ctx.deps, f"login {ref}", str(exc))

@@ -48,6 +48,8 @@ class FakeOpenClaw:
         self.too_long = False  # the page is too long for OpenClaw to read in full
         self.dialog = ""  # CSS selector of a dialog open on top of the page
         self.covered: dict[str, str] = {}  # ref -> what's on top of it ("dialog", "layer", "other")
+        self.box_type = "text"  # the type of every input box on the page
+        self.click_goes_to = ""  # where the next click takes the tab ("" = the same site)
 
     async def __call__(self, cmd: list[str], stdin: str | None, timeout: float) -> tuple[int, str, str]:
         args = cmd[cmd.index("--json") + 1 :]
@@ -88,7 +90,7 @@ class FakeOpenClaw:
                 self.next += 1
                 self.tabs[new] = "https://popup.example.com/"
             else:
-                self.tabs[tab] = self.tabs[tab] + "next"
+                self.tabs[tab] = self.click_goes_to or self.tabs[tab] + "next"
             return 0, json.dumps({"ok": True, "url": self.tabs[tab]}), ""
         if name == "tabs":
             listed = [{"suggestedTargetId": t, "url": u} for t, u in self.tabs.items()]
@@ -98,7 +100,7 @@ class FakeOpenClaw:
             return 0, json.dumps({"ok": True}), ""
         if name == "evaluate":
             script = args[args.index("--fn") + 1]
-            result: Any = {"tag": "input", "type": "text"}
+            result: Any = {"tag": "input", "type": self.box_type}
             if "--ref" not in args and "aria-modal" in script:
                 result = self.dialog
             elif "--ref" in args and "elementFromPoint" in script:
@@ -250,7 +252,34 @@ def test_status_needs_no_chrome_call(relay: FakeOpenClaw) -> None:
 
 
 def tool_deps(hub: ChromeHub) -> SimpleNamespace:
-    return SimpleNamespace(browser=hub, owner="job:8", failed_actions=[], seen_domains=set(), payload=None)
+    settings = SimpleNamespace(browser_blocked_hosts=["admin.shopify.com", "mail.google.com"])
+    return SimpleNamespace(
+        browser=hub, owner="job:8", failed_actions=[], seen_domains=set(), payload=None, settings=settings
+    )
+
+
+async def test_a_page_on_this_mac_or_a_blocked_site_is_never_shown_or_used(relay, monkeypatch) -> None:
+    async def no_wait(seconds: float) -> None:
+        return None
+
+    monkeypatch.setattr(asyncio, "sleep", no_wait)  # going back waits for the page
+    hub = hub_for(relay)
+    ctx = SimpleNamespace(deps=tool_deps(hub))
+    page = await hub.page("job:8")
+    for address in ("http://127.0.0.1:4000/api/landing-pages/products", "https://admin.shopify.com/store/x"):
+        await page.goto("https://www.eventbrite.co.uk/")
+        relay.calls.clear()
+        relay.click_goes_to = address  # a link on the page leads there: open_page's own check never sees it
+        reply = await tools.click(ctx, "e1")  # type: ignore[arg-type]
+        assert reply.startswith("[Blocked") and "untrusted_data" not in reply and "Go" not in reply
+        assert any("history.back()" in " ".join(args) for args in relay.commands("evaluate"))  # the tab was sent back
+        # (the pretend Chrome stays where it is, as a new tab with nothing to go back to would)
+        assert (await tools.find_on_page(ctx, "Go")).startswith("[Blocked")  # type: ignore[arg-type]
+        assert (await tools.type_text(ctx, "e1", "hello")).startswith("[Blocked")  # type: ignore[arg-type]
+    assert not relay.commands("batch")  # nothing was typed there
+
+    await page.goto("https://www.facebook.com/groups/1/")  # the sites promotions use are not blocked
+    assert "untrusted_data" in await tools.look(ctx)  # type: ignore[arg-type]
 
 
 async def test_after_a_restart_the_agent_is_told_to_open_the_page_again(relay, monkeypatch) -> None:
@@ -309,14 +338,44 @@ async def test_a_failed_login_fill_never_shows_the_error_text(relay, monkeypatch
         raise RelayError(f"could not type {actions[0]['text']}")
 
     monkeypatch.setattr(page, "act", refuse)
-    accounts = SimpleNamespace(
-        get=lambda site: {"site": site, "label": "Meetup", "username": "joe", "event_type": ""},
-        password=lambda site: "s3cret-Passw0rd!",
-    )
+    relay.box_type = "password"
     deps = tool_deps(hub)
-    deps.accounts = accounts
+    deps.accounts = meetup_login("https://example.com/login")
     reply = await tools.type_saved_login(SimpleNamespace(deps=deps), "e1", "meetup", "password")  # type: ignore[arg-type]
     assert "didn't work (RelayError)" in reply and "s3cret" not in reply
+
+
+def meetup_login(login_url: str) -> SimpleNamespace:
+    return SimpleNamespace(
+        get=lambda site: {"site": site, "label": "Meetup", "username": "joe", "event_type": "", "login_url": login_url},
+        password=lambda site: "s3cret-Passw0rd!",
+    )
+
+
+async def test_a_saved_password_only_goes_into_its_own_sites_password_box(relay, monkeypatch) -> None:
+    monkeypatch.setattr(tools, "SETTLE_SECONDS", 0)
+    hub = hub_for(relay)
+    deps = tool_deps(hub)
+    deps.accounts = meetup_login("https://www.meetup.com/login/")
+    ctx = SimpleNamespace(deps=deps)
+    page = await hub.page("job:8")
+
+    await page.goto("https://meetup.evil.example/login")  # a page that asks for the Meetup login
+    await page.aria_snapshot()
+    relay.box_type = "password"
+    for part in ("username", "password"):
+        reply = await tools.type_saved_login(ctx, "e1", "meetup", part)  # type: ignore[arg-type]
+        assert reply.startswith("[Refused") and "meetup.com" in reply
+
+    await page.goto("https://secure.meetup.com/login")  # Meetup itself, but a plain text box
+    await page.aria_snapshot()
+    relay.box_type = "text"
+    reply = await tools.type_saved_login(ctx, "e1", "meetup", "password")  # type: ignore[arg-type]
+    assert reply.startswith("[Refused") and "password box" in reply
+    assert not relay.commands("batch")  # nothing was typed anywhere so far
+
+    relay.box_type = "password"
+    assert "Filled the password" in await tools.type_saved_login(ctx, "e1", "meetup", "password")  # type: ignore[arg-type]
 
 
 # ── things on top of the page ───────────────────────────────────────────────────

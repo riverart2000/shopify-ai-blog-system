@@ -1,5 +1,5 @@
-"""Event promotions: the places a promotion posts to (`promotion_targets`), their pacing, Joe's Done / Skip /
-Retry, and the posts on his own channels (through the Social Engine).
+"""Event promotions: the places a promotion posts to (`promotion_targets`), their pacing, and Joe's Done / Skip /
+Retry.
 
 A promotion is a `promote_event` job. It plans the places, then each listing site, group or forum gets its own
 `promote_post` job (`parent_id` = the promotion). Groups and forums are paced so the account isn't flagged as spam.
@@ -10,7 +10,6 @@ from __future__ import annotations
 import asyncio
 import json
 import mimetypes
-import re
 from collections import defaultdict
 from datetime import datetime, timedelta
 from pathlib import Path
@@ -25,11 +24,7 @@ from task_agent.db import JobError, JobStore, iso, now
 
 log = structlog.get_logger()
 
-KINDS = ("listing", "group", "forum", "page", "own_social")
-KIND_LABELS = {
-    "listing": "Listing site", "group": "Facebook group", "forum": "Forum", "page": "Your Page",
-    "own_social": "Your channels",
-}  # fmt: skip
+KIND_LABELS = {"listing": "Listing site", "group": "Facebook group", "forum": "Forum", "page": "Your Page"}
 TERMINAL = ("posted", "already_listed", "skipped", "failed")
 DONE_OK = ("posted", "already_listed")
 WAIT_FOR_JOE = timedelta(hours=24)
@@ -240,7 +235,7 @@ async def target_skip(store: JobStore, target_id: int, browser: Any = None) -> t
         raise JobError(f"{target['name']} has already finished ({target['status'].replace('_', ' ')}).")
     if target["job_id"]:
         job = store.get(int(target["job_id"]))
-        if job and job.status in ("queued", "running", "waiting_approval"):
+        if job and job.status in ("queued", "running"):
             store.cancel(job.id)
     target = ps.update(target_id, status="skipped", note="Skipped by you.")
     if browser is not None:
@@ -248,17 +243,11 @@ async def target_skip(store: JobStore, target_id: int, browser: Any = None) -> t
     return target, f"Skipped {target['name']}."
 
 
-async def target_retry(store: JobStore, target_id: int, settings: Any = None) -> tuple[dict[str, Any], str]:
+async def target_retry(store: JobStore, target_id: int) -> tuple[dict[str, Any], str]:
     ps = PromotionStore(store)
     target = ps.get(target_id)
     if target["status"] not in ("failed", "skipped"):
         raise JobError(f"Only failed or skipped places can be tried again ({target['name']} is {target['status']}).")
-    if target["kind"] == "own_social":
-        if settings is None:
-            raise JobError("This can't be retried here.")
-        promotion = store.require(int(target["promotion_id"]))
-        target = await post_own_channels_target(store, settings, promotion, target_id)
-        return target, f"Your channels: {target['note']}"
     if not target["job_id"]:
         raise JobError(f"{target['name']} was never queued, so there's nothing to retry.")
     job = store.require(int(target["job_id"]))
@@ -275,109 +264,6 @@ async def target_retry(store: JobStore, target_id: int, settings: Any = None) ->
             )
     target = ps.update(target_id, status="queued", note=None, asks=0)
     return target, f"{target['name']} is back in the queue."
-
-
-# ── own channels (Social Autopilot / Postiz) ────────────────────────────────
-
-_HANDLE = re.compile(r"@?([A-Za-z0-9_.\-]{2,60})\s*$")
-
-
-def listed_handles(post_from: str) -> set[str]:
-    """Usernames Joe listed, from lines like 'Instagram: @bioluxelab' or '@bioluxelab'."""
-    handles = set()
-    for line in re.split(r"[\n,;]+", post_from or ""):
-        line = line.strip()
-        if not line:
-            continue
-        value = line.split(":", 1)[1] if ":" in line and not line.lower().startswith("http") else line
-        value = value.strip().rstrip("/").rsplit("/", 1)[-1]
-        match = _HANDLE.search(value)
-        if match:
-            handles.add(match.group(1).lower())
-    return handles
-
-
-def match_channels(channels: list[dict[str, Any]], post_from: str) -> list[dict[str, Any]]:
-    """Joe's Social Autopilot channels to post on: all of them if he listed no accounts, else the ones he listed."""
-    usable = [c for c in channels if c.get("enabled") and not c.get("disabled") and not c.get("missing_at")]
-    handles = listed_handles(post_from)
-    if not handles:
-        return usable
-    return [
-        c
-        for c in usable
-        if {str(c.get("profile") or "").lower().lstrip("@"), str(c.get("name") or "").lower().lstrip("@")} & handles
-    ]
-
-
-def _when_text(event: dict[str, Any], tz: ZoneInfo) -> tuple[str, str]:
-    start = parse_local(event.get("starts_at", ""), tz)
-    if start is None:
-        return "", ""
-    local = start.astimezone(tz)
-    long = local.strftime("%A %-d %B at %H:%M").replace(":00", "")
-    return long, local.strftime("%a %-d %b, %H:%M")
-
-
-async def post_own_channels_target(store: JobStore, settings: Any, promotion: Any, target_id: int) -> dict[str, Any]:
-    """Create the Social Autopilot posts for a promotion (one soon, one the day before), reviewed by AI."""
-    from task_agent.social import SocialClient, SocialError
-
-    ps = PromotionStore(store)
-    target = ps.get(target_id)
-    event = (promotion.result or {}).get("event") or {}
-    payload = promotion.payload or {}
-    channel_ids = list(json.loads(target.get("data") or "{}").get("channel_ids") or [])
-    tz = ZoneInfo(settings.store_timezone)
-    long_when, short_when = _when_text(event, tz)
-    where = "online" if event.get("online") else ", ".join(p for p in (event.get("venue"), event.get("town")) if p)
-    link = event.get("ticket_url") or next(iter(payload.get("event_urls") or []), "")
-    tag = " ".join((payload.get("tag") or "").split())
-    brief = (
-        f"Promote our event '{event.get('title', '')}'"
-        + (f" on {long_when}" if long_when else "")
-        + (f", {where}" if where else "")
-        + f". Price: {event.get('price') or 'see the link'}. {str(event.get('description') or '')[:700]} "
-        + (f"Mention or tag: {tag}. " if tag else "")
-        + "Invite people to book or find out more with the link."
-    )
-    body: dict[str, Any] = {
-        "content_type": "holiday",
-        "template_key": "holiday_greeting",
-        "channel_ids": channel_ids,
-        "brief": brief[:2000],
-        "texts": {
-            "occasion": str(event.get("title", ""))[:70],
-            "subheadline": " · ".join(p for p in (short_when, where) if p)[:90],
-        },
-        "link_url": link,
-        "approval_mode": "ai_review",
-        "publish_mode": "schedule",
-    }
-    social = SocialClient(settings)
-    notes: list[str] = []
-    try:
-        first = await social.post("/posts", body, http_timeout=60)
-        notes.append(f"post planned for {_fmt(first.get('scheduled_at'), tz)}")
-        start = parse_local(event.get("starts_at", ""), tz)
-        if start is not None and start - now() > timedelta(hours=48):
-            eve = (start.astimezone(tz) - timedelta(days=1)).replace(hour=12, minute=0, second=0, microsecond=0)
-            reminder = {**body, "scheduled_at": int(eve.timestamp()), "brief": "Reminder: it's tomorrow. " + brief}
-            second = await social.post("/posts", reminder, http_timeout=60)
-            notes.append(f"reminder for {_fmt(second.get('scheduled_at'), tz)}")
-    except SocialError as exc:
-        status = "posted" if notes else "failed"
-        return ps.update(target_id, status=status, note=("; ".join(notes) + "; " if notes else "") + str(exc)[:300])
-    return ps.update(
-        target_id, status="posted", note=f"Social Autopilot: {' and '.join(notes)} (AI-reviewed before posting)."
-    )
-
-
-def _fmt(epoch: Any, tz: ZoneInfo) -> str:
-    try:
-        return datetime.fromtimestamp(float(epoch), tz).strftime("%a %-d %b %H:%M")
-    except (TypeError, ValueError):
-        return "the next free slot"
 
 
 # ── event picture ───────────────────────────────────────────────────────────

@@ -21,8 +21,6 @@ from task_agent.api import AppContext, create_app
 from task_agent.db import iso, now
 from task_agent.promotion import (
     PromotionStore,
-    listed_handles,
-    match_channels,
     pace,
     target_done,
     target_retry,
@@ -166,10 +164,6 @@ def test_only_promotions_get_the_event_type_list(store):
     assert promote["event_type"]["options"] and "options" not in listings["event_type"]  # "a talk" stays free text
 
 
-def test_listed_handles_are_read_from_account_lines():
-    assert listed_handles("Facebook: joe.bains\nInstagram: @bioluxelab2026") == {"joe.bains", "bioluxelab2026"}
-
-
 def test_a_copy_of_the_promote_template_can_be_saved(store):
     saved = TemplateStore(store).save(
         name="Promote a workshop",
@@ -187,13 +181,6 @@ def test_bad_links_and_emails_are_refused():
         PromotePayload(brief="Promote it", event_urls="see facebook")
     with pytest.raises(ValueError, match="email"):
         PromotePayload(brief="Promote it", event_urls=EVENT_URL, signup_email="joe at gmail")
-
-
-def test_own_channels_are_the_ones_listed_or_all():
-    assert [c["channel_id"] for c in match_channels(CHANNELS, "")] == ["fb", "ig"]  # disabled X left out
-    assert [c["channel_id"] for c in match_channels(CHANNELS, "Instagram: @bioluxelab2026\nFacebook: joe.bains")] == [
-        "ig"
-    ]
 
 
 # ── pacing ──────────────────────────────────────────────────────────────────
@@ -416,6 +403,22 @@ async def test_skip_stops_a_queued_place(store, settings):
     assert PromotionStore(store).get(target_id)["status"] == "skipped"
     with pytest.raises(ValueError, match="already finished"):
         await target_skip(store, target_id)
+
+
+async def test_try_again_on_a_cancelled_place_task_runs_it(store, settings):
+    """The Tasks page's "Try again" (and Telegram's "retry task N") retry the task, not the place: it must not
+    cancel itself because its place still says skipped."""
+    job_id, target_id = place_job(store, settings)
+    await target_skip(store, target_id)
+    store.retry(job_id)
+
+    def posts(messages, info: AgentInfo) -> ModelResponse:
+        result = {"status": "posted", "url": "https://www.meetup.com/leeds/events/42/", "note": "Listed."}
+        return ModelResponse(parts=[ToolCallPart(info.output_tools[0].name, result)])
+
+    status = await run_job(store.claim_next(), store, settings, FunctionModel(posts), browser=FakeBrowser())
+    assert status == "done"
+    assert PromotionStore(store).get(target_id)["status"] == "posted"
 
 
 # ── browser tools ───────────────────────────────────────────────────────────

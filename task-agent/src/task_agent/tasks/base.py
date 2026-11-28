@@ -66,7 +66,6 @@ class TaskSpec:
     tools: tuple[Tool[JobDeps], ...]
     render_prompt: Callable[[Any], str]
     configure: Callable[[Agent[JobDeps, Any]], None] | None = None  # extra validators, etc.
-    needs_approval: bool = False
     prompt_field: str = "question"  # the payload field a template's prompt fills in
     # Template values copied into the payload as they are (not only into the prompt), e.g. event links.
     value_fields: tuple[str, ...] = ()

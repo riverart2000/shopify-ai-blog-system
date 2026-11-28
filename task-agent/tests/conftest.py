@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+from urllib.parse import urlsplit
 
 import pytest
 
@@ -74,3 +75,16 @@ def no_brave(monkeypatch) -> None:
     from task_agent.tools import web
 
     monkeypatch.setattr(web, "brave_key", lambda: "")
+
+
+@pytest.fixture(autouse=True)
+def no_dns(monkeypatch) -> None:
+    """The browser tools check every page's address. Tests use made-up sites, so here only this Mac is refused."""
+    import task_agent.tasks  # noqa: F401  (must load before the browser tools)
+    from task_agent.tools import browser, web
+
+    async def check(url: str) -> None:
+        if (urlsplit(url).hostname or "") in ("127.0.0.1", "localhost"):
+            raise web.BlockedURL("that points to a private or local address; blocked.")
+
+    monkeypatch.setattr(browser, "check_public_url", check)

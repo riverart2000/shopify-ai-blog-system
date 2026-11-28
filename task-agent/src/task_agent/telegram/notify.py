@@ -20,7 +20,6 @@ if TYPE_CHECKING:
 log = logging.getLogger("task_agent.telegram")
 
 APPROVE_REJECT = "post"
-EMAIL = "approval"
 NEED = "need"
 
 
@@ -60,7 +59,6 @@ class Notifier:
             return
         steps = (
             self.post_cards,
-            self.approval_cards,
             self.need_cards,
             self.task_updates,
             self.promotion_updates,
@@ -125,29 +123,6 @@ class Notifier:
                 )
             self.tg.close_card(APPROVE_REJECT, card["ref"])
         return sent
-
-    # ── emails and other Task Agent approvals ───────────────────────────────
-
-    async def approval_cards(self, api: TelegramAPI, chat: int) -> None:
-        pending = {row["id"]: row for row in self.ctx.store.approvals("pending")}
-        for approval_id, row in pending.items():
-            if self.tg.sent(EMAIL, str(approval_id)):
-                continue
-            text = (
-                f"✉️ Waiting for your OK: {row['action'].replace('_', ' ')}\nTask {row['job_id']}: "
-                f"{row['job_title']}\n\n{row['preview']}"
-            )
-            buttons = [
-                [
-                    {"text": "✅ Approve", "callback_data": f"appr:{approval_id}:a"},
-                    {"text": "✖ Reject", "callback_data": f"appr:{approval_id}:r"},
-                ]
-            ]
-            message = await api.send_message(chat, text, buttons)
-            self.tg.mark_sent(EMAIL, str(approval_id), chat, message["message_id"])
-        for card in self.tg.open_cards(EMAIL):
-            if int(card["ref"]) not in pending:
-                self.tg.close_card(EMAIL, card["ref"])
 
     # ── Task Agent: failures, and results for tasks queued from Telegram ────
 
@@ -246,9 +221,6 @@ class Notifier:
         pages = [t for t in queued if t["kind"] == "page"]
         if pages:
             lines.append("• Your Pages: " + ", ".join(t["name"] for t in pages))
-        own = [t for t in targets if t["kind"] == "own_social"]
-        for t in own:
-            lines.append(f"• {t['name']}: {t['status'].replace('_', ' ')}")
         skipped = [t for t in targets if t["status"] == "skipped"]
         if skipped:
             lines.append(f"• {len(skipped)} skipped: " + "; ".join(f"{t['name']} ({t['note']})" for t in skipped[:3]))
@@ -348,9 +320,8 @@ class Notifier:
         except SocialError as exc:
             lines.append(f"\n(Social Autopilot didn't answer: {exc})")
             waiting_posts, recent_errors = 0, 0
-        waiting_emails = len(self.ctx.store.approvals("pending"))
         counts = self.ctx.store.counts()
-        lines.append(f"\nWaiting for you: {waiting_posts} post(s), {waiting_emails} email(s)")
+        lines.append(f"\nWaiting for you: {waiting_posts} post(s)")
         lines.append(
             f"Task Agent: {counts['queued'] + counts['running']} in progress, {counts['failed']} failed overall"
         )
