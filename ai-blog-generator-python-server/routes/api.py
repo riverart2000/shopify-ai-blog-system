@@ -7,6 +7,7 @@ routes/api.py — Utility and data endpoints.
 """
 from __future__ import annotations
 
+import asyncio
 import hmac
 import json
 import logging
@@ -15,8 +16,9 @@ import re
 import time
 import uuid
 from typing import Annotated
-from urllib.parse import quote_plus, urlparse
+from urllib.parse import quote_plus
 
+import aiosqlite
 from fastapi import APIRouter, BackgroundTasks, Form, HTTPException, Request
 from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse
 from pydantic import BaseModel
@@ -25,11 +27,16 @@ import db
 import shopify_client
 import state
 from config import StoreConfig
+from db.base import get_db_path
 from providers import AllModelsFailedError
-from services import blog_scope, image_service, internal_links, llm_service, logo_service, title_service
+from services import (
+    blog_scope, image_service, internal_links, keyword_service, llm_service, logo_service,
+    publish_service, title_service,
+)
 from services.quality_service import html_to_review_text, review_draft
 from services import system_events
 from services import product_blog_sync
+from services.schedule_time import get_next_run_at, is_valid_timezone, normalize_timezone_name
 from utils import text_to_html
 
 router = APIRouter()
@@ -43,17 +50,16 @@ class GenerateApiRequest(BaseModel):
     blog_handle: str = ""
 
 
-def _store_config_from_row(store_row: dict) -> StoreConfig:
-    return StoreConfig(
-        id=store_row["id"],
-        name=store_row["name"],
-        myshopify_domain=store_row["myshopify_domain"],
-        custom_domain=store_row.get("custom_domain", ""),
-        client_id=store_row["client_id"],
-        client_secret=store_row["client_secret"],
-        default_blog_handle=store_row.get("default_blog_handle", "news"),
-        default_author=store_row.get("default_author", "Store Team"),
-    )
+def _public_model(row: dict) -> dict:
+    """A model row for the app: says whether a key is stored, never the key itself."""
+    return {**{k: v for k, v in row.items() if k != "api_key"}, "api_key_set": bool(row.get("api_key"))}
+
+
+def _verify_store_session(request: Request, store_id: str) -> None:
+    """For the two /api/ routes the session pages call from the browser (the middleware skips /api/)."""
+    session_store = request.session.get("store_id")
+    if not request.session.get("authenticated") or session_store not in (store_id, "__admin__"):
+        raise HTTPException(status_code=401, detail="Log in to this store first.")
 
 
 def _verify_backend_api_key(request: Request) -> None:
@@ -67,18 +73,23 @@ def _verify_backend_api_key(request: Request) -> None:
         raise HTTPException(status_code=401, detail="Invalid AI blog backend API key.")
 
 
-async def _resolve_generation_store(requested_store_id: str) -> dict:
+async def _default_store_id(requested_store_id: str) -> str:
+    """The requested store id, else the configured default, else the first store ('' when there is none)."""
     store_id = requested_store_id.strip() or os.environ.get("AI_BLOG_BACKEND_STORE_ID", "").strip()
-    if store_id:
-        store = await db.get_store(store_id)
-        if not store:
-            raise HTTPException(status_code=404, detail=f"Unknown store: {store_id}")
-        return store
+    if not store_id:
+        stores = await db.get_stores()
+        store_id = stores[0]["id"] if stores else ""
+    return store_id
 
-    stores = await db.get_stores()
-    if not stores:
+
+async def _resolve_generation_store(requested_store_id: str) -> dict:
+    store_id = await _default_store_id(requested_store_id)
+    if not store_id:
         raise HTTPException(status_code=404, detail="No stores are configured in the Python backend.")
-    return stores[0]
+    store = await db.get_store(store_id)
+    if not store:
+        raise HTTPException(status_code=404, detail=f"Unknown store: {store_id}")
+    return store
 
 
 async def _resolve_auto_blog_scope(
@@ -121,7 +132,7 @@ async def api_generate(request: Request, payload: GenerateApiRequest):
 
     store = await _resolve_generation_store(payload.store_id)
     store_id = store["id"]
-    store_cfg = _store_config_from_row(store)
+    store_cfg = StoreConfig.from_row(store)
     resolved_blog_handle = payload.blog_handle.strip() or store_cfg.default_blog_handle
     scope = await blog_scope.resolve_blog_scope(store_id, store_cfg, resolved_blog_handle)
 
@@ -161,10 +172,12 @@ async def api_generate(request: Request, payload: GenerateApiRequest):
             blog_data["summary"],
             prompt_text,
         )
-    except AllModelsFailedError as exc:
-        logger.error("API text generation failed: %s", exc)
-        raise HTTPException(status_code=502, detail=str(exc)) from exc
     except Exception as exc:
+        if title_row:
+            await db.release_title(title_row["id"])
+        if isinstance(exc, AllModelsFailedError):
+            logger.error("API text generation failed: %s", exc)
+            raise HTTPException(status_code=502, detail=str(exc)) from exc
         logger.exception("Unexpected API generation error")
         raise HTTPException(status_code=500, detail=str(exc)) from exc
 
@@ -186,17 +199,17 @@ async def api_generate(request: Request, payload: GenerateApiRequest):
 
 
 @router.get("/api/blogs/{store_id}")
-async def api_blogs(store_id: str):
+async def api_blogs(request: Request, store_id: str):
+    _verify_store_session(request, store_id)
     store_row = await db.get_store(store_id)
     if not store_row:
         return {"error": f"Unknown store: {store_id}", "blogs": []}
-    store = _store_config_from_row(store_row)
+    store = StoreConfig.from_row(store_row)
     try:
         blogs = await shopify_client.fetch_blogs(store)
         blog_list = [{"id": b.id, "handle": b.handle, "title": b.title} for b in blogs]
         # Cache handles in store_settings so other pages can show a dropdown
-        import json as _json
-        await db.set_store_settings(store_id, {"cached_blogs": _json.dumps(blog_list)})
+        await db.set_store_settings(store_id, {"cached_blogs": json.dumps(blog_list)})
         return {"blogs": blog_list}
     except shopify_client.ShopifyError as exc:
         logger.warning("Failed to fetch blogs for store %s: %s", store_id, exc)
@@ -204,23 +217,23 @@ async def api_blogs(store_id: str):
 
 
 @router.get("/api/products/{store_id}")
-async def api_products(store_id: str):
-    import json as _json
+async def api_products(request: Request, store_id: str):
+    _verify_store_session(request, store_id)
     store_row = await db.get_store(store_id)
     if not store_row:
         return {"error": f"Unknown store: {store_id}", "products": []}
-    store = _store_config_from_row(store_row)
+    store = StoreConfig.from_row(store_row)
     try:
         products = await shopify_client.fetch_products(store)
         product_list = [{"id": p.id, "title": p.title, "handle": p.handle, "url": p.url} for p in products]
-        await db.set_store_settings(store_id, {"cached_products": _json.dumps(product_list)})
+        await db.set_store_settings(store_id, {"cached_products": json.dumps(product_list)})
         return {"products": product_list}
     except shopify_client.ShopifyError as exc:
         logger.warning("Failed to fetch products for store %s: %s", store_id, exc)
         # Fall back to cached list if available
         cached = await db.get_store_setting(store_id, "cached_products", "[]")
         try:
-            product_list = _json.loads(cached)
+            product_list = json.loads(cached)
         except Exception:
             product_list = []
         return {"products": product_list, "cached": True, "error": str(exc)}
@@ -254,10 +267,8 @@ async def api_errors(request: Request, store_id: str = "", limit: int = 30):
         rows = await db.get_recent_errors(store_id=store_id, limit=min(limit, 100))
     else:
         # No store filter — read directly so we don't need store_id
-        import aiosqlite as _aiosqlite
-        from db.base import get_db_path as _get_db_path
-        async with _aiosqlite.connect(_get_db_path()) as _db:
-            _db.row_factory = _aiosqlite.Row
+        async with aiosqlite.connect(get_db_path()) as _db:
+            _db.row_factory = aiosqlite.Row
             async with _db.execute(
                 "SELECT * FROM generation_errors ORDER BY created_at DESC LIMIT ?",
                 (min(limit, 100),),
@@ -291,21 +302,21 @@ async def api_system_health(
 ):
     """Central persistent warnings/errors from the API and scheduler."""
     _verify_backend_api_key(request)
-    events = await __import__("asyncio").to_thread(
+    events = await asyncio.to_thread(
         system_events.list_events,
         limit=min(max(limit, 1), 500),
         level=level,
         component=component,
         unresolved_only=unresolved_only,
     )
-    health_summary = await __import__("asyncio").to_thread(system_events.summary)
+    health_summary = await asyncio.to_thread(system_events.summary)
     return {"summary": health_summary, "events": events}
 
 
 @router.post("/api/system-health/resolve")
 async def api_system_health_resolve(request: Request, payload: SystemEventResolveRequest):
     _verify_backend_api_key(request)
-    updated = await __import__("asyncio").to_thread(
+    updated = await asyncio.to_thread(
         system_events.set_resolved, payload.event_id, payload.resolved
     )
     if not updated:
@@ -322,7 +333,7 @@ async def api_system_health_report(request: Request, payload: SystemEventReportR
         raise HTTPException(status_code=400, detail="level must be WARNING, ERROR, or CRITICAL")
     if not payload.message.strip():
         raise HTTPException(status_code=400, detail="message is required")
-    await __import__("asyncio").to_thread(
+    await asyncio.to_thread(
         system_events.record_event,
         level=level,
         message=payload.message,
@@ -341,10 +352,7 @@ async def api_system_health_report(request: Request, payload: SystemEventReportR
 async def api_schedule_jobs(request: Request, store_id: str = ""):
     """Return all jobs for a store. Auth: x-api-key header."""
     _verify_backend_api_key(request)
-    sid = store_id.strip() or os.environ.get("AI_BLOG_BACKEND_STORE_ID", "").strip()
-    if not sid:
-        stores = await db.get_stores()
-        sid = stores[0]["id"] if stores else ""
+    sid = await _default_store_id(store_id)
     rows = await db.get_scheduled_jobs(sid) if sid else []
     return {"jobs": rows, "store_id": sid}
 
@@ -368,27 +376,19 @@ async def api_schedule_save(request: Request, payload: JobUpsertRequest):
     """Create or update a scheduled job. Auth: x-api-key header."""
     _verify_backend_api_key(request)
 
-    sid = payload.store_id.strip() or os.environ.get("AI_BLOG_BACKEND_STORE_ID", "").strip()
+    sid = await _default_store_id(payload.store_id)
     if not sid:
-        stores = await db.get_stores()
-        sid = stores[0]["id"] if stores else ""
-    if not sid:
-        from fastapi import HTTPException
         raise HTTPException(status_code=400, detail="store_id is required")
 
     if not payload.name.strip() or not payload.cron_expr.strip() or not payload.prompt_id.strip():
-        from fastapi import HTTPException
         raise HTTPException(status_code=400, detail="name, prompt_id and cron_expr are required")
 
-    try:
-        from croniter import croniter as _croniter  # type: ignore
-        if not _croniter.is_valid(payload.cron_expr.strip()):
-            from fastapi import HTTPException
-            raise HTTPException(status_code=400, detail="Invalid cron expression (use 5-field format)")
-        import datetime
-        _next = int(_croniter(payload.cron_expr.strip(), datetime.datetime.utcnow()).get_next(float))
-    except ImportError:
-        _next = None
+    timezone = normalize_timezone_name(payload.timezone)
+    if not is_valid_timezone(timezone):
+        raise HTTPException(status_code=400, detail="Invalid timezone. Use an IANA timezone like Europe/London")
+    _next = get_next_run_at(payload.cron_expr.strip(), timezone)
+    if _next is None:
+        raise HTTPException(status_code=400, detail="Invalid cron expression (use 5-field format)")
 
     job_id = await db.upsert_job({
         "id": payload.job_id.strip() or None,
@@ -398,7 +398,7 @@ async def api_schedule_save(request: Request, payload: JobUpsertRequest):
         "blog_handle": blog_scope.normalize_scheduled_blog_handle(payload.blog_handle),
         "author": payload.author.strip(),
         "cron_expr": payload.cron_expr.strip(),
-        "timezone": payload.timezone.strip() or "UTC",
+        "timezone": timezone,
         "is_active": 1 if payload.is_active else 0,
         "next_run_at": _next,
         "is_product_blog": 1 if payload.is_product_blog else 0,
@@ -414,7 +414,6 @@ async def api_schedule_delete(request: Request):
     body = await request.json()
     job_id = (body.get("job_id") or "").strip()
     if not job_id:
-        from fastapi import HTTPException
         raise HTTPException(status_code=400, detail="job_id is required")
     await db.delete_job(job_id)
     return {"ok": True}
@@ -428,23 +427,17 @@ async def api_schedule_toggle(request: Request):
     job_id = (body.get("job_id") or "").strip()
     is_active = bool(body.get("is_active", True))
     if not job_id:
-        from fastapi import HTTPException
         raise HTTPException(status_code=400, detail="job_id is required")
     # Fetch all jobs across all stores to find this one
-    import aiosqlite as _aiosqlite
-    from db.base import get_db_path as _get_db_path
-    async with _aiosqlite.connect(_get_db_path()) as _db:
-        _db.row_factory = _aiosqlite.Row
+    async with aiosqlite.connect(get_db_path()) as _db:
+        _db.row_factory = aiosqlite.Row
         async with _db.execute("SELECT * FROM scheduled_jobs WHERE id=?", (job_id,)) as _cur:
             row = await _cur.fetchone()
     if row:
         job = dict(row)
-        try:
-            from croniter import croniter as _croniter  # type: ignore
-            import datetime
-            _next = int(_croniter(job["cron_expr"], datetime.datetime.utcnow()).get_next(float)) if is_active else job.get("next_run_at")
-        except Exception:
-            _next = job.get("next_run_at")
+        _next = job.get("next_run_at")
+        if is_active:
+            _next = get_next_run_at(job["cron_expr"], job.get("timezone") or "UTC") or _next
         await db.upsert_job({**job, "is_active": 1 if is_active else 0, "next_run_at": _next})
     return {"ok": True}
 
@@ -454,7 +447,6 @@ async def api_schedule_recent_runs(request: Request, job_id: str = "", limit: in
     """Return the most recent published generations for a scheduled job. Auth: x-api-key header."""
     _verify_backend_api_key(request)
     if not job_id.strip():
-        from fastapi import HTTPException
         raise HTTPException(status_code=400, detail="job_id is required")
     limit = max(1, min(limit, 50))
     runs = await db.get_recent_runs_for_job(job_id.strip(), limit)
@@ -467,10 +459,7 @@ async def api_schedule_recent_runs(request: Request, job_id: str = "", limit: in
 async def api_prompts(request: Request, store_id: str = ""):
     """Return prompts for a store. Auth: x-api-key header."""
     _verify_backend_api_key(request)
-    sid = store_id.strip() or os.environ.get("AI_BLOG_BACKEND_STORE_ID", "").strip()
-    if not sid:
-        stores = await db.get_stores()
-        sid = stores[0]["id"] if stores else ""
+    sid = await _default_store_id(store_id)
     rows = await db.get_prompts(sid) if sid else []
     return {"prompts": rows, "store_id": sid}
 
@@ -487,18 +476,12 @@ class PromptUpsertRequest(BaseModel):
 async def api_prompts_save(request: Request, payload: PromptUpsertRequest):
     """Create or update a prompt. Auth: x-api-key header."""
     _verify_backend_api_key(request)
-    import uuid as _uuid
-    sid = payload.store_id.strip() or os.environ.get("AI_BLOG_BACKEND_STORE_ID", "").strip()
+    sid = await _default_store_id(payload.store_id)
     if not sid:
-        stores = await db.get_stores()
-        sid = stores[0]["id"] if stores else ""
-    if not sid:
-        from fastapi import HTTPException
         raise HTTPException(status_code=400, detail="store_id is required")
     if not payload.name.strip() or not payload.text.strip():
-        from fastapi import HTTPException
         raise HTTPException(status_code=400, detail="name and text are required")
-    prompt_id = payload.prompt_id.strip() or str(_uuid.uuid4())
+    prompt_id = payload.prompt_id.strip() or str(uuid.uuid4())
     await db.upsert_prompt({
         "id": prompt_id,
         "store_id": sid,
@@ -516,7 +499,6 @@ async def api_prompts_delete(request: Request):
     body = await request.json()
     prompt_id = (body.get("prompt_id") or "").strip()
     if not prompt_id:
-        from fastapi import HTTPException
         raise HTTPException(status_code=400, detail="prompt_id is required")
     await db.delete_prompt(prompt_id)
     return {"ok": True}
@@ -526,12 +508,15 @@ async def api_prompts_delete(request: Request):
 
 @router.get("/api/stores")
 async def api_stores(request: Request):
-    """Return all configured backend stores. Auth: x-api-key header."""
+    """Return the configured Shopify stores. Auth: x-api-key header.
+
+    Social-only brands are store rows with no myshopify_domain; they are left out.
+    """
     _verify_backend_api_key(request)
     stores = await db.get_stores()
     safe = [{"id": s["id"], "name": s["name"], "myshopify_domain": s["myshopify_domain"],
              "default_blog_handle": s.get("default_blog_handle", "news"),
-             "default_author": s.get("default_author", "")} for s in stores]
+             "default_author": s.get("default_author", "")} for s in stores if s["myshopify_domain"]]
     return {"stores": safe}
 
 
@@ -554,7 +539,7 @@ async def history(request: Request):
         store_name = store_row["name"]
         if scan_requested and not scan_error:
             try:
-                store = _store_config_from_row(store_row)
+                store = StoreConfig.from_row(store_row)
                 articles = await shopify_client.fetch_store_articles(store)
                 verdict_order = {"blocked": 0, "review": 1, "ready": 2}
                 for article in articles:
@@ -625,7 +610,7 @@ async def delete_store_post(
         return RedirectResponse("/logout", status_code=303)
 
     try:
-        await shopify_client.delete_article(_store_config_from_row(store_row), blog_id, article_id)
+        await shopify_client.delete_article(StoreConfig.from_row(store_row), blog_id, article_id)
         return RedirectResponse("/history?scan_store=1&deleted=1", status_code=303)
     except shopify_client.ShopifyError as exc:
         logger.warning("Failed to delete Shopify article %s/%s for store %s: %s", blog_id, article_id, store_id, exc)
@@ -643,21 +628,20 @@ async def delete_store_post(
 async def api_init(request: Request, store_id: str = ""):
     """Return data needed to render the generate form (prompts, models, blogs)."""
     _verify_backend_api_key(request)
-    import json as _json
-    sid = store_id.strip() or os.environ.get("AI_BLOG_BACKEND_STORE_ID", "").strip()
-    if not sid:
-        stores = await db.get_stores()
-        sid = stores[0]["id"] if stores else ""
+    sid = await _default_store_id(store_id)
     if not sid:
         raise HTTPException(status_code=404, detail="No stores configured.")
     store = await db.get_store(sid)
     if not store:
         raise HTTPException(status_code=404, detail=f"Unknown store: {sid}")
     prompts = await db.get_prompts(sid)
-    models = [m for m in await db.get_models(sid) if m.get("model_type") == "text" and m.get("is_active")]
+    models = [
+        _public_model(m) for m in await db.get_models(sid)
+        if m.get("model_type") == "text" and m.get("is_active")
+    ]
     default_prompt_id = await db.get_store_setting(sid, "default_prompt_id", "")
     try:
-        blogs = _json.loads(await db.get_store_setting(sid, "cached_blogs", "[]"))
+        blogs = json.loads(await db.get_store_setting(sid, "cached_blogs", "[]"))
     except Exception:
         blogs = []
     return {
@@ -684,10 +668,9 @@ class GenerateDraftRequest(BaseModel):
 async def api_generate_draft(request: Request, payload: GenerateDraftRequest):
     """Full blog generation (LLM + images + quality review). Returns draft data."""
     _verify_backend_api_key(request)
-    import re as _re
     store = await _resolve_generation_store(payload.store_id)
     store_id = store["id"]
-    store_cfg = _store_config_from_row(store)
+    store_cfg = StoreConfig.from_row(store)
     requested_blog_handle = payload.blog_handle.strip()
     uses_auto_blog_handle = blog_scope.is_auto_blog_handle(requested_blog_handle)
 
@@ -710,11 +693,11 @@ async def api_generate_draft(request: Request, payload: GenerateDraftRequest):
 
     # Product URL enrichment
     if resolved_product_url:
-        product_handle_pre = resolved_product_url.rstrip("/").split("/")[-1]
-        product_details = await shopify_client.fetch_product_details(store_cfg, product_handle_pre)
+        product_details = await shopify_client.fetch_product_details(
+            store_cfg, shopify_client.product_handle_from_url(resolved_product_url)
+        )
         if product_details:
-            import re as _re_html
-            desc = _re_html.sub(r"<[^>]+>", " ", product_details["description"]).strip()
+            desc = re.sub(r"<[^>]+>", " ", product_details["description"]).strip()
             desc = " ".join(desc.split())[:600]
             product_title = product_details["title"]
             product_info = f"Product name: {product_title}\nProduct URL: {resolved_product_url}"
@@ -781,18 +764,20 @@ async def api_generate_draft(request: Request, payload: GenerateDraftRequest):
     # LLM generation
     try:
         blog_data = await llm_service.generate_text(store_id, prompt_text, model_id=payload.model_id or None)
-    except AllModelsFailedError as exc:
-        raise HTTPException(status_code=502, detail=f"Blog generation failed: {exc}") from exc
     except Exception as exc:
+        if title_pool_id:
+            await db.release_title(title_pool_id)
+        if isinstance(exc, AllModelsFailedError):
+            raise HTTPException(status_code=502, detail=f"Blog generation failed: {exc}") from exc
         logger.exception("Unexpected error during draft generation")
         raise HTTPException(status_code=500, detail=str(exc)) from exc
 
     title = blog_data["title"]
     summary = blog_data["summary"]
     content = blog_data["content"]
-    content = _re.sub(
+    content = re.sub(
         r"^\s*(?:<h[12][^>]*>.*?</h[12]>|#{1,2}\s+[^\n]+|\*\*[^\n]+\*\*)\s*\n?",
-        "", content, count=1, flags=_re.IGNORECASE | _re.DOTALL,
+        "", content, count=1, flags=re.IGNORECASE | re.DOTALL,
     ).lstrip()
     keywords = blog_data.get("keywords", [])
     hashtags = blog_data.get("hashtags", [])
@@ -808,8 +793,9 @@ async def api_generate_draft(request: Request, payload: GenerateDraftRequest):
         prompt_text,
     )
     if resolved_product_url:
-        product_handle = resolved_product_url.rstrip("/").split("/")[-1]
-        product_image_cdn = await shopify_client.fetch_product_image_url(store_cfg, product_handle)
+        product_image_cdn = await shopify_client.fetch_product_image_url(
+            store_cfg, shopify_client.product_handle_from_url(resolved_product_url)
+        )
         image_url_list, image_types, image_labels = image_service.use_product_featured_image(
             product_image_cdn,
             image_url_list,
@@ -881,7 +867,7 @@ async def api_publish_article(request: Request, payload: PublishArticleRequest):
     _verify_backend_api_key(request)
     store_row = await _resolve_generation_store(payload.store_id)
     store_id = store_row["id"]
-    store = _store_config_from_row(store_row)
+    store = StoreConfig.from_row(store_row)
     requested_blog_handle = payload.blog_handle.strip()
     if blog_scope.is_auto_blog_handle(requested_blog_handle):
         _, _, resolved_blog_handle = await _resolve_auto_blog_scope(
@@ -916,33 +902,10 @@ async def api_publish_article(request: Request, payload: PublishArticleRequest):
             detail=f"Quality checks blocked publishing (score {quality_report.score}). Fix failing items and try again.",
         )
 
-    # Re-stamp images with logo
     logo_b64 = await db.get_store_setting(store_id, "logo_data", "")
-    ordered_image_urls = list(payload.image_urls)
-    composited: list[str] = []
-    for i, url in enumerate(payload.image_urls):
-        img_type = payload.image_types[i] if i < len(payload.image_types) else "photo"
-        if img_type == "product":
-            composited.append(await logo_service.stamp_infographic(url, logo_b64))
-        elif img_type in ("photo", "hero_photo"):
-            composited.append(await logo_service.stamp_photo(url, payload.title, logo_b64))
-        else:
-            composited.append(await logo_service.stamp_infographic(url, logo_b64))
-
-    featured_image_url = ""
-    if composited and 0 < payload.selected_image_index < len(composited):
-        composited = (
-            [composited[payload.selected_image_index]]
-            + composited[: payload.selected_image_index]
-            + composited[payload.selected_image_index + 1:]
-        )
-        ordered_image_urls = (
-            [ordered_image_urls[payload.selected_image_index]]
-            + ordered_image_urls[: payload.selected_image_index]
-            + ordered_image_urls[payload.selected_image_index + 1:]
-        )
-    if composited:
-        featured_image_url = composited[0]
+    ordered_image_urls, featured_image_url = await publish_service.featured_first(
+        payload.image_urls, payload.image_types, payload.selected_image_index, payload.title, logo_b64
+    )
 
     content_html = text_to_html(payload.content)
     if payload.product_url.strip():
@@ -966,7 +929,7 @@ async def api_publish_article(request: Request, payload: PublishArticleRequest):
         logger.warning("Internal link build failed for API publish store %s: %s", store_id, exc)
 
     pin_image_url = ""
-    if composited:
+    if featured_image_url:
         try:
             pin_image_url = await logo_service.stamp_pin(featured_image_url, payload.title, logo_b64)
         except Exception as exc:  # noqa: BLE001 — pin is optional
@@ -1002,9 +965,10 @@ async def api_publish_article(request: Request, payload: PublishArticleRequest):
         prompt_text=payload.prompt_text,
         title=payload.title,
         summary=payload.summary,
+        content_text=payload.content,
         keywords=payload.keywords,
         hashtags=payload.hashtags,
-        image_count=len(composited),
+        image_count=len(ordered_image_urls),
         article_id=str(result.article_id),
         article_url=result.article_url,
         status="published",
@@ -1023,12 +987,9 @@ async def api_publish_article(request: Request, payload: PublishArticleRequest):
 async def api_models_list(request: Request, store_id: str = ""):
     """List all AI models for a store."""
     _verify_backend_api_key(request)
-    sid = store_id.strip() or os.environ.get("AI_BLOG_BACKEND_STORE_ID", "").strip()
-    if not sid:
-        stores = await db.get_stores()
-        sid = stores[0]["id"] if stores else ""
+    sid = await _default_store_id(store_id)
     rows = await db.get_models(sid) if sid else []
-    return {"models": rows, "store_id": sid}
+    return {"models": [_public_model(row) for row in rows], "store_id": sid}
 
 
 class ModelUpsertRequest(BaseModel):
@@ -1049,27 +1010,22 @@ class ModelUpsertRequest(BaseModel):
 async def api_models_save(request: Request, payload: ModelUpsertRequest):
     """Create or update an AI model."""
     _verify_backend_api_key(request)
-    import json as _json
-    import uuid as _uuid
-    sid = payload.store_id.strip() or os.environ.get("AI_BLOG_BACKEND_STORE_ID", "").strip()
-    if not sid:
-        stores = await db.get_stores()
-        sid = stores[0]["id"] if stores else ""
+    sid = await _default_store_id(payload.store_id)
     if not sid:
         raise HTTPException(status_code=400, detail="store_id is required")
     if not payload.name.strip() or not payload.provider.strip():
         raise HTTPException(status_code=400, detail="name and provider are required")
     try:
-        _json.loads(payload.extra_json.strip() or "{}")
-    except _json.JSONDecodeError as exc:
+        json.loads(payload.extrajson.strip() or "{}")
+    except json.JSONDecodeError as exc:
         raise HTTPException(status_code=400, detail=f"extra_json is not valid JSON: {exc}") from exc
-    mid = payload.model_id.strip() or str(_uuid.uuid4())
+    mid = payload.model_id.strip() or str(uuid.uuid4())
     await db.upsert_model({
         "id": mid, "store_id": sid,
         "name": payload.name.strip(), "provider": payload.provider.strip(),
         "model_type": payload.model_type.strip() or "text",
         "model_name": payload.model_name.strip(), "api_key": payload.api_key.strip(),
-        "endpoint": payload.endpoint.strip(), "extra_json": payload.extra_json.strip() or "{}",
+        "endpoint": payload.endpoint.strip(), "extra_json": payload.extrajson.strip() or "{}",
         "priority": payload.priority, "is_active": 1 if payload.is_active else 0,
     })
     return {"ok": True, "model_id": mid}
@@ -1108,11 +1064,7 @@ async def api_models_toggle(request: Request):
 async def api_settings_get(request: Request, store_id: str = ""):
     """Get store settings (no sensitive values returned in full)."""
     _verify_backend_api_key(request)
-    import json as _json
-    sid = store_id.strip() or os.environ.get("AI_BLOG_BACKEND_STORE_ID", "").strip()
-    if not sid:
-        stores = await db.get_stores()
-        sid = stores[0]["id"] if stores else ""
+    sid = await _default_store_id(store_id)
     if not sid:
         raise HTTPException(status_code=404, detail="No stores configured.")
     store = await db.get_store(sid)
@@ -1128,7 +1080,7 @@ async def api_settings_get(request: Request, store_id: str = ""):
     title_gen_prompt_id = await db.get_store_setting(sid, "title_gen_prompt_id", "")
     default_prompt_id = await db.get_store_setting(sid, "default_prompt_id", "")
     try:
-        social_share_buttons = _json.loads(
+        social_share_buttons = json.loads(
             await db.get_store_setting(sid, "social_share_buttons", '["x","facebook","linkedin"]')
         )
     except Exception:
@@ -1172,10 +1124,7 @@ class SettingsSaveRequest(BaseModel):
 async def api_settings_save(request: Request, payload: SettingsSaveRequest):
     """Save store settings."""
     _verify_backend_api_key(request)
-    sid = payload.store_id.strip() or os.environ.get("AI_BLOG_BACKEND_STORE_ID", "").strip()
-    if not sid:
-        stores = await db.get_stores()
-        sid = stores[0]["id"] if stores else ""
+    sid = await _default_store_id(payload.store_id)
     if not sid:
         raise HTTPException(status_code=400, detail="store_id is required")
     store = await db.get_store(sid)
@@ -1212,10 +1161,7 @@ async def api_settings_save(request: Request, payload: SettingsSaveRequest):
 async def api_keywords_list(request: Request, store_id: str = "", limit: int = 200):
     """Return the keyword pool for a store."""
     _verify_backend_api_key(request)
-    sid = store_id.strip() or os.environ.get("AI_BLOG_BACKEND_STORE_ID", "").strip()
-    if not sid:
-        stores = await db.get_stores()
-        sid = stores[0]["id"] if stores else ""
+    sid = await _default_store_id(store_id)
     rows = await db.get_keyword_pool(sid, limit=min(limit, 500)) if sid else []
     count = await db.count_keyword_pool(sid) if sid else 0
     niche = await db.get_store_setting(sid, "keyword_niche", "") if sid else ""
@@ -1226,17 +1172,13 @@ async def api_keywords_list(request: Request, store_id: str = "", limit: int = 2
 async def api_keywords_fetch(request: Request):
     """Trigger an immediate keyword fetch for a store."""
     _verify_backend_api_key(request)
-    from services.keyword_service import fetch_keywords
     body = await request.json()
-    sid = (body.get("store_id") or "").strip() or os.environ.get("AI_BLOG_BACKEND_STORE_ID", "").strip()
-    if not sid:
-        stores = await db.get_stores()
-        sid = stores[0]["id"] if stores else ""
+    sid = await _default_store_id(body.get("store_id") or "")
     if not sid:
         raise HTTPException(status_code=400, detail="store_id is required")
     niche = await db.get_store_setting(sid, "keyword_niche", "")
     max_pool = int(await db.get_store_setting(sid, "keyword_max_pool", "100"))
-    result = await fetch_keywords(sid, niche, max_pool=max_pool)
+    result = await keyword_service.fetch_keywords(sid, niche, max_pool=max_pool)
     return {"ok": result.get("error") is None, **result}
 
 
@@ -1257,10 +1199,7 @@ async def api_keywords_clear(request: Request):
     """Clear the entire keyword pool for a store."""
     _verify_backend_api_key(request)
     body = await request.json()
-    sid = (body.get("store_id") or "").strip() or os.environ.get("AI_BLOG_BACKEND_STORE_ID", "").strip()
-    if not sid:
-        stores = await db.get_stores()
-        sid = stores[0]["id"] if stores else ""
+    sid = await _default_store_id(body.get("store_id") or "")
     if not sid:
         raise HTTPException(status_code=400, detail="store_id is required")
     count = await db.clear_keyword_pool(sid)
@@ -1275,10 +1214,7 @@ async def api_keywords_clear(request: Request):
 async def api_titles_list(request: Request, store_id: str = "", limit: int = 200):
     """Return the title pool for a store."""
     _verify_backend_api_key(request)
-    sid = store_id.strip() or os.environ.get("AI_BLOG_BACKEND_STORE_ID", "").strip()
-    if not sid:
-        stores = await db.get_stores()
-        sid = stores[0]["id"] if stores else ""
+    sid = await _default_store_id(store_id)
     rows = await db.get_title_pool(sid, limit=min(limit, 500)) if sid else []
     count = await db.count_title_pool(sid) if sid else 0
     return {"titles": rows, "count": count, "store_id": sid}
@@ -1288,15 +1224,11 @@ async def api_titles_list(request: Request, store_id: str = "", limit: int = 200
 async def api_titles_generate(request: Request):
     """Trigger an immediate title batch generation for a store."""
     _verify_backend_api_key(request)
-    from services.title_service import fetch_titles as _fetch_titles
     body = await request.json()
-    sid = (body.get("store_id") or "").strip() or os.environ.get("AI_BLOG_BACKEND_STORE_ID", "").strip()
-    if not sid:
-        stores = await db.get_stores()
-        sid = stores[0]["id"] if stores else ""
+    sid = await _default_store_id(body.get("store_id") or "")
     if not sid:
         raise HTTPException(status_code=400, detail="store_id is required")
-    result = await _fetch_titles(sid)
+    result = await title_service.fetch_titles(sid)
     return {"ok": result.get("error") is None, **result}
 
 
@@ -1317,10 +1249,7 @@ async def api_titles_clear(request: Request):
     """Clear the entire title pool for a store."""
     _verify_backend_api_key(request)
     body = await request.json()
-    sid = (body.get("store_id") or "").strip() or os.environ.get("AI_BLOG_BACKEND_STORE_ID", "").strip()
-    if not sid:
-        stores = await db.get_stores()
-        sid = stores[0]["id"] if stores else ""
+    sid = await _default_store_id(body.get("store_id") or "")
     if not sid:
         raise HTTPException(status_code=400, detail="store_id is required")
     count = await db.clear_title_pool(sid)
@@ -1371,10 +1300,7 @@ class LlmReviewRequest(BaseModel):
 async def api_quality_review(request: Request, payload: QualityReviewRequest):
     """Run fast heuristic quality checks on a draft."""
     _verify_backend_api_key(request)
-    sid = payload.store_id.strip() or os.environ.get("AI_BLOG_BACKEND_STORE_ID", "").strip()
-    if not sid:
-        stores = await db.get_stores()
-        sid = stores[0]["id"] if stores else ""
+    sid = await _default_store_id(payload.store_id)
     report = await review_draft(
         store_id=sid,
         title=payload.title,
@@ -1393,10 +1319,7 @@ async def api_quality_review(request: Request, payload: QualityReviewRequest):
 async def api_quality_llm_review(request: Request, payload: LlmReviewRequest):
     """Run a full LLM editorial review on a draft."""
     _verify_backend_api_key(request)
-    sid = payload.store_id.strip() or os.environ.get("AI_BLOG_BACKEND_STORE_ID", "").strip()
-    if not sid:
-        stores = await db.get_stores()
-        sid = stores[0]["id"] if stores else ""
+    sid = await _default_store_id(payload.store_id)
     keywords = payload.keywords or []
     review_prompt = f"""
 Review this generated ecommerce blog draft before publishing.
@@ -1469,7 +1392,6 @@ async def run_product_blog_generation_task(
     product_handle: str,
     task_key: str
 ):
-    from services import publish_service
     def report_progress(stage: str, message: str, level: str = "info") -> None:
         task = state.product_blog_tasks.get(task_key)
         if not task:
@@ -1533,10 +1455,7 @@ async def api_product_blog_generate(
     background_tasks: BackgroundTasks
 ):
     _verify_backend_api_key(request)
-    sid = payload.store_id.strip() or os.environ.get("AI_BLOG_BACKEND_STORE_ID", "").strip()
-    if not sid:
-        stores = await db.get_stores()
-        sid = stores[0]["id"] if stores else ""
+    sid = await _default_store_id(payload.store_id)
     if not sid:
         raise HTTPException(status_code=400, detail="store_id is required")
 
@@ -1741,7 +1660,7 @@ async def api_product_blog_sync(
     background_tasks.add_task(
         run_product_blog_sync_task,
         store_id,
-        _store_config_from_row(store_row),
+        StoreConfig.from_row(store_row),
         payload.blog_handle.strip() or "inside-the-products",
         bool(payload.repair),
         task_key,
@@ -1775,20 +1694,13 @@ class ProductBlogEnsureDescriptionRequest(BaseModel):
 @router.post("/api/products/ensure-description")
 async def api_product_ensure_description(request: Request, payload: ProductBlogEnsureDescriptionRequest):
     _verify_backend_api_key(request)
-    sid = payload.store_id.strip() or os.environ.get("AI_BLOG_BACKEND_STORE_ID", "").strip()
-    if not sid:
-        stores = await db.get_stores()
-        sid = stores[0]["id"] if stores else ""
+    sid = await _default_store_id(payload.store_id)
     if not sid:
         raise HTTPException(status_code=400, detail="store_id is required")
 
     logger.info("Ensuring description link for product %s (%s)", payload.product_title, payload.guide_url)
 
     # 1. Look up any cached keywords/hashtags in generations database for this guide_url
-    import json
-    import aiosqlite
-    from db.base import get_db_path
-
     keywords = []
     hashtags = []
     async with aiosqlite.connect(get_db_path()) as conn:
@@ -1822,7 +1734,7 @@ async def api_product_ensure_description(request: Request, payload: ProductBlogE
     store_row = await db.get_store(sid)
     if not store_row:
         raise HTTPException(status_code=404, detail="Store not found in database")
-    store_cfg = _store_config_from_row(store_row)
+    store_cfg = StoreConfig.from_row(store_row)
 
     try:
         await shopify_client._update_product_description_with_guide_link(

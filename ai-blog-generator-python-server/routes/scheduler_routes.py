@@ -96,16 +96,7 @@ async def schedule_page(request: Request, saved: str = "", error: str = ""):
     prompts = await db.get_prompts(store_id)
     import json as _json
     if store_row:
-        store_cfg = StoreConfig(
-            id=store_row["id"],
-            name=store_row["name"],
-            myshopify_domain=store_row["myshopify_domain"],
-            custom_domain=store_row.get("custom_domain", ""),
-            client_id=store_row["client_id"],
-            client_secret=store_row["client_secret"],
-            default_blog_handle=store_row.get("default_blog_handle", "news"),
-            default_author=store_row.get("default_author", "Store Team"),
-        )
+        store_cfg = StoreConfig.from_row(store_row)
         cached_blogs = await blog_scope.get_blog_options(store_id, store_cfg)
         default_blog_handle = store_cfg.default_blog_handle
     else:

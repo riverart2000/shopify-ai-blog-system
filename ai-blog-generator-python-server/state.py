@@ -1,7 +1,7 @@
 """
 state.py — Shared mutable application state.
 
-All route modules import config, templates, and reload_config() from here.
+Route modules import config and templates from here.
 The lifespan in main.py is responsible for setting these values on startup.
 """
 from __future__ import annotations
@@ -55,7 +55,3 @@ product_blog_tasks: dict[str, dict] = {}
 # poll a long Shopify catalogue scan without timing out.
 product_blog_sync_tasks: dict[str, dict] = {}
 
-
-async def reload_config() -> None:
-    """No-op: all store/model/prompt config is now loaded per-request from DB."""
-    pass

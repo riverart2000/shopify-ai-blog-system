@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import json
 import logging
+import re
 from typing import Annotated, Optional
 
 from fastapi import APIRouter, Form, Request
@@ -20,7 +21,7 @@ import state
 from config import StoreConfig
 from security import limiter
 from utils import text_to_html
-from services import blog_scope, image_service, llm_service, logo_service
+from services import blog_scope, image_service, llm_service, logo_service, publish_service
 from services import internal_links
 from services import social_captions
 from services.quality_service import review_draft
@@ -342,24 +343,17 @@ async def generate(
     resolved_author = author_name.strip() or store["default_author"]
     resolved_product_url = product_url.strip()
     product_title = ""
-    store_cfg = StoreConfig(
-        id=store["id"], name=store["name"],
-        myshopify_domain=store["myshopify_domain"],
-        custom_domain=store.get("custom_domain", ""),
-        client_id=store["client_id"], client_secret=store["client_secret"],
-        default_blog_handle=store.get("default_blog_handle", "news"),
-        default_author=store.get("default_author", "Store Team"),
-    )
+    store_cfg = StoreConfig.from_row(store)
     scope = await blog_scope.resolve_blog_scope(store_id, store_cfg, resolved_blog_handle)
 
     # If a product was selected, build StoreConfig once and fetch product details
     # so the LLM gets accurate context (title, description, tags) rather than just a URL.
     if resolved_product_url:
-        product_handle_pre = resolved_product_url.rstrip("/").split("/")[-1]
-        product_details = await shopify_client.fetch_product_details(store_cfg, product_handle_pre)
+        product_details = await shopify_client.fetch_product_details(
+            store_cfg, shopify_client.product_handle_from_url(resolved_product_url)
+        )
         if product_details:
-            import re as _re_html
-            desc = _re_html.sub(r"<[^>]+>", " ", product_details["description"]).strip()
+            desc = re.sub(r"<[^>]+>", " ", product_details["description"]).strip()
             # Cap description to avoid bloating the prompt
             desc = " ".join(desc.split())[:600]
             product_title = product_details["title"]
@@ -424,10 +418,12 @@ async def generate(
 
     try:
         blog_data = await llm_service.generate_text(store_id, prompt_text, model_id=model_id or None)
-    except AllModelsFailedError as exc:
-        logger.error("Text generation failed: %s", exc)
-        return await _render_index(request, store, error=f"Blog generation failed: {exc}")
     except Exception as exc:
+        if title_pool_id:
+            await db.release_title(title_pool_id)
+        if isinstance(exc, AllModelsFailedError):
+            logger.error("Text generation failed: %s", exc)
+            return await _render_index(request, store, error=f"Blog generation failed: {exc}")
         logger.exception("Unexpected error during text generation")
         return await _render_index(request, store, error=f"Unexpected error: {exc}")
 
@@ -437,13 +433,12 @@ async def generate(
 
     # Strip leading title heading from content if the LLM included it.
     # Handles Markdown (# / ## Title), HTML (<h1>...</h1>), and bold (**Title**).
-    import re as _re
-    content = _re.sub(
+    content = re.sub(
         r"^\s*(?:<h[12][^>]*>.*?</h[12]>|#{1,2}\s+[^\n]+|\*\*[^\n]+\*\*)\s*\n?",
         "",
         content,
         count=1,
-        flags=_re.IGNORECASE | _re.DOTALL,
+        flags=re.IGNORECASE | re.DOTALL,
     ).lstrip()
     keywords = blog_data.get("keywords", [])
     hashtags = blog_data.get("hashtags", [])
@@ -457,7 +452,7 @@ async def generate(
         store_id, title, summary, prompt_text
     )
     if resolved_product_url:
-        product_handle = resolved_product_url.rstrip("/").split("/")[-1]
+        product_handle = shopify_client.product_handle_from_url(resolved_product_url)
         logger.info("Product selected | url=%s handle=%s", resolved_product_url, product_handle)
         product_image_cdn = await shopify_client.fetch_product_image_url(store_cfg, product_handle)
         if product_image_cdn:
@@ -582,47 +577,14 @@ async def publish(
             pin_description=pin_description,
         )
 
-    # Re-composite images for Shopify upload (skip for product images — use raw URL as-is)
     logo_b64 = await db.get_store_setting(store_id, "logo_data", "")
     resolved_product_url = product_url.strip()
-
-    composited = []
-    for i, url in enumerate(image_url_list):
-        img_type = image_types[i] if i < len(image_types) else "photo"
-        if img_type == "product":
-            composited.append(await logo_service.stamp_infographic(url, logo_b64))
-        elif img_type in ("photo", "hero_photo"):
-            composited.append(await logo_service.stamp_photo(url, title, logo_b64))
-        else:
-            composited.append(await logo_service.stamp_infographic(url, logo_b64))
-
-    ordered_image_urls = list(image_url_list)
-    featured_image_url = ""
-    # Reorder so the user-selected image is first (used as Shopify featured image)
-    if composited and 0 < selected_image_index < len(composited):
-        composited = (
-            [composited[selected_image_index]]
-            + composited[:selected_image_index]
-            + composited[selected_image_index + 1 :]
-        )
-        ordered_image_urls = (
-            [ordered_image_urls[selected_image_index]]
-            + ordered_image_urls[:selected_image_index]
-            + ordered_image_urls[selected_image_index + 1 :]
-        )
-    if composited:
-        featured_image_url = composited[0]
-
-    store = StoreConfig(
-        id=store_row["id"],
-        name=store_row["name"],
-        myshopify_domain=store_row["myshopify_domain"],
-        custom_domain=store_row.get("custom_domain", ""),
-        client_id=store_row["client_id"],
-        client_secret=store_row["client_secret"],
-        default_blog_handle=store_row.get("default_blog_handle", "news"),
-        default_author=store_row.get("default_author", "Store Team"),
+    # The user-selected image goes first and becomes the Shopify featured image.
+    ordered_image_urls, featured_image_url = await publish_service.featured_first(
+        image_url_list, image_types, selected_image_index, title, logo_b64
     )
+
+    store = StoreConfig.from_row(store_row)
 
     content_html = text_to_html(content)
 
@@ -704,6 +666,7 @@ async def publish(
         prompt_text=prompt_text,
         title=title,
         summary=summary,
+        content_text=content,
         keywords=keywords,
         hashtags=hashtags,
         image_count=len(image_url_list),

@@ -553,55 +553,10 @@ async def init_db() -> None:
     async with aiosqlite.connect(_DB_PATH) as db:
         await db.executescript(_CREATE_TABLES)
 
-        for stmt in _V2_COLUMNS:
-            try:
-                await db.execute(stmt)
-            except Exception:
-                pass  # column already exists
-
-        for stmt in _V3_COLUMNS:
-            try:
-                await db.execute(stmt)
-            except Exception:
-                pass  # column already exists
-
-        for stmt in _V4_COLUMNS:
-            try:
-                await db.execute(stmt)
-            except Exception:
-                pass  # column already exists
-
-        for stmt in _V5_COLUMNS:
-            try:
-                await db.execute(stmt)
-            except Exception:
-                pass  # column already exists
-
-        for stmt in _V6_COLUMNS:
-            try:
-                await db.execute(stmt)
-            except Exception:
-                pass  # column already exists
-
-        for stmt in _V7_COLUMNS:
-            try:
-                await db.execute(stmt)
-            except Exception:
-                pass  # column already exists
-
-        for stmt in _V8_COLUMNS:
-            try:
-                await db.execute(stmt)
-            except Exception:
-                pass  # column already exists
-
-        for stmt in _V9_COLUMNS:
-            try:
-                await db.execute(stmt)
-            except Exception:
-                pass  # column already exists
-
-        for stmt in _V10_COLUMNS:
+        for stmt in (
+            *_V2_COLUMNS, *_V3_COLUMNS, *_V4_COLUMNS, *_V5_COLUMNS, *_V6_COLUMNS,
+            *_V7_COLUMNS, *_V8_COLUMNS, *_V9_COLUMNS, *_V10_COLUMNS,
+        ):
             try:
                 await db.execute(stmt)
             except Exception:

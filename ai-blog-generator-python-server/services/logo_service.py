@@ -112,30 +112,6 @@ def _top_has_text_overlay(img) -> bool:
         edge_density = ImageStat.Stat(top.filter(ImageFilter.FIND_EDGES)).mean[0]
         has_overlay = edge_density > 18
         if has_overlay:
-            logger.debug("logo_service: top-text detected (brightness=%.1f edges=%.1f) — skipping title bar", brightness, edge_density)
-        return has_overlay
-    except Exception:
-        return False
-
-
-def _top_has_text_overlay(img) -> bool:
-    """Heuristic: detect if the top ~20% already has a rendered text/title overlay.
-
-    Checks for a dark band (mean brightness < 90) with significant edge activity
-    (edge mean > 18), which is characteristic of white text on a dark gradient.
-    Returns False on any error so compositing is never blocked.
-    """
-    try:
-        from PIL import ImageFilter, ImageStat
-        w, h = img.size
-        band_h = max(1, h // 5)
-        top = img.crop((0, 0, w, band_h)).convert("L")
-        brightness = ImageStat.Stat(top).mean[0]
-        if brightness >= 90:
-            return False  # too bright to be a dark overlay
-        edge_density = ImageStat.Stat(top.filter(ImageFilter.FIND_EDGES)).mean[0]
-        has_overlay = edge_density > 18
-        if has_overlay:
             logger.debug(
                 "logo_service: top-text detected (brightness=%.1f edges=%.1f) — skipping title bar",
                 brightness, edge_density,

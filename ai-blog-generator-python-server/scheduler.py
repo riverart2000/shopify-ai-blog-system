@@ -93,10 +93,26 @@ def _get_next_run(cron_expr: str, timezone: str = "UTC") -> int | None:
 # ---------------------------------------------------------------------------
 
 async def _process_job(job: dict) -> None:
+    """Run one due job. next_run_at always advances, so a job that cannot run is not retried every tick."""
+    name = job.get("name", job["id"])
+    try:
+        await _run_job(job)
+    except AllModelsFailedError as exc:
+        logger.error("Job '%s' failed (all models failed): %s", name, exc)
+    except QualityGateError as exc:
+        logger.warning("Job '%s' blocked by quality checks: %s", name, exc)
+    except Exception as exc:
+        logger.exception("Job '%s' failed with unexpected error: %s", name, exc)
+    finally:
+        next_run = _get_next_run(job.get("cron_expr", ""), job.get("timezone", "UTC"))
+        await db.update_job_run_times(job["id"], int(time.time()), next_run)
+        logger.debug("Job '%s' next_run_at=%s", name, next_run)
+
+
+async def _run_job(job: dict) -> None:
     job_id = job["id"]
     store_id = job["store_id"]
     name = job.get("name", job_id)
-    cron_expr = job.get("cron_expr", "")
 
     logger.info("Running job '%s' (store=%s)", name, store_id)
 
@@ -104,16 +120,17 @@ async def _process_job(job: dict) -> None:
     if not store_row:
         logger.error("Job '%s': store '%s' not found — skipping", name, store_id)
         return
-    store_cfg = StoreConfig(
-        id=store_row["id"],
-        name=store_row["name"],
-        myshopify_domain=store_row["myshopify_domain"],
-        custom_domain=store_row.get("custom_domain", ""),
-        client_id=store_row["client_id"],
-        client_secret=store_row["client_secret"],
-        default_blog_handle=store_row.get("default_blog_handle", "news"),
-        default_author=store_row.get("default_author", "Store Team"),
-    )
+    store_cfg = StoreConfig.from_row(store_row)
+
+    # Look up the prompt before anything is taken from the title or keyword pool.
+    prompts = await db.get_prompts(store_id)
+    prompt = next((p for p in prompts if p["id"] == job["prompt_id"]), None)
+    if not prompt:
+        logger.error(
+            "Job '%s': prompt '%s' not found — skipping", name, job["prompt_id"]
+        )
+        return
+
     configured_blog_handle = (job.get("blog_handle", "") or "").strip()
     preselected_title_row = None
 
@@ -158,15 +175,6 @@ async def _process_job(job: dict) -> None:
             store_cfg,
             resolved_blog_handle,
         )
-
-    # Look up the prompt text
-    prompts = await db.get_prompts(store_id)
-    prompt = next((p for p in prompts if p["id"] == job["prompt_id"]), None)
-    if not prompt:
-        logger.error(
-            "Job '%s': prompt '%s' not found — skipping", name, job["prompt_id"]
-        )
-        return
 
     # If job has use_keyword_pool set, pop a keyword and inject it into the prompt
     if job.get("use_keyword_pool"):
@@ -225,34 +233,21 @@ async def _process_job(job: dict) -> None:
         except Exception as exc:
             logger.warning("Job '%s': failed to fetch products (%s) — running as normal blog", name, exc)
 
-    try:
-        result = await publish_service.run(
-            store_id=store_id,
-            prompt_text=prompt_text,
-            blog_handle=resolved_blog_handle,
-            author=job.get("author", ""),
-            prompt_id=job["prompt_id"],
-            product_url=product_url,
-            product_title=product_title,
-            scheduled_job_id=job_id,
-            preselected_title_row=preselected_title_row,
-        )
-        logger.info(
-            "Job '%s' completed | title=%r article_id=%s",
-            name, result.title, result.article_id,
-        )
-    except AllModelsFailedError as exc:
-        logger.error("Job '%s' failed (all models failed): %s", name, exc)
-    except QualityGateError as exc:
-        logger.warning("Job '%s' blocked by quality checks: %s", name, exc)
-    except Exception as exc:
-        logger.exception("Job '%s' failed with unexpected error: %s", name, exc)
-    finally:
-        import time
-        now = int(time.time())
-        next_run = _get_next_run(cron_expr, job.get("timezone", "UTC"))
-        await db.update_job_run_times(job_id, now, next_run)
-        logger.debug("Job '%s' next_run_at=%s", name, next_run)
+    result = await publish_service.run(
+        store_id=store_id,
+        prompt_text=prompt_text,
+        blog_handle=resolved_blog_handle,
+        author=job.get("author", ""),
+        prompt_id=job["prompt_id"],
+        product_url=product_url,
+        product_title=product_title,
+        scheduled_job_id=job_id,
+        preselected_title_row=preselected_title_row,
+    )
+    logger.info(
+        "Job '%s' completed | title=%r article_id=%s",
+        name, result.title, result.article_id,
+    )
 
 
 # ---------------------------------------------------------------------------

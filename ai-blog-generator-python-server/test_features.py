@@ -42,15 +42,7 @@ os.environ.setdefault("REPLICATE_API_TOKEN", "test-key")
 
 import db
 import state
-from config import (
-    AppConfig,
-    DeepSeekConfig,
-    GrokConfig,
-    LoggingConfig,
-    PromptConfig,
-    ServerConfig,
-    StoreConfig,
-)
+from config import AppConfig, LoggingConfig, ServerConfig, StoreConfig
 from providers import AllModelsFailedError, ModelRecord, ProviderError
 from security import hash_password, verify_password
 from utils import text_to_html
@@ -62,20 +54,8 @@ from utils import text_to_html
 def _make_app_config() -> AppConfig:
     """Minimal AppConfig for tests — no real API keys needed."""
     return AppConfig(
-        server=ServerConfig(host="127.0.0.1", port=8000, mode="debug", secret_key="test"),
+        server=ServerConfig(host="127.0.0.1", port=8000, mode="debug"),
         logging=LoggingConfig(file_path="/tmp/test_blog.log", max_bytes=1024, backup_count=1),
-        deepseek=DeepSeekConfig(
-            api_key="test", endpoint="https://api.deepseek.com/chat/completions",
-            model="deepseek-chat", temperature=0.7, timeout_seconds=90, max_retries=2,
-            system_prompt="",
-        ),
-        grok=GrokConfig(
-            api_key="test", endpoint="https://api.x.ai/v1/images/generations",
-            model="grok-2-image", image_count=2, timeout_seconds=60,
-        ),
-        stores=[],
-        prompts=[],
-        default_prompt_id="",
     )
 
 
@@ -2366,7 +2346,8 @@ class TestAuthedRoutes:
             "https://img.example.com/checklist.png",
         ]
 
-        with patch("shopify_client.resolve_blog_id", new_callable=AsyncMock, return_value=321), \
+        with patch("shopify_client.resolve_blog", new_callable=AsyncMock,
+                   return_value=shopify_client.ShopifyBlog(id=321, handle="news", title="News")), \
              patch("shopify_client._get_token", new_callable=AsyncMock, return_value="token"), \
              patch("shopify_client.upload_image_to_shopify", new_callable=AsyncMock, side_effect=lambda store, image_url, filename: image_url), \
              patch("shopify_client._post", new_callable=AsyncMock, return_value={
@@ -2779,7 +2760,8 @@ class TestShopifyClient:
             default_author="Test Author",
         )
 
-        with patch("shopify_client.resolve_blog_id", new_callable=AsyncMock, return_value=321), \
+        with patch("shopify_client.resolve_blog", new_callable=AsyncMock,
+                   return_value=shopify_client.ShopifyBlog(id=321, handle="news", title="News")), \
              patch("shopify_client._get_token", new_callable=AsyncMock, return_value="token"), \
              patch("shopify_client._post", new_callable=AsyncMock, return_value={
                  "article": {"id": 987, "handle": "guide-post"}

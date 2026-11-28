@@ -13,7 +13,7 @@ import re
 import time
 from dataclasses import dataclass
 from typing import Optional
-from urllib.parse import quote
+from urllib.parse import quote, urlsplit
 
 import httpx
 
@@ -558,6 +558,11 @@ async def fetch_wellness_quiz_products(store: StoreConfig, limit: int = 250) -> 
     return products
 
 
+def product_handle_from_url(product_url: str) -> str:
+    """The product handle from a storefront product URL, ignoring any ?query, #fragment or trailing slash."""
+    return urlsplit(product_url.strip()).path.rstrip("/").rsplit("/", 1)[-1]
+
+
 async def _fetch_product_by_handle(
     store: StoreConfig,
     product_handle: str,
@@ -664,12 +669,15 @@ async def fetch_product_image_data_uri(store: StoreConfig, product_handle: str) 
     return None
 
 
-async def resolve_blog_id(store: StoreConfig, blog_handle: str) -> int:
-    """Return the numeric blog ID for a given handle."""
+async def resolve_blog(store: StoreConfig, blog_handle: str) -> ShopifyBlog:
+    """Return the blog for a handle, or the store's first blog when the handle is unknown.
+
+    Callers must use the returned blog's handle, not the one they asked for.
+    """
     blogs = await fetch_blogs(store)
     match = next((b for b in blogs if b.handle == blog_handle), None)
     if match:
-        return match.id
+        return match
     if blogs:
         logger.warning(
             "Blog handle '%s' not found for store %s, falling back to first blog '%s'",
@@ -677,7 +685,7 @@ async def resolve_blog_id(store: StoreConfig, blog_handle: str) -> int:
             store.myshopify_domain,
             blogs[0].handle,
         )
-        return blogs[0].id
+        return blogs[0]
     raise ShopifyError(f"No blogs found for store {store.myshopify_domain}.")
 
 
@@ -1169,7 +1177,8 @@ async def publish_article(
     )
 
     tags = ", ".join(keywords + [t.lstrip("#") for t in hashtags])
-    blog_id = await resolve_blog_id(store, blog_handle)
+    blog = await resolve_blog(store, blog_handle)
+    blog_id, blog_handle = blog.id, blog.handle
 
     article: dict = {
         "title": title,
@@ -1221,7 +1230,7 @@ async def publish_article(
 
     resolved_product_url = product_url.strip()
     if resolved_product_url:
-        product_handle = resolved_product_url.rstrip("/").split("/")[-1]
+        product_handle = product_handle_from_url(resolved_product_url)
         try:
             await _set_related_product_guide_metafields(
                 store=store,

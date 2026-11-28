@@ -69,31 +69,18 @@ class ArticleImageBackfillSummary:
 ProgressCallback = Callable[[dict], None]
 
 
-def _store_config_from_row(store_row: dict) -> StoreConfig:
-    return StoreConfig(
-        id=store_row["id"],
-        name=store_row["name"],
-        myshopify_domain=store_row["myshopify_domain"],
-        custom_domain=store_row.get("custom_domain", ""),
-        client_id=store_row.get("client_id", ""),
-        client_secret=store_row.get("client_secret", ""),
-        default_blog_handle=store_row.get("default_blog_handle", "news"),
-        default_author=store_row.get("default_author", "Store Team"),
-    )
-
-
 async def _resolve_store(store_id: str = "") -> StoreConfig:
     requested_store_id = store_id.strip()
     if requested_store_id:
         row = await db.get_store(requested_store_id)
         if not row:
             raise ValueError(f"Unknown store: {requested_store_id}")
-        return _store_config_from_row(row)
+        return StoreConfig.from_row(row)
 
     stores = await db.get_stores()
     if not stores:
         raise ValueError("No stores are configured in the database.")
-    return _store_config_from_row(stores[0])
+    return StoreConfig.from_row(stores[0])
 
 
 def _article_context(article: shopify_client.ShopifyArticle) -> tuple[str, str]:

@@ -141,3 +141,17 @@ async def test_facebook_reviews_are_visible_but_excluded_from_site_star_average(
         "review-store", "facebook", "Facebook Customer",
         "I do not recommend this store based on my experience.",
     ) == 1
+
+
+@pytest.mark.asyncio
+async def test_review_lists_load_the_photo_only_for_the_moderation_page(review_db):
+    photo = "data:image/webp;base64," + "A" * 400
+    await db.create_review("review-store", review_data(photo_data=photo))
+
+    rows, _ = await db.list_reviews("review-store")
+    moderation_rows, _ = await db.list_reviews("review-store", with_photo_data=True)
+
+    assert "photo_data" not in rows[0]
+    assert rows[0]["reviewer_name"] == "Alex Smith" and rows[0]["photo_url"] == ""
+    assert moderation_rows[0]["photo_data"] == photo
+    assert photo not in await db.export_reviews_csv("review-store")

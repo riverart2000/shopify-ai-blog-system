@@ -12,6 +12,15 @@ import aiosqlite
 from .base import get_db_path
 
 
+# Every reviews column except photo_data (a base64 image of up to 3 MB per row).
+_LIST_COLUMNS = (
+    "id, store_id, review_type, product_id, product_handle, product_title, rating, review_title, "
+    "review_body, reviewer_name, reviewer_email, status, merchant_reply, moderation_flags, "
+    "moderation_note, photo_url, verified_purchase, source, source_path, ip_hash, created_at, "
+    "updated_at, published_at"
+)
+
+
 def _decode(row: aiosqlite.Row) -> dict:
     item = dict(row)
     try:
@@ -115,7 +124,10 @@ async def list_reviews(
     offset: int = 0,
     public: bool = False,
     sort: str = "newest",
+    with_photo_data: bool = False,
 ) -> tuple[list[dict], int]:
+    """A page of reviews and the total. Only the moderation page asks for the stored photo."""
+    columns = "*" if with_photo_data else _LIST_COLUMNS
     clauses = ["store_id=?"]
     values: list[object] = [store_id]
     if public:
@@ -143,7 +155,7 @@ async def list_reviews(
         async with conn.execute(f"SELECT COUNT(*) FROM reviews WHERE {where}", values) as cur:  # noqa: S608
             total_row = await cur.fetchone()
         async with conn.execute(
-            f"SELECT * FROM reviews WHERE {where} ORDER BY {order} LIMIT ? OFFSET ?",  # noqa: S608
+            f"SELECT {columns} FROM reviews WHERE {where} ORDER BY {order} LIMIT ? OFFSET ?",  # noqa: S608
             (*values, min(max(int(limit), 1), 250), max(int(offset), 0)),
         ) as cur:
             rows = await cur.fetchall()

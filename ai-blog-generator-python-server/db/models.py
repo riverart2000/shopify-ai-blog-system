@@ -55,6 +55,7 @@ async def get_model(model_id: str) -> Optional[dict]:
 
 
 async def upsert_model(model: dict) -> str:
+    """Create or update a model. A blank api_key on update keeps the stored key."""
     if not model.get("id"):
         model["id"] = str(uuid.uuid4())
     async with aiosqlite.connect(get_db_path()) as db:
@@ -70,7 +71,7 @@ async def upsert_model(model: dict) -> str:
                  provider=excluded.provider,
                  model_type=excluded.model_type,
                  model_name=excluded.model_name,
-                 api_key=excluded.api_key,
+                 api_key=CASE WHEN excluded.api_key='' THEN models.api_key ELSE excluded.api_key END,
                  endpoint=excluded.endpoint,
                  extra_json=excluded.extra_json,
                  priority=excluded.priority,

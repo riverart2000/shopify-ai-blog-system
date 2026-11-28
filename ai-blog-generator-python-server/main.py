@@ -195,7 +195,7 @@ app.add_middleware(AuthMiddleware)
 app.add_middleware(SecurityHeadersMiddleware)
 app.add_middleware(
     SessionMiddleware,
-    secret_key=os.environ.get("SESSION_SECRET", "changeme-set-SESSION_SECRET-in-env"),
+    secret_key=os.environ["SESSION_SECRET"],  # no fallback: a known secret lets anyone forge a login
     session_cookie=os.environ.get("SESSION_COOKIE_NAME", "aiblog_session"),
     max_age=60 * 60 * 8,  # 8 hours
     # Set HTTPS_ONLY=true in .env when running behind Caddy (or any TLS proxy)

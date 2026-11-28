@@ -156,28 +156,6 @@ async def fetch_titles(store_id: str) -> dict:
     return {"added": added, "pool_count": pool_count, "error": error, "rejected_overlap": rejected}
 
 
-async def pop_blog_title(store_id: str) -> dict | None:
-    """Pop the oldest unused title from the pool.
-
-    Auto-fetches a new batch if the pool is empty.
-    Returns None if fetching also yields nothing (model not configured, etc.).
-    """
-    row = await _pop_compatible_title(store_id, None)
-    if row:
-        return row
-
-    # Pool empty — try to generate more
-    result = await fetch_titles(store_id)
-    if result["error"] or result["added"] == 0:
-        logger.info(
-            "Title pool empty and auto-fetch returned nothing for store %s: %s",
-            store_id, result.get("error") or "0 titles generated",
-        )
-        return None
-
-    return await _pop_compatible_title(store_id, None)
-
-
 async def pop_blog_title_for_scope(
     store_id: str,
     scope: blog_scope.BlogScope | None,
@@ -229,8 +207,7 @@ async def _pop_compatible_title(
                 ],
             )
         )
-        if blog_scope.is_candidate_compatible(haystack, scope):
-            await db.reserve_title(int(row["id"]))
+        if blog_scope.is_candidate_compatible(haystack, scope) and await db.reserve_title(int(row["id"])):
             return row
     return None
 
@@ -275,14 +252,12 @@ async def _pop_title_for_auto_scope(
             )
         )
         matched_scope = blog_scope.best_matching_scope(haystack, scopes)
-        if matched_scope is None:
-            continue
-        await db.reserve_title(int(row["id"]))
-        return row, matched_scope
+        if matched_scope is not None and await db.reserve_title(int(row["id"])):
+            return row, matched_scope
 
-    if rows and fallback_scope is not None:
-        row = rows[0]
-        await db.reserve_title(int(row["id"]))
-        return row, fallback_scope
+    if fallback_scope is not None:
+        for row in rows:
+            if await db.reserve_title(int(row["id"])):
+                return row, fallback_scope
 
     return None, None

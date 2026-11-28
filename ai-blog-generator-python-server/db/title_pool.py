@@ -84,11 +84,22 @@ async def delete_title(title_id: int) -> None:
         await db.commit()
 
 
-async def reserve_title(title_id: int) -> None:
-    """Mark a title as used/reserved before final publish."""
+async def reserve_title(title_id: int) -> bool:
+    """Mark an unused title as reserved before final publish. False when it was already taken."""
+    async with aiosqlite.connect(get_db_path()) as db:
+        cur = await db.execute(
+            "UPDATE blog_title_pool SET used=1 WHERE id=? AND used=0",
+            (title_id,),
+        )
+        await db.commit()
+    return cur.rowcount == 1
+
+
+async def release_title(title_id: int) -> None:
+    """Put a reserved title back in the pool after a failed generation. Published titles stay used."""
     async with aiosqlite.connect(get_db_path()) as db:
         await db.execute(
-            "UPDATE blog_title_pool SET used=1 WHERE id=?",
+            "UPDATE blog_title_pool SET used=0 WHERE id=? AND used_at IS NULL",
             (title_id,),
         )
         await db.commit()

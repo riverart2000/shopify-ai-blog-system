@@ -326,7 +326,7 @@
                   </select>
                 </div>
                 <div class="field"><label>Model Name</label><input type="text" name="model_name" value="{{ model.model_name }}" placeholder="e.g. deepseek-chat" /></div>
-                <div class="field"><label>API Key</label><input type="password" name="api_key" value="{{ model.api_key }}" /></div>
+                <div class="field"><label>API Key</label><input type="password" name="api_key" placeholder="{% if model.api_key %}Leave blank to keep the current key{% else %}Enter key{% endif %}" /></div>
                 <div class="field"><label>Endpoint (optional)</label><input type="text" name="endpoint" value="{{ model.endpoint }}" /></div>
                 <div class="field"><label>Priority (0 = highest)</label><input type="text" name="priority" value="{{ model.priority }}" /></div>
                 <div class="field"><label>Active</label>

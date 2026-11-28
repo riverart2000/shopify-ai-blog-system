@@ -47,22 +47,24 @@ async def log_generation(
 async def get_recent_generations(
     store_id: Optional[str] = None,
     limit: int = 50,
+    *,
+    published_only: bool = False,
 ) -> list[dict]:
+    """Recent generations, newest first. `published_only` leaves out drafts the quality gate blocked."""
+    clauses, values = [], []
+    if store_id:
+        clauses.append("store_id=?")
+        values.append(store_id)
+    if published_only:
+        clauses.append("status='published'")
+    where = f" WHERE {' AND '.join(clauses)}" if clauses else ""
     async with aiosqlite.connect(get_db_path()) as db:
         db.row_factory = aiosqlite.Row
-        if store_id:
-            async with db.execute(
-                "SELECT * FROM generations WHERE store_id=? "
-                "ORDER BY created_at DESC LIMIT ?",
-                (store_id, limit),
-            ) as cur:
-                rows = await cur.fetchall()
-        else:
-            async with db.execute(
-                "SELECT * FROM generations ORDER BY created_at DESC LIMIT ?",
-                (limit,),
-            ) as cur:
-                rows = await cur.fetchall()
+        async with db.execute(
+            f"SELECT * FROM generations{where} ORDER BY created_at DESC LIMIT ?",  # noqa: S608
+            (*values, limit),
+        ) as cur:
+            rows = await cur.fetchall()
 
     result = []
     for r in rows:
@@ -80,12 +82,12 @@ async def get_generation_title_index(
     store_id: str,
     limit: int = 2000,
 ) -> list[dict]:
-    """Return a lightweight title history for store-wide duplicate checks."""
+    """Return the published titles for store-wide duplicate checks (blocked drafts are not posts)."""
     async with aiosqlite.connect(get_db_path()) as db:
         db.row_factory = aiosqlite.Row
         async with db.execute(
             "SELECT id, article_id, title, article_url, created_at FROM generations "
-            "WHERE store_id=? AND trim(title)<>'' ORDER BY created_at DESC LIMIT ?",
+            "WHERE store_id=? AND status='published' AND trim(title)<>'' ORDER BY created_at DESC LIMIT ?",
             (store_id, max(1, int(limit))),
         ) as cur:
             rows = await cur.fetchall()

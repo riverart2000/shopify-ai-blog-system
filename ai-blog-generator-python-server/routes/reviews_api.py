@@ -82,16 +82,6 @@ async def _store_for(store_id: str = "", shop: str = "") -> dict:
     return await _resolve_generation_store("")
 
 
-def _store_config(row: dict) -> StoreConfig:
-    return StoreConfig(
-        id=row["id"], name=row["name"], myshopify_domain=row["myshopify_domain"],
-        custom_domain=row.get("custom_domain", ""), client_id=row["client_id"],
-        client_secret=row["client_secret"],
-        default_blog_handle=row.get("default_blog_handle", "news"),
-        default_author=row.get("default_author", "Store Team"),
-    )
-
-
 def _public_review(item: dict) -> dict:
     public = {
         key: item.get(key)
@@ -128,7 +118,7 @@ async def review_admin_list(
     store = await _store_for(store_id, shop)
     rows, total = await db.list_reviews(
         str(store["id"]), status=status, review_type=review_type,
-        limit=limit, offset=offset,
+        limit=limit, offset=offset, with_photo_data=True,  # the moderation page previews pending photos
     )
     return {
         "store_id": str(store["id"]), "shop": store["myshopify_domain"],
@@ -188,7 +178,7 @@ async def review_submit(request: Request, payload: ReviewSubmitRequest):
     if payload.review_type == "product":
         if not product_handle:
             raise HTTPException(status_code=400, detail="A product is required for a product review.")
-        details = await shopify_client.fetch_product_details(_store_config(store), product_handle)
+        details = await shopify_client.fetch_product_details(StoreConfig.from_row(store), product_handle)
         if not details:
             raise HTTPException(status_code=404, detail="That product could not be verified in this store.")
         product_title = str(details.get("title") or product_title)[:255]
@@ -266,7 +256,7 @@ async def review_import_external(request: Request, payload: ExternalReviewImport
     )
     try:
         await shopify_client.set_store_review_cache(
-            _store_config(store), await _shopify_cache(store, "store")
+            StoreConfig.from_row(store), await _shopify_cache(store, "store")
         )
     except Exception as exc:
         await db.delete_review(sid, item["id"])
@@ -296,7 +286,7 @@ async def review_moderate(request: Request, payload: ReviewModerateRequest):
     clear_photo = payload.status in {"published", "rejected", "spam"}
     if payload.status == "published" and current.get("photo_data") and not current.get("photo_url"):
         photo_url = await shopify_client.upload_image_to_shopify(
-            _store_config(store), current["photo_data"], f"customer_review_{current['id']}.webp"
+            StoreConfig.from_row(store), current["photo_data"], f"customer_review_{current['id']}.webp"
         )
         if not photo_url:
             raise HTTPException(status_code=502, detail="Review approval stopped: Shopify did not confirm the customer photograph upload.")
@@ -309,7 +299,7 @@ async def review_moderate(request: Request, payload: ReviewModerateRequest):
             cache = await _shopify_cache(store, "product", current["product_handle"])
             summary = cache["summary"]
             await shopify_client.set_product_review_metafields(
-                _store_config(store), current["product_handle"], summary["average"], summary["count"], cache
+                StoreConfig.from_row(store), current["product_handle"], summary["average"], summary["count"], cache
             )
         except Exception as exc:
             logger.exception("Product review aggregate sync failed review=%s", payload.review_id)
@@ -324,7 +314,7 @@ async def review_moderate(request: Request, payload: ReviewModerateRequest):
             ) from exc
     elif current.get("review_type") == "store":
         try:
-            await shopify_client.set_store_review_cache(_store_config(store), await _shopify_cache(store, "store"))
+            await shopify_client.set_store_review_cache(StoreConfig.from_row(store), await _shopify_cache(store, "store"))
         except Exception as exc:
             logger.exception("Store review Shopify cache sync failed review=%s", payload.review_id)
             await db.moderate_review(
@@ -353,14 +343,14 @@ async def review_delete(request: Request, payload: ReviewDeleteRequest):
             cache = await _shopify_cache(store, "product", current["product_handle"])
             summary = cache["summary"]
             await shopify_client.set_product_review_metafields(
-                _store_config(store), current["product_handle"], summary["average"], summary["count"], cache
+                StoreConfig.from_row(store), current["product_handle"], summary["average"], summary["count"], cache
             )
         except Exception:
             await db.moderate_review(sid, payload.review_id, status=current["status"], merchant_reply=current.get("merchant_reply", ""), moderation_note=current.get("moderation_note", ""))
             raise
     elif current.get("review_type") == "store":
         try:
-            await shopify_client.set_store_review_cache(_store_config(store), await _shopify_cache(store, "store"))
+            await shopify_client.set_store_review_cache(StoreConfig.from_row(store), await _shopify_cache(store, "store"))
         except Exception:
             await db.moderate_review(sid, payload.review_id, status=current["status"], merchant_reply=current.get("merchant_reply", ""), moderation_note=current.get("moderation_note", ""))
             raise
@@ -403,12 +393,12 @@ async def review_sync_cache(request: Request, payload: ReviewCacheSyncRequest):
             cache = await _shopify_cache(store, "product", handle)
             summary = cache["summary"]
             await shopify_client.set_product_review_metafields(
-                _store_config(store), handle, summary["average"], summary["count"], cache
+                StoreConfig.from_row(store), handle, summary["average"], summary["count"], cache
             )
         except Exception as exc:
             errors.append(f"{handle}: {type(exc).__name__}: {exc}")
     try:
-        await shopify_client.set_store_review_cache(_store_config(store), await _shopify_cache(store, "store"))
+        await shopify_client.set_store_review_cache(StoreConfig.from_row(store), await _shopify_cache(store, "store"))
     except Exception as exc:
         errors.append(f"store reviews: {type(exc).__name__}: {exc}")
     if errors:

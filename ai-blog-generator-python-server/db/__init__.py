@@ -26,7 +26,7 @@ from .keyword_pool import (
 )
 from .title_pool import (
     add_titles, get_title_pool, count_title_pool,
-    pop_title, delete_title, clear_title_pool, mark_title_published, reserve_title,
+    pop_title, delete_title, clear_title_pool, mark_title_published, reserve_title, release_title,
 )
 from .intelligence import (
     create_intelligence_run, complete_intelligence_run, fail_intelligence_run,
@@ -90,7 +90,7 @@ __all__ = [
     "peek_keyword", "pop_keyword", "delete_keyword", "clear_keyword_pool",
     # title pool
     "add_titles", "get_title_pool", "count_title_pool",
-    "pop_title", "delete_title", "clear_title_pool", "mark_title_published", "reserve_title",
+    "pop_title", "delete_title", "clear_title_pool", "mark_title_published", "reserve_title", "release_title",
     # customer intelligence
     "create_intelligence_run", "complete_intelligence_run", "fail_intelligence_run",
     "get_latest_intelligence_run", "get_intelligence_runs", "get_run_recommendations",

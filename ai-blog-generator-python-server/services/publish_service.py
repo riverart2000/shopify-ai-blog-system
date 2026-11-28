@@ -32,6 +32,30 @@ class PipelineResult:
     warnings: list[str] = field(default_factory=list)
 
 
+async def featured_first(
+    image_urls: list[str],
+    image_types: list[str],
+    selected_index: int,
+    title: str,
+    logo_b64: str,
+) -> tuple[list[str], str]:
+    """Order a manual draft's images for publishing and stamp the one that becomes the featured image.
+
+    Returns the raw image URLs with the chosen image first, and that image with the
+    title bar / logo applied ("" when there are no images). Only the featured image
+    is stamped: the article body uses the raw images.
+    """
+    urls = list(image_urls)
+    if not urls:
+        return [], ""
+    index = selected_index if 0 < selected_index < len(urls) else 0
+    image_type = image_types[index] if index < len(image_types) else "photo"
+    urls.insert(0, urls.pop(index))
+    if image_type in ("photo", "hero_photo"):
+        return urls, await logo_service.stamp_photo(urls[0], title, logo_b64)
+    return urls, await logo_service.stamp_infographic(urls[0], logo_b64)
+
+
 async def run(
     store_id: str,
     prompt_text: str,
@@ -64,16 +88,7 @@ async def run(
     if not store_row:
         raise ValueError(f"Store not found: {store_id}")
 
-    store = StoreConfig(
-        id=store_row["id"],
-        name=store_row["name"],
-        myshopify_domain=store_row["myshopify_domain"],
-        custom_domain=store_row.get("custom_domain", ""),
-        client_id=store_row["client_id"],
-        client_secret=store_row["client_secret"],
-        default_blog_handle=store_row.get("default_blog_handle", "news"),
-        default_author=store_row.get("default_author", "Store Team"),
-    )
+    store = StoreConfig.from_row(store_row)
     resolved_blog_handle = (blog_handle or store.default_blog_handle).strip() or store.default_blog_handle
     scope = await blog_scope.resolve_blog_scope(store_id, store, resolved_blog_handle)
 
@@ -81,7 +96,7 @@ async def run(
     resolved_product_url = product_url.strip()
     resolved_product_title = product_title.strip()
     if resolved_product_url:
-        product_handle = resolved_product_url.rstrip("/").split("/")[-1]
+        product_handle = shopify_client.product_handle_from_url(resolved_product_url)
         details = await shopify_client.fetch_product_details(store, product_handle)
         if details:
             desc = _re.sub(r"<[^>]+>", " ", details["description"]).strip()
@@ -136,88 +151,169 @@ async def run(
         prompt_text = f"{prompt_text}{title_inject}"
         logger.info("Using preselected pooled blog title %r for store %s", title_row["title"], store_id)
 
-    prompt_text = await blog_scope.apply_blog_scope(
-        prompt_text,
-        scope=scope,
-    )
-
-    # --- Text generation (raises AllModelsFailedError on total failure) ---
-    progress("writing", "Grok is writing and structuring the product guide.")
-    blog_data = await llm_service.generate_text(store_id, prompt_text, system_prompt)
-    title = blog_data["title"]
-    summary = blog_data["summary"]
-    content = blog_data["content"]
-    keywords = blog_data.get("keywords", [])
-    hashtags = blog_data.get("hashtags", [])
-    long_tail_keywords = blog_data.get("long_tail_keywords", [])
-    pin_description = blog_data.get("pin_description", "")
-
-    # --- Image generation ---
-    if resolved_product_url:
-        progress("images", "Preparing the Shopify product image and generating four supporting images.")
-        # Use the product's own image; add logo badge only (no title bar)
-        logo_b64 = await db.get_store_setting(store_id, "logo_data", "")
-        product_handle = resolved_product_url.rstrip("/").split("/")[-1]
-        data_uri = await shopify_client.fetch_product_image_data_uri(store, product_handle)
-        stamped_product_image = None
-        if data_uri:
-            stamped_product_image = await logo_service.stamp_infographic(data_uri, logo_b64)
-
-        # Generate the typed support images. None are discarded: the product
-        # image is added to the set rather than replacing a paid generation.
-        gen_urls, gen_types, gen_labels = await image_service.generate_typed_images(
-            store_id, title, summary, prompt_text
+    try:
+        prompt_text = await blog_scope.apply_blog_scope(
+            prompt_text,
+            scope=scope,
         )
 
-        missing_types = [
-            image_type
-            for image_type in image_service.EXPECTED_TYPED_IMAGE_TYPES
-            if image_type not in set(gen_types)
-        ]
-        if missing_types:
-            error_message = (
-                "Product blog image generation was incomplete: "
-                f"{len(gen_urls)} of {len(image_service.EXPECTED_TYPED_IMAGE_TYPES)} "
-                f"required AI images were generated. Missing: {', '.join(missing_types)}. "
-                "The article was not published, and no automatic retry or provider "
-                "fallback was attempted. Check System Health for the exact image-provider error."
+        # --- Text generation (raises AllModelsFailedError on total failure) ---
+        progress("writing", "Grok is writing and structuring the product guide.")
+        blog_data = await llm_service.generate_text(store_id, prompt_text, system_prompt)
+        title = blog_data["title"]
+        summary = blog_data["summary"]
+        content = blog_data["content"]
+        keywords = blog_data.get("keywords", [])
+        hashtags = blog_data.get("hashtags", [])
+        long_tail_keywords = blog_data.get("long_tail_keywords", [])
+        pin_description = blog_data.get("pin_description", "")
+
+        # --- Image generation ---
+        if resolved_product_url:
+            progress("images", "Preparing the Shopify product image and generating four supporting images.")
+            # Use the product's own image; add logo badge only (no title bar)
+            logo_b64 = await db.get_store_setting(store_id, "logo_data", "")
+            data_uri = await shopify_client.fetch_product_image_data_uri(store, product_handle)
+            stamped_product_image = None
+            if data_uri:
+                stamped_product_image = await logo_service.stamp_infographic(data_uri, logo_b64)
+
+            # Generate the typed support images. None are discarded: the product
+            # image is added to the set rather than replacing a paid generation.
+            gen_urls, gen_types, gen_labels = await image_service.generate_typed_images(
+                store_id, title, summary, prompt_text
             )
-            progress("images", error_message, "error")
-            raise RuntimeError(error_message)
-        if not stamped_product_image:
-            warning = "The Shopify product image could not be downloaded or branded."
-            pipeline_warnings.append(warning)
-            progress("images", warning, "warning")
 
-        merged_urls, _, _ = image_service.use_product_featured_image(
-            stamped_product_image,
-            gen_urls,
-            gen_types,
-            gen_labels,
+            missing_types = [
+                image_type
+                for image_type in image_service.EXPECTED_TYPED_IMAGE_TYPES
+                if image_type not in set(gen_types)
+            ]
+            if missing_types:
+                error_message = (
+                    "Product blog image generation was incomplete: "
+                    f"{len(gen_urls)} of {len(image_service.EXPECTED_TYPED_IMAGE_TYPES)} "
+                    f"required AI images were generated. Missing: {', '.join(missing_types)}. "
+                    "The article was not published, and no automatic retry or provider "
+                    "fallback was attempted. Check System Health for the exact image-provider error."
+                )
+                progress("images", error_message, "error")
+                raise RuntimeError(error_message)
+            if not stamped_product_image:
+                warning = "The Shopify product image could not be downloaded or branded."
+                pipeline_warnings.append(warning)
+                progress("images", warning, "warning")
+
+            merged_urls, _, _ = image_service.use_product_featured_image(
+                stamped_product_image,
+                gen_urls,
+                gen_types,
+                gen_labels,
+            )
+            image_urls = merged_urls
+            progress("images", f"Prepared {len(image_urls)} images; none of the successful generations were discarded.")
+        else:
+            progress("images", "Generating the article image set.")
+            image_urls = await image_service.generate_images(store_id, title, summary, prompt_text)
+
+        progress("quality", "Checking relevance, SEO, duplicate risk, claims, and image completeness.")
+        quality_report = await review_draft(
+            store_id=store_id,
+            title=title,
+            summary=summary,
+            content=content,
+            keywords=keywords,
+            prompt_text=prompt_text,
+            product_url=resolved_product_url,
+            product_title=resolved_product_title,
+            image_count=len(image_urls),
         )
-        image_urls = merged_urls
-        progress("images", f"Prepared {len(image_urls)} images; none of the successful generations were discarded.")
-    else:
-        progress("images", "Generating the article image set.")
-        image_urls = await image_service.generate_images(store_id, title, summary, prompt_text)
+        if quality_report.publish_blocked:
+            await db.log_generation(
+                store_id=store_id,
+                store_name=store.name,
+                blog_handle=resolved_blog_handle,
+                prompt_id=prompt_id,
+                prompt_text=prompt_text,
+                title=title,
+                summary=summary,
+                content_text=content,
+                keywords=keywords,
+                hashtags=hashtags,
+                image_count=len(image_urls),
+                article_id=None,
+                article_url=None,
+                status="blocked_quality",
+                scheduled_job_id=scheduled_job_id or None,
+            )
+            logger.warning(
+                "Pipeline blocked by quality checks | store=%s title=%r score=%s duplicate=%r",
+                store_id,
+                title,
+                quality_report.score,
+                quality_report.duplicate_title,
+            )
+            raise QualityGateError(quality_report)
 
-    progress("quality", "Checking relevance, SEO, duplicate risk, claims, and image completeness.")
-    quality_report = await review_draft(
-        store_id=store_id,
-        title=title,
-        summary=summary,
-        content=content,
-        keywords=keywords,
-        prompt_text=prompt_text,
-        product_url=resolved_product_url,
-        product_title=resolved_product_title,
-        image_count=len(image_urls),
-    )
-    if quality_report.publish_blocked:
+        # --- Build article HTML ---
+        content_html = text_to_html(content)
+        if resolved_product_url:
+            cta_label = f"Shop {resolved_product_title}" if resolved_product_title else "Shop this product"
+            content_html += (
+                f'\n<p><a href="{resolved_product_url}" target="_blank" rel="noopener">'
+                f"{cta_label}</a></p>"
+            )
+
+        # --- Internal links (other blog posts + store products) ---
+        try:
+            related_links = await internal_links.build_internal_links(
+                store,
+                store_id,
+                title=title,
+                keywords=keywords,
+                long_tail_keywords=long_tail_keywords,
+                current_url="",
+                max_links=4,
+            )
+            related_block = internal_links.render_related_block(related_links)
+            if related_block:
+                content_html += "\n" + related_block
+        except Exception as exc:  # noqa: BLE001 — links are best-effort, never block publish
+            logger.warning("Internal link build failed for store %s: %s", store_id, exc)
+
+        # --- Vertical Pinterest pin image (best-effort) ---
+        pin_image_url = ""
+        if image_urls:
+            try:
+                pin_logo_b64 = await db.get_store_setting(store_id, "logo_data", "")
+                pin_image_url = await logo_service.stamp_pin(image_urls[0], title, pin_logo_b64)
+            except Exception as exc:  # noqa: BLE001 — pin is optional
+                logger.warning("Pin image build failed for store %s: %s", store_id, exc)
+
+        # --- Publish to Shopify ---
+        progress("publishing", f"Uploading {len(image_urls)} images to Shopify Files and verifying every upload.")
+        result = await shopify_client.publish_article(
+            store=store,
+            blog_handle=resolved_blog_handle,
+            title=title,
+            content_html=content_html,
+            summary=summary,
+            keywords=keywords,
+            hashtags=hashtags,
+            author=author or store.default_author,
+            image_url_list=image_urls,
+            product_url=resolved_product_url,
+            product_title=resolved_product_title,
+            long_tail_keywords=long_tail_keywords,
+            pin_description=pin_description,
+            pin_image_url=pin_image_url,
+        )
+
+        # --- Log to DB ---
         await db.log_generation(
             store_id=store_id,
             store_name=store.name,
-            blog_handle=resolved_blog_handle,
+            blog_handle=result.blog_handle,
             prompt_id=prompt_id,
             prompt_text=prompt_text,
             title=title,
@@ -226,110 +322,35 @@ async def run(
             keywords=keywords,
             hashtags=hashtags,
             image_count=len(image_urls),
-            article_id=None,
-            article_url=None,
-            status="blocked_quality",
+            article_id=str(result.article_id),
+            article_url=result.article_url,
+            status="published",
             scheduled_job_id=scheduled_job_id or None,
         )
-        logger.warning(
-            "Pipeline blocked by quality checks | store=%s title=%r score=%s duplicate=%r",
-            store_id,
-            title,
-            quality_report.score,
-            quality_report.duplicate_title,
-        )
-        raise QualityGateError(quality_report)
 
-    # --- Build article HTML ---
-    content_html = text_to_html(content)
-    if resolved_product_url:
-        cta_label = f"Shop {resolved_product_title}" if resolved_product_title else "Shop this product"
-        content_html += (
-            f'\n<p><a href="{resolved_product_url}" target="_blank" rel="noopener">'
-            f"{cta_label}</a></p>"
-        )
+        # --- Mark title pool entry as published ---
+        if title_row:
+            await db.mark_title_published(title_row["id"])
 
-    # --- Internal links (other blog posts + store products) ---
-    try:
-        related_links = await internal_links.build_internal_links(
-            store,
-            store_id,
+        logger.info(
+            "Pipeline complete | store=%s title=%r article_id=%s",
+            store_id, title, result.article_id,
+        )
+        progress("complete", f"Published successfully with {len(image_urls)} images.")
+
+        return PipelineResult(
+            article_id=str(result.article_id),
+            article_url=result.article_url,
             title=title,
+            summary=summary,
             keywords=keywords,
-            long_tail_keywords=long_tail_keywords,
-            current_url="",
-            max_links=4,
+            hashtags=hashtags,
+            image_count=len(image_urls),
+            warnings=pipeline_warnings,
         )
-        related_block = internal_links.render_related_block(related_links)
-        if related_block:
-            content_html += "\n" + related_block
-    except Exception as exc:  # noqa: BLE001 — links are best-effort, never block publish
-        logger.warning("Internal link build failed for store %s: %s", store_id, exc)
-
-    # --- Vertical Pinterest pin image (best-effort) ---
-    pin_image_url = ""
-    if image_urls:
-        try:
-            pin_logo_b64 = await db.get_store_setting(store_id, "logo_data", "")
-            pin_image_url = await logo_service.stamp_pin(image_urls[0], title, pin_logo_b64)
-        except Exception as exc:  # noqa: BLE001 — pin is optional
-            logger.warning("Pin image build failed for store %s: %s", store_id, exc)
-
-    # --- Publish to Shopify ---
-    progress("publishing", f"Uploading {len(image_urls)} images to Shopify Files and verifying every upload.")
-    result = await shopify_client.publish_article(
-        store=store,
-        blog_handle=resolved_blog_handle,
-        title=title,
-        content_html=content_html,
-        summary=summary,
-        keywords=keywords,
-        hashtags=hashtags,
-        author=author or store.default_author,
-        image_url_list=image_urls,
-        product_url=resolved_product_url,
-        product_title=resolved_product_title,
-        long_tail_keywords=long_tail_keywords,
-        pin_description=pin_description,
-        pin_image_url=pin_image_url,
-    )
-
-    # --- Log to DB ---
-    await db.log_generation(
-        store_id=store_id,
-        store_name=store.name,
-        blog_handle=result.blog_handle,
-        prompt_id=prompt_id,
-        prompt_text=prompt_text,
-        title=title,
-        summary=summary,
-        content_text=content,
-        keywords=keywords,
-        hashtags=hashtags,
-        image_count=len(image_urls),
-        article_id=str(result.article_id),
-        article_url=result.article_url,
-        status="published",
-        scheduled_job_id=scheduled_job_id or None,
-    )
-
-    # --- Mark title pool entry as published ---
-    if title_row:
-        await db.mark_title_published(title_row["id"])
-
-    logger.info(
-        "Pipeline complete | store=%s title=%r article_id=%s",
-        store_id, title, result.article_id,
-    )
-    progress("complete", f"Published successfully with {len(image_urls)} images.")
-
-    return PipelineResult(
-        article_id=str(result.article_id),
-        article_url=result.article_url,
-        title=title,
-        summary=summary,
-        keywords=keywords,
-        hashtags=hashtags,
-        image_count=len(image_urls),
-        warnings=pipeline_warnings,
-    )
+    except QualityGateError:
+        raise  # the title produced a draft; it stays used so the same title is not retried forever
+    except Exception:
+        if title_row:
+            await db.release_title(title_row["id"])
+        raise

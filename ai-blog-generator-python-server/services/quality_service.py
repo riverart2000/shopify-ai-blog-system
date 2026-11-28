@@ -883,7 +883,7 @@ async def review_draft(
     current_text = _normalize_text(f"{title}\n{summary}\n{content}")[:6000]
     current_title = _normalize_text(title)
     current_summary = _normalize_text(summary)
-    rows = await db.get_recent_generations(store_id=store_id, limit=history_limit)
+    rows = await db.get_recent_generations(store_id=store_id, limit=history_limit, published_only=True)
     title_rows = await db.get_generation_title_index(store_id=store_id, limit=2000)
 
     best_row: Optional[dict] = None
