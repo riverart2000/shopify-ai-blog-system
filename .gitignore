@@ -37,9 +37,6 @@ ai-blog-generator-app/.shopify/
 ai-blog-generator-app/prisma/*.db
 ai-blog-generator-app/prisma/*.sqlite
 
-# ── Rust ─────────────────────────────────────────────────────────────────────
-ai-blog-generator-rust-server/target/
-
 # ── Backup / temp files ───────────────────────────────────────────────────────
 *.bak
 *.orig

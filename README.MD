@@ -1,15 +1,16 @@
 # Shopify AI Blog System
 
-This repository contains two active applications:
+This repository contains three active applications:
 
-1. `ai-blog-generator-python-server` — the Python backend that manages store configuration, AI model routing, blog generation workflows, scheduling, review, and Shopify publishing.
-2. `ai-blog-generator-app` — the embedded Shopify React app that gives merchants an in-admin publishing experience and a theme app extension for product-page blog links.
+1. `ai-blog-generator-python-server` — the Python backend that manages store configuration, AI model routing, blog generation workflows, scheduling, review, Shopify publishing, SEO Growth, landing pages and Social Autopilot (the Social Engine).
+2. `ai-blog-generator-app` — the embedded Shopify React app: the control panel for everything the backend and the Task Agent do, plus a theme app extension for product-page blog links, the wellness quiz and reviews.
+3. `task-agent` — a separate service with its own database that runs web, email and event-promotion jobs with the local model. See `TASK-AGENT.md`.
 
 The embedded app also includes a native-storefront **Wellness Quiz & Routine Builder**. Its Shopify theme block renders and scores four questions without an iframe or an LLM request, then uses a cached catalogue prepared by the Python backend to recommend a three-step routine. Consent-aware anonymous quiz events are included in Customer Intelligence.
 
 The Shopify admin also includes a modular **SEO Growth** control centre. It runs Shopify content and merchant-data audits immediately, optionally combines them with read-only Google Search Console query/page data and existing GA4/Shopify landing-page behaviour, and produces a scored workflow queue without automatically rewriting pages or creating redirects. Audits run in the background with progress polling, exact terminal errors and no hidden retries. A human-controlled backlink prospect tracker deliberately avoids automatic reciprocal link schemes.
 
-The authoritative backend in this repository is the Python server. The repo contains the Python backend and the embedded Shopify app only.
+The authoritative backend in this repository is the Python server. The embedded app does not generate or publish anything itself: it calls the Python server (and the Task Agent) from its server-side routes.
 
 This file is written for coding agents. It is intended to answer three questions quickly:
 
@@ -27,8 +28,17 @@ This file is written for coding agents. It is intended to answer three questions
 - Embedded Shopify app built with React Router.
 - Owns Shopify app auth, Prisma session storage, per-shop “studio” settings, direct blog publish flow, and the theme app extension that renders “related guide” content on product pages.
 
-`ai-blog-generator-app/README.md`
-- Upstream Shopify template README. Useful for generic Shopify app tooling, but not authoritative for this repo’s architecture.
+`task-agent/`
+- The Task Agent service (FastAPI + worker, own SQLite DB, `uv` project). Runs live from this checkout as its own launch agent. Guide: `TASK-AGENT.md`, `task-agent/README.md`, `task-agent/API.md`.
+
+`scripts/m5/`
+- Production deploy, snapshot and launch-agent helpers for the M5. `SERVER_README.md` explains production.
+
+`docs/`
+- Feature guides. Social Autopilot: `docs/social-engine.md` and `docs/social-engine/` (brands, Postiz, listings). Store work: `docs/store/`.
+
+`themes/`
+- Downloaded copies of the shop's Shopify themes (see `themes/README.md`).
 
 ## System Overview
 
@@ -41,12 +51,12 @@ The repo supports two operator-facing workflows:
 - Scheduled jobs use the same publish pipeline without the browser.
 
 2. Shopify React app workflow
-- A merchant installs the embedded Shopify app in the Shopify admin.
-- The app loads store context from Shopify, loads per-shop app settings from Prisma, sends a prompt to the configured Python generation backend, and publishes the result directly to Shopify.
-- The app can optionally link a published post back to a Shopify product through metafields.
-- A theme app extension block reads those metafields and renders a “Related product guide” card on product pages.
+- A merchant opens the embedded Shopify app in the Shopify admin.
+- The app loads store context from Shopify, sends the prompt to the Python backend, shows the draft for editing and publishes through the backend.
+- A published post can be linked to a Shopify product through metafields; a theme app extension block reads them and renders a “Related product guide” card on product pages.
+- The same app is the control panel for Social Autopilot, SEO Growth, landing pages, reviews, the wellness quiz and the Task Agent.
 
-These two workflows share Shopify as the system of record for blog articles and product-page guide links.
+Shopify is the system of record for blog articles and product-page guide links.
 
 ## Python Server: What It Owns
 
@@ -101,6 +111,17 @@ Responsibilities:
 
 `routes/seo_growth_api.py`
 - Authenticated embedded-app API for SEO settings, background audits, opportunity workflow and backlink prospects.
+
+`routes/landing_pages.py`
+- Landing-page wizard API: product fetch, Grok creative prompts, images, videos and publishing a Shopify page. Logic lives in `services/landing_pages/`. Every route needs the backend API key except the public RSS feed.
+
+`routes/social_engine/`
+- Social Autopilot API (campaigns, promotions, posts, channels, listings, brands, Postiz webhook). Logic lives in `services/social_engine/`, data access in `db/social_engine/`, one settings file per extra brand in `brands/`. The worker runs inside the scheduler process. Start with `docs/social-engine.md`.
+
+`routes/reviews_api.py`
+- Customer reviews: public submit/list for the storefront block, moderation and export for the app.
+
+Auth: every `/api/*` route checks the backend API key itself (`_verify_backend_api_key`); the session middleware does not cover `/api/`.
 
 ### Service Layer
 
@@ -236,36 +257,23 @@ Start here:
 - Exposes `authenticate`, `login`, webhook helpers, and session storage.
 
 `app/routes/app._index.tsx`
-- Main app-home workflow.
-- Loads Shopify shop context and app settings.
-- Accepts a freeform prompt.
+- Blog Generator: loads Shopify shop context, asks the Python backend for a draft, lets the merchant edit it, then publishes through the backend.
 - Optionally links the post to a selected product.
-- Publishes to Shopify and returns a theme editor link.
+
+Other route groups: `app.social.*` (Social Autopilot), `app.agent.*` (Task Agent), `app.landing-pages*`, `app.seo-growth`, `app.intelligence`, `app.product-blogs`, `app.schedule`, `app.models`, `app.prompts`, `app.settings`, `app.reviews`, `app.wellness-quiz`. Storefront-facing routes without admin auth: `reviews-public`, `wellness-quiz-public`, `wellness-quiz` (app proxy), and `webhooks.*`.
 
 ### Server Helpers
 
-`app/lib/blog-studio.server.ts`
-- Main business logic for the embedded app.
-- Loads blogs, products, scopes, and shop details from Shopify.
-- Calls the configured Python generation backend.
-- Normalizes the returned AI payload into a draft.
-- Uploads local assets to Shopify Files.
-- Publishes the article to Shopify.
-- Writes product-guide metafields.
-
-Important contract:
-
-- The React app expects a backend endpoint at `POST /generate` that accepts `{ "prompt": string }` and returns a JSON payload with `title`, `summary`, `content`, optional `keywords`, optional `hashtags`, and optional `images`.
-- The default backend base URL is `http://127.0.0.1:4000`, which matches the Python server’s default port in `ai-blog-generator-python-server/config.json`.
+`app/lib/backend.server.ts`
+- The one client for the Python backend's `/api/*` routes: base URL, API key, timeouts and readable error text. Every route uses `backendFetch` / `backendRequest` from here; do not write another fetch wrapper.
+- The default backend base URL is `http://127.0.0.1:4000`, which matches the Python server’s port in `ai-blog-generator-python-server/config.json`.
 - If generation integration is failing, inspect this boundary first.
 
-`app/lib/studio-settings.server.ts`
-- Loads and saves per-shop app settings in Prisma.
-- Covers brand context, target audience, CTA guidance, default author, preferred provider, prompt-ending presets, and social destinations.
+`app/lib/social-engine.server.ts`, `app/lib/task-agent.server.ts`
+- Clients for the Social Engine routes and for the Task Agent, with their response types in `social-engine.types.ts` and `task-agent.types.ts`.
 
-`app/lib/studio-assets.server.ts`
-- Saves generated data-URL images into `public/generated-assets/...`.
-- Uploads those files to Shopify Files via GraphQL.
+`app/lib/blog-studio.server.ts`
+- Loads blogs, products and shop details from Shopify for the pages that need them (`loadShopifyStudioContext`).
 
 ### Theme App Extension
 
@@ -285,27 +293,26 @@ Behavior:
 
 Why the fallback exists:
 
-- The React app can write both `$app` and `custom` metafields.
-- The Python server can only safely write the shared `custom` metafields.
-- The storefront block reads both so either publisher can feed the same product-page surface.
+- The Python server writes the shared `custom` metafields. It cannot write the app-owned `$app` ones.
+- Older posts published by the app itself wrote `$app` metafields; nothing writes them any more, but the block still reads them first.
 
 ## How The Two Apps Fit Together
 
 ### Shared publishing model
 
-Both the Python server and the Shopify React app publish blog articles to Shopify blogs.
+The Python server publishes blog articles to Shopify blogs; the Shopify React app asks it to.
 
 ### Shared product-guide link model
 
-Both systems can link a blog post back to a product page.
+A published post can be linked back to a product page.
 
-Shared merchant-owned keys:
+Shared merchant-owned keys (written by the Python server):
 
 - `custom.ai_blog_related_guide_title`
 - `custom.ai_blog_related_guide_url`
 - `custom.ai_blog_related_guide_excerpt`
 
-React-app-only app-owned keys:
+App-owned keys (legacy, read only):
 
 - `$app.related_guide_title`
 - `$app.related_guide_url`
@@ -314,7 +321,7 @@ React-app-only app-owned keys:
 If you are debugging “blog link not appearing on product page”, inspect these three places together:
 
 1. `ai-blog-generator-python-server/shopify_client.py`
-2. `ai-blog-generator-app/app/lib/blog-studio.server.ts`
+2. `ai-blog-generator-app/app/routes/app._index.tsx`
 3. `ai-blog-generator-app/extensions/product-related-guide/blocks/related-product-guide.liquid`
 
 ## High-Value Starting Points By Task
@@ -328,11 +335,11 @@ If the task is about draft generation quality:
 
 If the task is about image behavior:
 - Python server: `services/image_service.py`, `services/logo_service.py`, `services/image_optimizer.py` (which runs real-time WebP optimization, compression, and resolution downscaling on all uploaded assets), `shopify_client.py`
-- React app: `app/lib/studio-assets.server.ts`, `app/lib/blog-studio.server.ts`
+- React app: `app/routes/app._index.tsx`
 
 If the task is about Shopify publish behavior:
 - Python server: `routes/generate.py`, `services/publish_service.py`, `shopify_client.py`
-- React app: `app/lib/blog-studio.server.ts`, `app/routes/app._index.tsx`
+- React app: `app/routes/app._index.tsx`, `app/lib/backend.server.ts`
 
 If the task is about schedule behavior:
 - `scheduler.py`
@@ -346,7 +353,6 @@ If the task is about live-store cleanup or deletion:
 
 If the task is about the product-page blog block:
 - `extensions/product-related-guide/blocks/related-product-guide.liquid`
-- `app/lib/blog-studio.server.ts`
 - `shopify_client.py`
 
 ## Commands Agents Will Use Often
@@ -355,7 +361,14 @@ Python server:
 
 ```bash
 cd ai-blog-generator-python-server
-../.venv/bin/python -m pytest test_features.py -q --tb=short
+../.venv/bin/python -m pytest -q
+```
+
+Task Agent tests:
+
+```bash
+cd task-agent
+uv run pytest -q
 ```
 
 Scheduler:
@@ -369,7 +382,7 @@ Shopify app typecheck:
 
 ```bash
 cd ai-blog-generator-app
-npm run typecheck
+npm run typecheck && npm run lint && npm test
 ```
 
 Shopify app dev:
@@ -384,4 +397,4 @@ shopify app dev
 1. Product handles are not numeric product IDs. Resolve by handle first.
 2. Manual publish and scheduled publish should stay aligned through the shared quality gate.
 3. The Shopify app’s generation helper and the Python backend contract are a critical integration seam. Verify it before changing generation behavior.
-4. The checked-in `ai-blog-generator-app/README.md` is the stock Shopify template README. Use this root `README.MD` as the repo-specific guide.
+4. Production runs from its own copy (`.runtime/m5/release`); editing this checkout changes nothing live until `scripts/m5/deploy-release.py --deploy`. The Task Agent is the exception: it runs from this checkout.

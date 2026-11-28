@@ -43,8 +43,7 @@ They do not start before login after a reboot; FileVault/login must be completed
 for unattended recovery. Frontend and backend startup after a reboot was
 verified during migration. Logs are in `.runtime/m5/logs/` and backend application
 logs are in `.runtime/m5/release/ai-blog-generator-python-server/logs/`.
-`SCHEDULER_ENABLED` gates scheduler startup; `PRODUCTION_ACTIVE` prevents the old
-AWS deploy script and legacy local service manager from touching live ports.
+`SCHEDULER_ENABLED` gates scheduler startup.
 
 ### Validation and AWS resources
 
@@ -82,23 +81,29 @@ stop new writes and the M5 scheduler, stop app services, take fresh SQLite
 backups, transfer current data/files back to AWS, reverse the saved output path
 mapping, verify database integrity, and only then restore AWS services and DNS.
 Never enable both schedulers. AWS has `.m5-migrated` and a service-manager guard
-to prevent accidental restart; its previous manager is retained as
+to prevent accidental restart; its previous manager is retained there as
 `ai-blog-generator-python-server/service.sh.before-m5.bak`. These guards must
-only be lifted as part of a deliberate, data-aware rollback.
+only be lifted as part of a deliberate, data-aware rollback. The AWS deploy
+script and `service.sh` were removed from this repository on 28 November 2026;
+they are in Git history (last present in commit `1888bdc`) if a rollback ever
+needs them.
 
 ### Future deployment
 
-The old `deploy_shopify_ai_blog_generator.sh` deliberately refuses AWS deployment
-while M5 production is active. The development checkout is separate from the
-running release, so editing source does not silently change production.
+The development checkout is separate from the running release, so editing
+source does not silently change production. Ship with
+`.runtime/m5/venv/bin/python scripts/m5/deploy-release.py --plan`, then
+`--deploy` (it needs a local frontend build first: `cd ai-blog-generator-app &&
+npm run build`); `--rollback <backup-dir>` undoes a deploy. Never build the
+frontend from the production release directory.
 
-For a future release, prepare and build it locally, validate its Python and
+For a release with dependency or schema changes, validate its Python and
 Node dependencies, and preserve the live `.env` files, SQLite databases,
 generated output and tunnel configuration. Pause scheduled/background work and
 take fresh database backups before applying any migrations or swapping code.
 Restart the M5 frontend/backend launch agents, run the public validation above,
-and resume the M5 scheduler only after checks pass. Do not use `service.sh` or
-`npm run dev` to manage these production processes. A dependency or schema
+and resume the M5 scheduler only after checks pass. Do not use `npm run dev`
+to manage these production processes. A dependency or schema
 change requires its own tested deployment; do not overwrite the production
 release with a development database.
 
@@ -112,97 +117,6 @@ Migration helpers are in `scripts/m5/`. The proxy's source configuration is
 helper streams secrets and must always be redirected into a private archive,
 never printed to the terminal. No automatic off-machine backup schedule was
 created by this migration; the retained cutover snapshot is a point-in-time copy.
-
-## Previous AWS deployment reference
-
-The following describes the retired AWS app deployment. The unrelated AWS
-websites remain in service, and the server itself must not be shut down.
-
-## Directory Structure
-- `/home/ubuntu/shopify-ai-blog-system/` -> Main application repository (cloned from GitHub)
-  - `ai-blog-generator-app/` -> React frontend (Shopify App)
-  - `ai-blog-generator-python-server/` -> FastAPI backend, Caddy, Scheduler
-  - `deploy_shopify_ai_blog_generator.sh` -> Main deployment script
-
-## Services & Ports
-The services are managed by `ai-blog-generator-python-server/service.sh` and are reverse-proxied by **Caddy**:
-
-1. **Caddy (Reverse Proxy & TLS)**
-   - External Ports: `80` (ACME HTTP-01), `8443` (Cloudflare HTTPS Inbound)
-   - Handles TLS certificates.
-   - Proxies traffic to the frontend, backend, and standalone scripts.
-
-2. **React App (Frontend)**
-   - Internal Port: `3001`
-   - Run via `npm run start` (react-router-serve).
-
-3. **FastAPI Backend (Primary)**
-   - Internal Port: `4000`
-   - Run via `uvicorn main:app`.
-   - Handles core logic, LLM integrations, Shopify API interactions, and landing page generation.
-
-4. **Scheduler Service**
-   - Autonomous blog post scheduler (`scheduler.py`).
-
-5. **RSS Aggregator / Publer Service**
-   - Internal Port: `18090`
-   - Proxied by Caddy at `/publar*` and `/apps/rss*`.
-
-## Deployment
-Deployments are completely automated from the local dev machine using the script:
-`./deploy_shopify_ai_blog_generator.sh`
-
-### Critical rule: never build the frontend on production
-
-The production server does not have enough spare CPU/RAM for a React/Vite build.
-Running any of the following on production can exhaust the server and take the
-live application down:
-
-- `npm install`
-- `npm run build`
-- `vite build`
-- `react-router build`
-
-The Shopify React app must always be compiled on the local development machine
-(or a separate Linux build/CI machine). Only the completed
-`ai-blog-generator-app/build/` directory is transferred to production. The
-deployment script enforces this workflow: it builds locally, uploads the bundle
-to a staging directory, swaps the bundle on the server, and then restarts the
-services. Production must only pull source, apply lightweight database
-migrations when needed, swap prebuilt artefacts, and restart services.
-
-The repository root on production contains a sentinel file named
-`.production-no-frontend-build`. The React app's `preinstall` and `prebuild`
-guards detect it and stop `npm install` or `npm run build` with an explanatory
-message before they consume production resources. The deploy script creates the
-sentinel automatically. Do not delete or bypass it on the live server.
-
-If `package.json` or `package-lock.json` adds a new runtime dependency, do not
-install it on the live server. Prepare and verify a Linux-compatible runtime
-bundle away from production before deploying it.
-
-The deploy script:
-1. Pushes local changes to GitHub `main` branch.
-2. Installs/builds the React app locally and uploads the completed build bundle.
-3. SSHes into the server and pulls `main`.
-4. Selectively runs `pip install` only if Python requirements changed; it never compiles the frontend on production.
-5. Atomically swaps in the prebuilt frontend bundle.
-6. Restarts all services via `service.sh`.
-7. Runs health checks on `:4000` (FastAPI) and `:3001` (React).
-
-## Logs & Process Management
-Logs are located at: `/home/ubuntu/shopify-ai-blog-system/ai-blog-generator-python-server/logs/`
-- `main.log` (FastAPI backend)
-- `frontend.log` (React app)
-- `scheduler.log`
-- `caddy.log` & `caddy-access.log`
-
-Start/Stop services manually:
-```bash
-cd /home/ubuntu/shopify-ai-blog-system/ai-blog-generator-python-server
-./service.sh stop
-./service.sh start
-```
 
 ## Update 19 November 2026: the website no longer passes through the M5
 

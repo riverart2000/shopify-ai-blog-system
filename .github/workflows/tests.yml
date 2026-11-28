@@ -36,3 +36,14 @@ jobs:
       - run: npm ci
       - run: npm run typecheck
       - run: npm run lint
+      - run: npm test
+
+  task-agent:
+    runs-on: macos-latest  # the Task Agent only ever runs on the Mac (Keychain, Chrome)
+    defaults:
+      run:
+        working-directory: task-agent
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v6
+      - run: uv run pytest -q
