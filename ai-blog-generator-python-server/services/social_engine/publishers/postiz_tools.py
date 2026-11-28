@@ -162,11 +162,6 @@ class PostizMCP:
             raise ExternalServiceError("postiz", "The Postiz agent returned an empty reply.", retryable=True)
         return text, dict(result.get("usage") or {})
 
-    async def list_tools(self) -> list[dict]:
-        await self._ensure_initialised()
-        result = await self._rpc("tools/list", {}, operation="mcp.tools_list", idempotent=True)
-        return list(result.get("tools") or [])
-
 
 async def _used_this_month(operation: str, store_id: str = "") -> int:
     """Credit-spending calls in the last 30 days, including ones that timed out (Postiz may still have charged).

@@ -123,10 +123,6 @@ class CombinedPublisher:
         _, publisher, raw = self._for(channel_id)
         return await publisher.find_slot(raw)
 
-    async def channel_metrics(self, channel_id: str, days: int = 30) -> list[dict[str, Any]]:
-        _, publisher, raw = self._for(channel_id)
-        return await publisher.channel_metrics(raw, days)
-
     # -- media -----------------------------------------------------------------
 
     async def upload_media(self, media: OutboundMedia) -> UploadedMedia:

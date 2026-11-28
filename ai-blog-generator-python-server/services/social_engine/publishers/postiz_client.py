@@ -320,16 +320,6 @@ class PostizClient:
         body = await self._call("GET", "/groups", operation="groups.list")
         return [item for item in _as_list(body, "groups") if isinstance(item, dict)]
 
-    async def delete_integration(self, integration_id: str) -> dict[str, Any]:
-        """Disconnect a channel. Postiz also deletes its scheduled posts."""
-        body = await self._call("DELETE", f"/integrations/{_seg(integration_id)}", operation="integrations.delete")
-        return body if isinstance(body, dict) else {}
-
-    async def integration_oauth_url(self, provider: str, *, refresh: str = "") -> str:
-        params = {"refresh": refresh} if refresh else None
-        body = await self._call("GET", f"/social/{_seg(provider)}", operation="integrations.oauth_url", params=params)
-        return str((body or {}).get("url") or "") if isinstance(body, dict) else ""
-
     async def integration_settings(self, integration_id: str) -> ChannelSettingsInfo:
         body = await self._call(
             "GET", f"/integration-settings/{_seg(integration_id)}", operation="integrations.settings",
@@ -436,13 +426,6 @@ class PostizClient:
         return body if isinstance(body, dict) else {}
 
     # -- analytics ------------------------------------------------------------
-
-    async def platform_analytics(self, integration_id: str, days: int) -> list[AnalyticsSeries]:
-        body = await self._call(
-            "GET", f"/analytics/{_seg(integration_id)}", operation="analytics.platform",
-            params={"date": str(int(days))},
-        )
-        return [item for item in _as_list(body) if isinstance(item, dict)]
 
     async def post_analytics(self, post_id: str, days: int) -> list[AnalyticsSeries]:
         body = await self._call(

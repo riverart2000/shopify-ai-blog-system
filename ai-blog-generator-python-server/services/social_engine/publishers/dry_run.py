@@ -256,10 +256,6 @@ class DryRunPublisher:
         await self._record("analytics.post", "GET", request={"id": external_id, "date": days})
         return PostMetrics(metrics={key: 0 for key in CANONICAL_METRICS}, raw={"dry_run": True})
 
-    async def channel_metrics(self, channel_id: str, days: int = 30) -> list[dict[str, Any]]:
-        await self._record("analytics.platform", "GET", request={"id": channel_id, "date": days})
-        return []
-
     async def notifications(self, page: int = 0) -> list[PublisherNotification]:
         await self._record("notifications.list", "GET", request={"page": page})
         return []

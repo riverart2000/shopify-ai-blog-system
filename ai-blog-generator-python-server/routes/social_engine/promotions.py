@@ -180,14 +180,18 @@ async def remove_promotion(campaign_id: str, payload: PromotionAction) -> dict[s
     if not campaign:
         raise NotFoundError("Promotion not found.")
     await config_store.set_campaign_status(sid, campaign_id, "archived")
-    cancelled = 0
+    cancelled = still_sending = 0
     for post in await post_store.list_posts(sid, campaign_id=campaign_id, limit=500):
         if post["status"] in (*_NOT_SENT, "publishing", "scheduled"):
-            await cancel(sid, post["id"], by="promotion removed")
-            cancelled += 1
-    await record(sid, "campaign", campaign_id, f"Promotion removed; {cancelled} unpublished post(s) cancelled",
-                 stage="promotion")
-    return {"ok": True, "cancelled": cancelled}
+            try:
+                await cancel(sid, post["id"], by="promotion removed")
+                cancelled += 1
+            except ValidationError:   # being sent to Postiz right now: cancel it from Posts in a few minutes
+                still_sending += 1
+    note = f"; {still_sending} being sent right now could not be cancelled, cancel them from Posts" if still_sending else ""
+    await record(sid, "campaign", campaign_id, f"Promotion removed; {cancelled} unpublished post(s) cancelled{note}",
+                 level="warning" if still_sending else "info", stage="promotion")
+    return {"ok": True, "cancelled": cancelled, "still_sending": still_sending}
 
 
 @router.post("/promotions/{campaign_id}/preview")

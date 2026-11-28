@@ -98,7 +98,7 @@ async def test_creates_code_and_starts_promotion_once(store):
     assert discount["appliesOncePerCustomer"] is True and discount["context"] == {"all": "ALL"}
     assert discount["combinesWith"] == {"orderDiscounts": False, "productDiscounts": False, "shippingDiscounts": False}
     assert "minimumRequirement" not in discount
-    assert discount["startsAt"] == "2026-11-10T00:00:00+00:00" and discount["endsAt"] == "2026-11-12T23:59:59+00:00"
+    assert discount["startsAt"] == "2026-11-10T00:00:00+00:00" and discount["endsAt"] == "2026-11-12T23:59:59-08:00"  # a shared occasion: until the US day is over too
 
     campaign = await config_store.get_campaign(store, created[0]["campaign_id"])
     assert campaign["status"] == "active" and campaign["rule_type"] == "promotion"
@@ -125,6 +125,7 @@ async def test_a_us_occasion_makes_a_us_promotion_with_an_open_code(store):
     assert campaign["content"][AUTO_KEY]["market"] == "US"
     discount = next(d for d in shopify.created if d["code"] == "THANKSGIVING20")
     assert discount["context"] == {"all": "ALL"}  # anyone, anywhere can use it
+    assert discount["endsAt"] == "2026-11-27T23:59:59-08:00"  # works all of the last day in every US time zone
 
 
 @pytest.mark.asyncio
@@ -197,3 +198,23 @@ async def test_page_overview_lists_upcoming_occasions(store):
     black_friday = next(u for u in view["upcoming"] if u["label"] == "Black Friday")
     assert black_friday["status"] == "planned" and black_friday["market"] == "both"
     assert view["skipped_labels"] == [] and view["percent"] == 20  # wellness days get sales now
+
+
+@pytest.mark.asyncio
+async def test_check_now_during_the_hourly_check_makes_one_promotion(store, monkeypatch):
+    """Writing the promo lines takes a while; "Check now" pressed meanwhile must not start a second promotion."""
+    shopify = FakeShopify()
+    write_lines = auto_promotions._promo_texts
+    pressed = []
+
+    async def lines_while_owner_presses_check_now(*args):
+        if not pressed:
+            pressed.append(True)
+            await ensure_occasion_promotions(store, now=SINGLES_EVE, force=True, graphql=shopify)
+        return await write_lines(*args)
+
+    monkeypatch.setattr(auto_promotions, "_promo_texts", lines_while_owner_presses_check_now)
+    result = await ensure_occasion_promotions(store, now=SINGLES_EVE, graphql=shopify)
+    assert [r["action"] for r in result["results"]] == ["exists"]
+    promotions = [c for c in await config_store.list_campaigns(store) if c["rule_type"] == "promotion"]
+    assert len(promotions) == 1

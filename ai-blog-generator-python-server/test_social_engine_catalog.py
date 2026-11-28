@@ -6,9 +6,6 @@ token functions are monkeypatched, so nothing here touches the network.
 from __future__ import annotations
 
 import asyncio
-import base64
-import hashlib
-import hmac
 import json
 import logging
 import re
@@ -22,7 +19,7 @@ from db.social_engine import products as product_store
 from services.social_engine import http as se_http
 from services.social_engine.catalog import (
     changes, eligible_products, format_price, html_to_text, normalize_product, process_shopify_webhook,
-    product_images, shopify_api, store_product, sync_catalog, verify_shopify_hmac,
+    product_images, shopify_api, store_product, sync_catalog,
 )
 from services.social_engine.catalog.normalize import content_hash, normalize_collection
 from services.social_engine.errors import ExternalServiceError, RateLimited
@@ -462,7 +459,7 @@ async def test_first_full_sync_paginates_imports_quietly_and_saves_cursor(se_db,
     assert stored["url"] == "https://bioluxelab.com/products/product-102" and stored["available"] is True
     assert [c["id"] for c in stored["collections"]] == ["501", "502"]
     assert (await product_store.get_product(se_db, "103"))["status"] == "DRAFT"
-    calm = await product_store.get_collection(se_db, "501")
+    calm = next(c for c in await product_store.list_collections(se_db) if c["collection_id"] == "501")
     assert calm["product_ids"] == ["101", "102", "103"] and calm["products_count"] == 3  # 2 member pages
     assert await _event_types(se_db) == []
 
@@ -634,17 +631,6 @@ async def test_query_cost_limit_shrinks_the_page(se_db):
 # Webhooks
 # ---------------------------------------------------------------------------
 
-def test_verify_shopify_hmac():
-    body = b'{"id":101,"title":"Tea"}'
-    signature = base64.b64encode(hmac.new(b"shh", body, hashlib.sha256).digest()).decode()
-    assert verify_shopify_hmac(body, signature, "shh") is True
-    assert verify_shopify_hmac(body, f" {signature}\n", "shh") is True
-    assert verify_shopify_hmac(body + b" ", signature, "shh") is False
-    assert verify_shopify_hmac(body, signature, "other") is False
-    assert verify_shopify_hmac(body, "", "shh") is False and verify_shopify_hmac(body, signature, "") is False
-    assert verify_shopify_hmac(body, "not base64 ✓", "shh") is False
-
-
 @pytest.mark.asyncio
 async def test_webhook_update_refetches_product_and_records_events(se_db):
     fake = FakeShopify(_catalog()).install()
@@ -732,7 +718,7 @@ async def test_eligible_products_applies_outfy_rules(se_db):
     ]
     for node in nodes:
         await product_store.upsert_product(se_db, normalize_product(node, storefront_url=STOREFRONT))
-    await product_store.mark_deleted(se_db, ["8"])
+    await product_store.mark_products_deleted(se_db, ["8"], events_for=lambda row: [])
     await product_store.upsert_collection(se_db, {"collection_id": "502", "product_ids": ["7", "9"]})
     await save_settings(se_db, {"content": {"excluded_product_ids": ["gid://shopify/Product/6"]}})
 

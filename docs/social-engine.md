@@ -60,7 +60,8 @@ Embedded app (`ai-blog-generator-app/`): `app/routes/app.social*.tsx`,
 * **Jobs, not inline work.** API calls enqueue jobs; the worker (inside
   `scheduler.py`) runs them with leases. A crashed worker's jobs are requeued.
 * **Lanes** cap concurrency across processes: `llm` = 1 (oMLX serves one
-  request at a time), `postiz` = 1, `shopify` = 1, `render` = 2.
+  request at a time), `postiz` = 1, `shopify` = 1, `render` = 2, `plan` = 1
+  (one campaign is planned at a time, so two planners never fill the same slot).
 * **Retries only when safe.** Reads retry with backoff. "Create post" is never
   blindly retried: an ambiguous failure marks targets `uncertain`, then the next
   run looks the post up in Postiz before creating anything.

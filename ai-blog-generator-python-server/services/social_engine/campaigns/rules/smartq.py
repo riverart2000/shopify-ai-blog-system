@@ -25,7 +25,7 @@ from pydantic import BaseModel, ConfigDict, Field, field_validator, model_valida
 from db.social_engine import posts as post_store
 
 from ...models import ContentType
-from ..base import CampaignRule, PlanItem, RuleContext, register_rule
+from ..base import CampaignRule, PlanItem, RuleContext, register_rule, utc_from_epoch
 from ..selection import candidate_products, pick_products, upcoming_product_ids
 from ._common import day_key, make_item, performance_scores, products_needed, store_demand, summaries
 
@@ -168,7 +168,16 @@ class SmartQRule(CampaignRule):
             slots = await open_slots(rctx, config, day)
             if not slots:
                 continue
-            choices = await _ai_choices(rctx, config, slots, candidates, busy, templates, scores, demand) if use_ai else {}
+            choices: dict[str, dict] = {}
+            if use_ai:
+                choices = await _ai_choices(rctx, config, slots, candidates, busy, templates, scores, demand)
+                # Gemma can take minutes: the Studio, a retry or a moved post may have taken slots meanwhile.
+                from ..engine import build_planner
+
+                rctx.planner = await build_planner(rctx.sctx, rctx.channels, now=rctx.now, rng=rctx.planner.rng)
+                for planned in items:   # this run's own picks are not saved yet
+                    for channel_id, ts in planned.channel_times.items():
+                        rctx.planner.reserve([channel_id], utc_from_epoch(ts))
 
             for slot in slots:
                 choice = dict(choices.get(slot["slot_id"]) or {})

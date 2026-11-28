@@ -188,6 +188,43 @@ async def test_promotion_takes_slot_from_smartq_and_uses_theme(se_db, cdn):
 
 
 @pytest.mark.asyncio
+async def test_smartq_sees_slots_taken_while_gemma_was_thinking(se_db, cdn, monkeypatch):
+    """Gemma can take minutes to choose; whatever took the day's slots meanwhile must be respected."""
+    from services.social_engine.ai import decisions
+    from services.social_engine.jobs import load_handlers, registry
+
+    await _setup(se_db)
+    await save_settings(se_db, {"schedule": {"posts_per_channel_per_day": 1}, "ai": {"ai_decisions": True}})
+    smartq = await config_store.save_campaign(se_db, {
+        "name": "Daily", "rule_type": "smartq", "status": "active", "approval_mode": "manual",
+        "config": {"order": "ai", "posts_per_day": {"single_product": 1}},
+    })
+    channels = await config_store.list_channels(se_db, usable_only=True)
+    taken: list[str] = []
+
+    async def gemma_thinks(*_args, **_kwargs):
+        if not taken:   # another planner (a promotion, the Studio) fills today and tomorrow on every channel
+            for when in (int(time.time()) + 900, int(time.time()) + 86400):
+                post_id, _ = await post_store.create_post(se_db, {
+                    "content_type": "single_product", "product_ids": ["3"], "status": "approved", "scheduled_at": when,
+                })
+                await post_store.replace_targets(se_db, post_id, [
+                    {"channel_id": c["channel_id"], "provider": c["provider"], "caption": "Promo", "scheduled_at": when}
+                    for c in channels
+                ])
+                taken.append(post_id)
+        raise RuntimeError("model busy")   # SmartQ then falls back to its own order
+
+    monkeypatch.setattr(decisions, "choose_content_plan", gemma_thinks)
+    result = await evaluate_campaign(se_db, smartq, seed=1)
+    assert taken and result["planned"] == 0, result
+
+    # Two campaign evaluations never plan at the same time.
+    load_handlers()
+    assert registry.LANE_LIMITS[registry.get("campaigns.evaluate").lane] == 1
+
+
+@pytest.mark.asyncio
 async def test_promotion_preview_never_cancels_smartq_posts(se_db, cdn):
     """Preview (dry run) on a full day shows the promotion taking a slot but leaves SmartQ posts alone."""
     await _setup(se_db)

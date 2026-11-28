@@ -8,9 +8,6 @@ of running one inline.
 """
 from __future__ import annotations
 
-import base64
-import hashlib
-import hmac
 import logging
 
 from db.social_engine import observability
@@ -35,15 +32,6 @@ _ENUM_TOPICS = {
     topic.upper().replace("/", "_"): topic
     for topic in (*PRODUCT_UPSERT_TOPICS, PRODUCT_DELETE_TOPIC, *INCREMENTAL_SYNC_TOPICS, *FULL_SYNC_TOPICS)
 }
-
-
-def verify_shopify_hmac(raw_body: bytes, hmac_header: str, secret: str) -> bool:
-    """Check `X-Shopify-Hmac-Sha256` (base64 HMAC-SHA256 of the raw body) in constant time."""
-    if not secret or not hmac_header:
-        return False
-    digest = hmac.new(secret.encode("utf-8"), raw_body or b"", hashlib.sha256).digest()
-    expected = base64.b64encode(digest)
-    return hmac.compare_digest(expected, hmac_header.strip().encode("utf-8"))
 
 
 def normalize_topic(topic: str) -> str:

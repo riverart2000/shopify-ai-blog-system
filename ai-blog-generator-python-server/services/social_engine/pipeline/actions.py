@@ -146,6 +146,9 @@ async def cancel(store_id: str, post_id: str, *, by: str = "merchant") -> dict[s
     post = await _require_post(store_id, post_id)
     if post["status"] in ("published", "cancelled"):
         raise ValidationError(f"Post is already {post['status']}.")
+    if any(t["status"] in ("publishing", "uncertain") for t in post["targets"]):
+        # It may be in Postiz already without an id here to delete it by: cancelling now would leave it live.
+        raise ValidationError("This post is being sent to Postiz right now. Try again in a few minutes.")
     remote = [t for t in post["targets"] if t.get("external_id") and t["status"] in ("scheduled", "draft")]
     if remote:
         sctx = await load_store_context(store_id, correlation_id=post_id)
@@ -235,13 +238,7 @@ async def create_manual_post(
         channel_times = {str(c["channel_id"]): int(scheduled_at) for c in channels}
     else:
         now = int(time.time())
-        existing = await post_store.list_targets(
-            store_id, statuses=("pending", "publishing", "uncertain", "scheduled", "published", "draft"),
-            scheduled_from=now - 86400, scheduled_to=now + 22 * 86400,
-        )
-        existing += await post_store.planned_channel_times(
-            store_id, scheduled_from=now - 86400, scheduled_to=now + 22 * 86400,
-        )
+        existing = await post_store.capacity_targets(store_id, now - 86400, now + 22 * 86400)
         planner = SlotPlanner(sctx.settings.schedule, channels, existing, windows=await windows_for(channels))
         for when, cids in planner.plan([str(c["channel_id"]) for c in channels]):
             channel_times.update({cid: int(when.timestamp()) for cid in cids})

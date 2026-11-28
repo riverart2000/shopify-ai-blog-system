@@ -20,7 +20,6 @@ from ..settings import load_settings
 from .allowance import windows_for
 from .slots import SlotPlanner
 
-CAPACITY_STATUSES = ("pending", "publishing", "uncertain", "draft", "scheduled", "published")
 _GRACE_SECONDS = 300
 
 
@@ -39,9 +38,7 @@ async def daily_fill_status(store_id: str, *, days: int = 3) -> list[dict[str, A
     today = datetime.now(tz).date()
     start = int(datetime.combine(today, datetime.min.time(), tzinfo=tz).timestamp())
     end = int(datetime.combine(today + timedelta(days=days), datetime.min.time(), tzinfo=tz).timestamp())
-    targets = await post_store.list_targets(store_id, statuses=CAPACITY_STATUSES, scheduled_from=start,
-                                            scheduled_to=end, limit=5000)
-    targets += await post_store.planned_channel_times(store_id, scheduled_from=start, scheduled_to=end)
+    targets = await post_store.capacity_targets(store_id, start, end)
     counts: dict[tuple[str, str], int] = {}
     for target in targets:
         day = datetime.fromtimestamp(int(target["scheduled_at"]), tz=tz).date().isoformat()
@@ -71,15 +68,8 @@ async def reslot_missed_approvals(store_id: str) -> dict[str, int]:
         return {"moved": 0, "expired": 0}
     channels = await config_store.list_channels(store_id, usable_only=True)
     waiting_ids = {row["id"] for row in waiting}
-    existing = [
-        t for t in [
-            *await post_store.list_targets(store_id, statuses=CAPACITY_STATUSES,
-                                           scheduled_from=now - 86400, scheduled_to=now + 22 * 86400),
-            *await post_store.planned_channel_times(store_id, scheduled_from=now - 86400,
-                                                    scheduled_to=now + 22 * 86400),
-        ]
-        if t["post_id"] not in waiting_ids
-    ]
+    existing = [t for t in await post_store.capacity_targets(store_id, now - 86400, now + 22 * 86400)
+                if t["post_id"] not in waiting_ids]
     planner = SlotPlanner(settings.schedule, channels, existing, windows=await windows_for(channels))
     moved = expired = 0
     for row in waiting:

@@ -125,7 +125,9 @@ async def _create(
         code=window["code"],
         title=f"{theme.label} {year}: {ap.percent}% off everything {MARKER}",
         starts_at=datetime.combine(window["start"], time.min, tz),
-        ends_at=datetime.combine(window["end"], time(23, 59, 59), tz),
+        # US shoppers get the whole last day: London midnight is only 4pm on the US west coast.
+        ends_at=datetime.combine(window["end"], time(23, 59, 59),
+                                 ZoneInfo(market.code_ends_timezone) if market.code_ends_timezone else tz),
         percent=ap.percent,
         graphql=graphql,
     )
@@ -141,6 +143,10 @@ async def _create(
     name = f"{theme.label} {year}"
     if market.key in ("GB", "US") and f"({market.label})" not in theme.label:
         name += f" ({market.label})"
+    # The code and the lines took a while: "Check now" or the hourly check may have made this promotion meanwhile.
+    existing = _covered(window, await config_store.list_campaigns(store_id))
+    if existing:
+        return {"key": window["key"], "action": "exists", "campaign_id": existing["id"]}
     campaign_id = await config_store.save_campaign(store_id, {
         "name": name, "rule_type": "promotion", "status": "active", "config": config,
         "channel_ids": [], "approval_mode": settings.default_approval_mode, "product_filter": {},

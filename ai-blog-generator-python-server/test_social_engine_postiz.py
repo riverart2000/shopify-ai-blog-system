@@ -23,7 +23,6 @@ from services.social_engine.errors import (
 from services.social_engine.publishers import (
     DryRunPublisher, OutboundMedia, OutboundPost, OutboundTarget, PartialPublishError, PostizPublisher,
     PublishedTarget, Publisher, build_settings, caption_matches, extract_post_ids, get_publisher,
-    payload_fingerprint,
 )
 from services.social_engine.publishers.postiz import classify_notification, map_post_metrics
 from services.social_engine.publishers.postiz_settings import EMPTY_SETTINGS_PROVIDERS, truncate
@@ -50,7 +49,6 @@ class FakePostiz:
         self.upload_status = "ready"
         self.media_statuses: list[dict] = []
         self.post_analytics: list[dict] = []
-        self.platform_analytics: list[dict] = []
         self.notifications: list[dict] = []
         self.video_bodies: list[dict] = []
         self.integrations = [
@@ -118,8 +116,6 @@ class FakePostiz:
             return httpx.Response(200, json={"postId": parts[1], "publishDate": "2026-11-02T18:30:00"})
         if method == "GET" and parts[:2] == ["analytics", "post"]:
             return httpx.Response(200, json=self.post_analytics)
-        if method == "GET" and parts[0] == "analytics":
-            return httpx.Response(200, json=self.platform_analytics)
         if (method, path) == ("POST", "/upload"):
             return httpx.Response(200, json={
                 "id": "media_1", "name": "upload", "path": "https://uploads.postiz.com/media_1.bin",
@@ -603,23 +599,6 @@ async def test_post_metrics_label_mapping(fake, se_db):
 
 
 @pytest.mark.asyncio
-async def test_channel_metrics_rows(fake, se_db):
-    fake.platform_analytics = [
-        {"label": "Followers", "data": [{"total": "1250", "date": "2026-10-01"}, {"total": "1280", "date": "2026-10-02"}]},
-        {"label": "Impressions", "data": [{"total": "5000", "date": "2026-10-01"}]},
-    ]
-    publisher = await _publisher(se_db)
-    rows = await publisher.channel_metrics("ch_ig", days=7)
-    await publisher.aclose()
-    assert rows == [
-        {"metric": "followers", "label": "Followers", "day": "2026-10-01", "value": 1250},
-        {"metric": "followers", "label": "Followers", "day": "2026-10-02", "value": 1280},
-        {"metric": "impressions", "label": "Impressions", "day": "2026-10-01", "value": 5000},
-    ]
-    assert parse_qs(fake.last("GET", "/analytics/ch_ig").url.query.decode()) == {"date": ["7"]}
-
-
-@pytest.mark.asyncio
 async def test_notifications_are_classified(fake, se_db):
     fake.notifications = [
         {"id": "n1", "content": "Your post to X was published successfully", "link": None,
@@ -744,14 +723,6 @@ def test_webhook_post_id_extraction_from_plausible_shapes():
     assert extract_post_ids(json.dumps(single).encode()) == ["p1"]
     assert extract_post_ids({"id": "evt_1", "type": "ping"}) == []
     assert extract_post_ids("not json") == [] and extract_post_ids(None) == []
-
-
-def test_webhook_payload_fingerprint_is_stable():
-    a = {"b": 1, "a": [1, 2, {"y": "z", "x": None}]}
-    b = '{ "a": [1, 2, {"x": null, "y": "z"}], "b": 1 }'
-    assert payload_fingerprint(a) == payload_fingerprint(b) == payload_fingerprint(b.encode())
-    assert payload_fingerprint(a) != payload_fingerprint({"b": 2, "a": [1, 2, {"y": "z", "x": None}]})
-    assert len(payload_fingerprint("raw text")) == 64
 
 
 # ---------------------------------------------------------------------------

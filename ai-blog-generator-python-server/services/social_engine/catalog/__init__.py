@@ -2,7 +2,6 @@
 
     sync_catalog(store_id, full=False)          → summary dict (jobs: catalog.sync / catalog.sync_full)
     process_shopify_webhook(store_id, topic, payload) → {"action": ...}
-    verify_shopify_hmac(raw_body, hmac_header, secret) → bool
     eligible_products(store_id, collection_ids=..., ...) → product rows the auto-pilot may post
     product_images(product, offset=, max_images=) / format_price(value, symbol, include_taxes_pct)
 
@@ -20,7 +19,7 @@ from .normalize import (
 )
 from .shopify_api import API_VERSION, QueryCostExceeded, ShopifyAccessDenied, ShopifyCatalogClient
 from .sync import cursor_key, store_product, sync_catalog
-from .webhooks import normalize_topic, process_shopify_webhook, verify_shopify_hmac
+from .webhooks import normalize_topic, process_shopify_webhook
 
 __all__ = [
     "API_VERSION", "BACK_IN_STOCK", "EVENT_TYPES", "IMAGES_CHANGED", "OUT_OF_STOCK", "PRICE_DROP",
@@ -28,5 +27,5 @@ __all__ = [
     "SALE_ENDED", "SALE_STARTED", "ShopifyAccessDenied", "ShopifyCatalogClient", "content_hash", "cursor_key",
     "diff", "eligible_products", "format_price", "html_to_text", "image_urls", "in_stock", "is_live", "legacy_id",
     "normalize_collection", "normalize_product", "normalize_topic", "process_shopify_webhook", "product_images",
-    "store_product", "storefront_product_url", "sync_catalog", "verify_shopify_hmac",
+    "store_product", "storefront_product_url", "sync_catalog",
 ]

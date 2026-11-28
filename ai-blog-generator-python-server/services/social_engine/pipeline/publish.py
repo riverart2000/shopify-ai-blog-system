@@ -1,7 +1,8 @@
 """Publish an approved post to Postiz.
 
 Steps (each safe to repeat):
-1. Reconcile targets left "uncertain" by an earlier ambiguous create call.
+1. Reconcile targets left "uncertain" by an earlier ambiguous create call, or "publishing"
+   by a worker that stopped mid-send.
 2. Upload media not yet in Postiz (uploads are reused across retries).
 3. One create request per distinct scheduled time (Postiz takes one date per
    request) and per Postiz server, inside the hourly create budget.
@@ -79,24 +80,29 @@ async def refresh_post_status(store_id: str, post_id: str) -> str:
     return new
 
 
+# "publishing" here is a leftover: the worker stopped mid-send, so nobody knows whether Postiz got the post.
+# Publish and reconcile jobs share the "postiz" lane (one at a time), so no send is in flight when these run.
+_UNRESOLVED = ("uncertain", "publishing")
+
+
 async def _reconcile_uncertain(publisher, post: dict) -> int:
     resolved = 0
     for target in post["targets"]:
-        if target["status"] != "uncertain":
+        if target["status"] not in _UNRESOLVED:
             continue
         found = await publisher.find_existing_post(
             target["channel_id"], _utc(target["scheduled_at"] or int(time.time())), target["caption"],
         )
         if found:
             await post_store.transition_target(
-                target["id"], from_statuses=("uncertain",), to_status="scheduled",
+                target["id"], from_statuses=_UNRESOLVED, to_status="scheduled",
                 external_id=found.external_id, external_group=found.group or post["id"],
                 error_type="", error_message="",
             )
         else:
             # Confirmed absent in Postiz → safe to create again.
             await post_store.transition_target(
-                target["id"], from_statuses=("uncertain",), to_status="pending",
+                target["id"], from_statuses=_UNRESOLVED, to_status="pending",
                 error_type="", error_message="",
             )
         resolved += 1

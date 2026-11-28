@@ -91,7 +91,7 @@ async def notifications_poll(ctx: JobContext) -> dict:
 
 # ------------------------------------------------------------------- campaigns
 
-@job("campaigns.evaluate", lane="default", max_attempts=2, timeout_seconds=900, backoff_base=60)
+@job("campaigns.evaluate", lane="plan", max_attempts=2, timeout_seconds=900, backoff_base=60)
 async def campaigns_evaluate(ctx: JobContext) -> dict:
     """Run due auto-pilot campaigns (or one campaign when campaign_id is given)."""
     from ..campaigns.autofill import ensure_autofill_campaign
@@ -291,14 +291,6 @@ async def analytics_collect(ctx: JobContext) -> dict:
     return await collect_post_metrics(ctx.store_id)
 
 
-@job("analytics.channels", lane="postiz", max_attempts=2, timeout_seconds=900)
-async def analytics_channels(ctx: JobContext) -> dict:
-    """Pull channel-level analytics (followers, impressions...) from Postiz."""
-    from ..analytics.collector import collect_channel_metrics
-
-    return await collect_channel_metrics(ctx.store_id)
-
-
 @job("analytics.store", lane="shopify", max_attempts=3, timeout_seconds=300, backoff_base=300)
 async def analytics_store(ctx: JobContext) -> dict:
     """Ask Shopify what the store got per product and per post (visits, add-to-carts, sales)."""
@@ -317,10 +309,18 @@ async def maintenance_prune(ctx: JobContext) -> dict:
     removed = await observability.prune()
     removed["social_jobs"] = await job_store.prune_finished(30 * 86400)
     try:
-        from ..creatives.storage import prune_orphans
+        import db
 
+        from ..creatives.storage import prune_cache, prune_orphans
+        from ..settings import load_settings
+
+        removed["media_assets"] = 0
+        for store in await db.get_stores():
+            keep_days = (await load_settings(str(store["id"]))).content.keep_media_days
+            removed["media_assets"] += await post_store.forget_finished_assets(str(store["id"]), keep_days * 86400)
         known = await post_store.all_asset_paths()
         removed["media_files"] = len(await prune_orphans(known, min_age_seconds=2 * 86400))
+        removed["cached_images"] = await prune_cache()
     except Exception as exc:  # media pruning is best-effort
         removed["media_error"] = f"{type(exc).__name__}: {exc}"
     return removed

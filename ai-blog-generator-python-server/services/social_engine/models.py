@@ -253,10 +253,3 @@ GENERIC_PROFILE = ProviderProfile("generic", "Other", 500, hashtags_max=3, hasht
 
 def profile_for(provider: str) -> ProviderProfile:
     return PROVIDER_PROFILES.get((provider or "").strip().lower(), GENERIC_PROFILE)
-
-
-def formats_for_provider(provider: str, *, video: bool) -> list[str]:
-    profile = profile_for(provider)
-    if video:
-        return [profile.video_format] if profile.supports_video else []
-    return list(profile.image_formats)

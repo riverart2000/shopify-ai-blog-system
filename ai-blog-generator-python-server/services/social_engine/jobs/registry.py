@@ -19,6 +19,7 @@ from ..errors import Deferred
 
 LANE_LIMITS: dict[str, int] = {
     "default": 4,
+    "plan": 1,       # campaigns pick posting times from the slots still free: one at a time, or two take the same slot
     "llm": 1,
     "render": 2,
     "postiz": 1,

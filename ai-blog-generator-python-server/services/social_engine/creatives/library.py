@@ -24,11 +24,6 @@ def templates_for(content_type: str) -> list[str]:
     return [t.key for t in matching]
 
 
-def default_template_for(content_type: str) -> TemplateDef | None:
-    keys = templates_for(content_type)
-    return get_builtin(keys[0]) if keys else None
-
-
 async def seed_builtin_templates(store_id: str) -> int:
     """Insert or refresh every built-in template for a store.
 

@@ -4,11 +4,9 @@ Postiz does not document (or sign) the payload, so we never depend on its
 exact shape: `extract_post_ids` searches the JSON for objects that look like
 posts and returns their ids, and the receiver then re-reads those posts
 through the API (`list_posts`) instead of trusting the payload.
-`payload_fingerprint` gives a stable key for the idempotent webhook inbox.
 """
 from __future__ import annotations
 
-import hashlib
 import json
 from typing import Any
 
@@ -73,14 +71,4 @@ def extract_post_ids(payload: Any) -> list[str]:
     return found
 
 
-def payload_fingerprint(payload: Any) -> str:
-    """Stable sha256 of a payload: key order and whitespace do not matter."""
-    decoded = _decode(payload)
-    if isinstance(decoded, str):
-        data = decoded.encode("utf-8")
-    else:
-        data = json.dumps(decoded, sort_keys=True, separators=(",", ":"), default=str, ensure_ascii=False).encode("utf-8")
-    return hashlib.sha256(data).hexdigest()
-
-
-__all__ = ["extract_post_ids", "payload_fingerprint"]
+__all__ = ["extract_post_ids"]

@@ -4,6 +4,7 @@ from __future__ import annotations
 import logging
 from typing import Any
 
+import db
 from db.social_engine import config_store, observability
 
 from ..activity import record
@@ -25,6 +26,9 @@ async def sync_channels(store_id: str, *, with_rules: bool = True) -> dict[str, 
         if sctx.settings.postiz.customer_id:  # the customer filter is the main Postiz's; extra servers have none
             remote = [c for c in remote
                       if server_name(c.channel_id) or c.customer_id == sctx.settings.postiz.customer_id]
+        else:  # no group of its own: at least never the channels of a group another brand has pinned
+            taken = await _groups_of_other_brands(store_id)
+            remote = [c for c in remote if server_name(c.channel_id) or c.customer_id not in taken]
         before = {c["channel_id"]: c for c in await config_store.list_channels(store_id)}
         # An extra Postiz server that didn't answer: its channels are unknown, not removed.
         down = dict(getattr(publisher, "unreachable", None) or {})
@@ -66,6 +70,14 @@ async def sync_channels(store_id: str, *, with_rules: bool = True) -> dict[str, 
     await observability.set_state(f"channels:last_sync:{store_id}", {"count": len(remote), "errors": rule_errors})
     return {"channels": len(remote), "new": new, "disabled": disabled, "missing": missing,
             "rule_errors": rule_errors, "pinterest_boards_set": boards_set}
+
+
+async def _groups_of_other_brands(store_id: str) -> set[str]:
+    from ..settings import load_settings
+
+    groups = {(await load_settings(str(store["id"]))).postiz.customer_id
+              for store in await db.get_stores() if str(store["id"]) != store_id}
+    return groups - {""}
 
 
 def _normalise(text: str) -> str:

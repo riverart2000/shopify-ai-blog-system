@@ -24,11 +24,11 @@ from .dry_run import DRY_RUN_CHANNELS, DryRunPublisher
 from .guard import LIVE_PUBLISHING_ENV, ReadOnlyPublisher, live_publishing_enabled
 from .postiz import (
     CANONICAL_METRICS, PartialPublishError, PostizPublisher, canonical_metric, classify_notification,
-    map_channel_metrics, map_post_metrics,
+    map_post_metrics,
 )
 from .postiz_client import PostizClient
 from .postiz_settings import SUPPORTED_PROVIDERS, build_settings
-from .webhook import extract_post_ids, payload_fingerprint
+from .webhook import extract_post_ids
 
 
 def get_publisher(sctx: StoreContext, *, correlation_id: str = "") -> Publisher:
@@ -65,6 +65,6 @@ __all__ = [
     "PostizClient", "PostizPublisher", "PublishMode", "PublishedTarget", "Publisher",
     "PublisherChannel", "PublisherNotification", "SUPPORTED_PROVIDERS", "UploadedMedia",
     "build_settings", "canonical_metric", "caption_matches", "classify_notification",
-    "extract_post_ids", "get_publisher", "map_channel_metrics", "map_post_metrics",
-    "normalise_caption", "payload_fingerprint", "server_name", "target_group",
+    "extract_post_ids", "get_publisher", "map_post_metrics",
+    "normalise_caption", "server_name", "target_group",
 ]

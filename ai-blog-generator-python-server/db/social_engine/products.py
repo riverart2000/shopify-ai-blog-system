@@ -45,15 +45,6 @@ async def get_products(store_id: str, product_ids: Iterable[str]) -> list[dict]:
     return [by_id[pid] for pid in ids if pid in by_id]
 
 
-async def get_product_by_handle(store_id: str, handle: str) -> dict | None:
-    async with connect() as conn:
-        async with conn.execute(
-            "SELECT * FROM social_products WHERE store_id=? AND handle=? AND deleted_at IS NULL",
-            (store_id, handle),
-        ) as cur:
-            return _product_row(await cur.fetchone())
-
-
 async def _write_product(conn: Any, store_id: str, product: dict) -> None:
     """Upsert one product on an open connection (the caller commits)."""
     timestamp = now()
@@ -93,20 +84,6 @@ async def upsert_product(store_id: str, product: dict) -> None:
     async with connect() as conn:
         await _write_product(conn, store_id, product)
         await conn.commit()
-
-
-async def mark_deleted(store_id: str, product_ids: Iterable[str]) -> int:
-    ids = [str(pid) for pid in product_ids]
-    if not ids:
-        return 0
-    async with connect() as conn:
-        cur = await conn.execute(
-            f"UPDATE social_products SET deleted_at=? WHERE store_id=? AND deleted_at IS NULL "
-            f"AND product_id IN ({','.join('?' * len(ids))})",
-            (now(), store_id, *ids),
-        )
-        await conn.commit()
-        return cur.rowcount
 
 
 async def list_product_ids(store_id: str, *, include_deleted: bool = False) -> set[str]:
@@ -250,14 +227,6 @@ async def list_collections(store_id: str) -> list[dict]:
             return rows_to_dicts(await cur.fetchall(), {"product_ids": []})
 
 
-async def get_collection(store_id: str, collection_id: str) -> dict | None:
-    async with connect() as conn:
-        async with conn.execute(
-            "SELECT * FROM social_collections WHERE store_id=? AND collection_id=?", (store_id, collection_id),
-        ) as cur:
-            return row_to_dict(await cur.fetchone(), {"product_ids": []})
-
-
 # ---------------------------------------------------------------------------
 # Change events (new product, price drop, back in stock, ...)
 # ---------------------------------------------------------------------------
@@ -271,15 +240,6 @@ async def _insert_event(
         (store_id, str(product_id), event_type, dumps(details or {}), source, now()),
     )
     return int(cur.lastrowid or 0)
-
-
-async def add_event(
-    store_id: str, product_id: str, event_type: str, details: dict | None = None, *, source: str = "sync",
-) -> int:
-    async with connect() as conn:
-        event_id = await _insert_event(conn, store_id, product_id, event_type, details, source)
-        await conn.commit()
-        return event_id
 
 
 async def list_events(

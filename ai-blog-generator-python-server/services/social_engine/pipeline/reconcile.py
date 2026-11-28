@@ -3,19 +3,20 @@
 Runs every 10 minutes and whenever a Postiz webhook arrives. Handles:
 published (+ release URL), failed on the platform (exact error), rescheduled
 or turned into a draft inside Postiz, deleted inside Postiz, and targets left
-"uncertain" by an ambiguous create call.
+"uncertain" by an ambiguous create call or "publishing" by a worker that stopped mid-send.
 """
 from __future__ import annotations
 
 import logging
 import time
-from datetime import datetime, timedelta, timezone
+from datetime import datetime, timezone
 from typing import Any
 
 from db.social_engine import posts as post_store
 
 from ..activity import record
 from ..context import load_store_context
+from ..jobs.queue import enqueue
 from .publish import _reconcile_uncertain, refresh_post_status
 
 logger = logging.getLogger("ai_blog_server.social_engine.pipeline")
@@ -42,12 +43,17 @@ async def reconcile_store(store_id: str, *, post_ids: list[str] | None = None) -
     touched_posts: set[str] = set()
     refused: list[str] = []
     try:
-        # 1) Uncertain targets first (needs per-target lookups).
-        for post_id in sorted({t["post_id"] for t in targets if t["status"] == "uncertain"}):
+        # 1) Uncertain targets first, and ones left "publishing" by a stopped worker (needs per-target lookups).
+        unresolved = [t for t in targets if t["status"] == "uncertain"
+                      or (t["status"] == "publishing" and not t.get("external_id"))]
+        for post_id in sorted({t["post_id"] for t in unresolved}):
             post = await post_store.get_post(store_id, post_id)
             if post:
                 counts["uncertain_resolved"] += await _reconcile_uncertain(publisher, post)
                 touched_posts.add(post_id)
+                # Whatever turned out not to be in Postiz is pending again: make sure a job sends it.
+                await enqueue("post.publish", {"post_id": post_id}, store_id=store_id,
+                              dedupe_key=f"publish-reconcile:{post_id}", correlation_id=post_id)
 
         # 2) Everything with an external id, in one window query.
         known = [t for t in targets if t.get("external_id") and t["status"] != "uncertain"]
@@ -138,8 +144,3 @@ async def _apply_remote_state(store_id: str, target: dict, external, *, window: 
             )
             return "rescheduled"
     return ""
-
-
-def window_for(days: int) -> tuple[datetime, datetime]:
-    now = datetime.now(timezone.utc)
-    return now - timedelta(days=days), now + timedelta(days=days)

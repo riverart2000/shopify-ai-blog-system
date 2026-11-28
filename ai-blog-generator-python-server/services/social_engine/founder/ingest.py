@@ -151,12 +151,7 @@ async def _usable_channels(sctx: StoreContext, providers: list[str]) -> list[dic
 async def _plan_times(sctx: StoreContext, channels: list[dict], *, earliest: datetime | None = None) -> dict[str, int]:
     """Next free slot for these channels at or after `earliest` (default: now)."""
     now_ts = int(time.time())
-    existing = await post_store.list_targets(
-        sctx.store_id, statuses=("pending", "publishing", "uncertain", "scheduled", "published", "draft"),
-        scheduled_from=now_ts - 86400, scheduled_to=now_ts + 30 * 86400,
-    )
-    existing += await post_store.planned_channel_times(sctx.store_id, scheduled_from=now_ts - 86400,
-                                                       scheduled_to=now_ts + 30 * 86400)
+    existing = await post_store.capacity_targets(sctx.store_id, now_ts - 86400, now_ts + 30 * 86400)
     planner = SlotPlanner(sctx.settings.schedule, channels, existing, windows=await windows_for(channels))
     kwargs: dict[str, Any] = {"earliest": earliest} if earliest else {}
     times: dict[str, int] = {}

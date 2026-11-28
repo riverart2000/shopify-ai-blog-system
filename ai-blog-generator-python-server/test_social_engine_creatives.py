@@ -556,14 +556,14 @@ async def test_seeding_is_idempotent_and_preserves_is_active(se_db):
     assert await seed_builtin_templates(se_db) == total
     rows = await config_store.list_templates(se_db)
     assert len(rows) == total and all(r["is_builtin"] and r["is_active"] for r in rows)
-    row = await config_store.get_template(se_db, "sale_bold")
+    row = next(r for r in rows if r["key"] == "sale_bold")
     assert row["content_type"] == ContentType.SALE_PROMO and set(row["formats"]) == set(FORMAT_SIZES)
     assert row["spec"]["formats"]["square"]["layers"]
     assert await config_store.set_template_active(se_db, "sale_bold", False)
     assert await seed_builtin_templates(se_db) == total
     rows = await config_store.list_templates(se_db)
     assert len(rows) == total
-    assert (await config_store.get_template(se_db, "sale_bold"))["is_active"] is False
+    assert next(r for r in rows if r["key"] == "sale_bold")["is_active"] is False
 
     sale = await list_available_templates(se_db, ContentType.SALE_PROMO)
     assert [t["key"] for t in sale] == ["sale_classic", "seasonal_scene"]

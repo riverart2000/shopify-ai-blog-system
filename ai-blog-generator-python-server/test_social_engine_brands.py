@@ -219,3 +219,22 @@ async def test_a_brand_can_be_added_before_its_channels_are_connected(se_db, tmp
     planned = await evaluate_campaign(store_id, campaign["id"], seed=1)
     assert planned["planned"] == 0 and "No usable channels" in planned["error"]
     assert not await post_store.list_posts(store_id, limit=5), "nothing is written or scheduled without a channel"
+
+
+@pytest.mark.asyncio
+async def test_a_brand_without_its_own_group_never_takes_another_brands_channels(se_db):
+    """The shop's Postiz group is a setting; if it were ever empty, the other brands' channels stay theirs."""
+    from services.social_engine.pipeline.channels import sync_channels
+
+    await save_settings(se_db, {"enabled": True, "publisher": "dry_run"})   # store_1: no Postiz group set
+    assert (await sync_channels(se_db))["channels"] == 5                     # alone on the account: sees them all
+
+    await db.upsert_store({
+        "id": "other_brand", "name": "Other Brand", "myshopify_domain": "", "custom_domain": "other.example",
+        "client_id": "", "client_secret": "", "default_blog_handle": "news", "default_author": "Other",
+        "sort_order": 50,
+    })
+    await save_settings("other_brand", {"publisher": "dry_run", "postiz": {"customer_id": "dry-customer"}})
+    assert (await sync_channels(se_db))["channels"] == 0
+    assert await config_store.list_channels(se_db, usable_only=True) == []    # already-synced ones are dropped too
+    assert (await sync_channels("other_brand"))["channels"] == 5

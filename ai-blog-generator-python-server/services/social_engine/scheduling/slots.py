@@ -110,12 +110,6 @@ class SlotPlanner:
             return False
         return all(abs(ts - other) >= state.min_gap_seconds for other in state.times)
 
-    def remaining_today(self, channel_id: str, day: date) -> int:
-        state = self.channels.get(channel_id)
-        if state is None:
-            return 0
-        return max(0, state.daily_cap - self._count_on_day(state, day))
-
     def _candidates(self, day: date, window: ScheduleWindow, channel_ids: list[str]) -> list[datetime]:
         zone = ZoneInfo(window.timezone) if window.timezone else self.tz
         if window.fixed_time:

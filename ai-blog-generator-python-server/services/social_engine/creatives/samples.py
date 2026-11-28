@@ -77,10 +77,6 @@ def _font(name: str, size: int, variation: str = ""):
     return load_font(str(FONT_DIR / name), size, variation)
 
 
-def _rounded(draw: ImageDraw.ImageDraw, box: tuple[float, float, float, float], radius: float, fill: RGB) -> None:
-    draw.rounded_rectangle(box, radius=radius, fill=fill)
-
-
 def _horizontal_shade(size: tuple[int, int], base: RGB) -> Image.Image:
     """Cylindrical shading: darker edges, soft highlight left of centre."""
     w, h = size

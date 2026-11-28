@@ -37,7 +37,6 @@ PERIODIC_TASKS: list[PeriodicTask] = [
     PeriodicTask("auto_occasion_promotions", "promotions.auto_occasions", 3600, priority=6, needs_catalog=True),
     PeriodicTask("reconcile_posts", "posts.reconcile", 600, priority=3),
     PeriodicTask("collect_post_metrics", "analytics.collect", 3600),
-    PeriodicTask("collect_channel_metrics", "analytics.channels", 86400),
     PeriodicTask("collect_store_results", "analytics.store", 6 * 3600, needs_catalog=True),
     PeriodicTask("poll_notifications", "notifications.poll", 1800),
     PeriodicTask("founder_videos", "founder.scan", 300, priority=4),
@@ -68,10 +67,6 @@ async def _enabled_stores() -> dict[str, bool]:
         if settings.enabled:
             enabled[store_id] = settings.catalog.source != "none"
     return enabled
-
-
-async def _enabled_store_ids() -> list[str]:
-    return list(await _enabled_stores())
 
 
 async def schedule_due_periodic_jobs(now: int | None = None) -> list[str]:
@@ -106,8 +101,11 @@ async def schedule_due_periodic_jobs(now: int | None = None) -> list[str]:
 
 async def periodic_status() -> list[dict]:
     states = await observability.list_state("periodic:")
+    current = {task.name for task in PERIODIC_TASKS}
     out = []
     for key, item in sorted(states.items()):
         _, name, store_id = key.split(":", 2)
+        if name not in current:   # a task that no longer exists
+            continue
         out.append({"task": name, "store_id": store_id, "last_enqueued_at": item.get("value")})
     return out

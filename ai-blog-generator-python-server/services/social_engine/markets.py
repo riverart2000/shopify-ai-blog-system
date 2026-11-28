@@ -26,15 +26,17 @@ class Market:
     window_start: str | None
     window_end: str | None
     audience: str              # told to the caption writer
+    code_ends_timezone: str | None = None  # a code lasts until the last day ends here (None = the store's zone)
 
 
 MARKETS: dict[str, Market] = {
     "GB": Market("GB", "UK", None, None, None, ""),
     "US": Market("US", "US", "America/New_York", "09:00", "21:00",
-                 "Shoppers in the United States: American spelling, prices in US dollars ($)."),
+                 "Shoppers in the United States: American spelling, prices in US dollars ($).",
+                 "America/Los_Angeles"),
     "both": Market("both", "UK & US", "Europe/London", "12:00", "22:00",
                    "Shoppers in both the UK and the US: words that work for both, no prices (the offer applies "
-                   "to everyone)."),
+                   "to everyone).", "America/Los_Angeles"),
 }
 MARKET_KEYS = tuple(MARKETS)
 

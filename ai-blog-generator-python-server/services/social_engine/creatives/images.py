@@ -16,7 +16,7 @@ from pathlib import Path
 from typing import Iterable
 from urllib.parse import parse_qsl, urlencode, urlparse, urlunparse
 
-from PIL import Image, ImageChops, ImageDraw, ImageFilter, ImageOps, ImageStat
+from PIL import Image, ImageDraw, ImageFilter, ImageOps, ImageStat
 
 from ..errors import ExternalServiceError, ValidationError
 from ..http import CallContext, ServiceClient
@@ -322,16 +322,6 @@ def ellipse_mask(size: tuple[int, int], *, scale: int = 4) -> Image.Image:
     return big.resize((w, h), Image.Resampling.LANCZOS)
 
 
-def round_corners(img: Image.Image, radius: float) -> Image.Image:
-    out = img.convert("RGBA")
-    if radius <= 0:
-        return out
-    mask = rounded_mask(out.size, radius)
-    alpha = ImageChops.multiply(out.getchannel("A"), mask)
-    out.putalpha(alpha)
-    return out
-
-
 def drop_shadow(
     size: tuple[int, int],
     *,
@@ -451,5 +441,3 @@ def encode_png(img: Image.Image) -> bytes:
     out = io.BytesIO()
     img.save(out, format="PNG", optimize=False, compress_level=6)
     return out.getvalue()
-
-

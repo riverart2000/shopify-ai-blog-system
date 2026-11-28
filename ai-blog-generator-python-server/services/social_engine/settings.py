@@ -341,6 +341,9 @@ class ContentSettings(_Model):
     repost_after_days: int = Field(14, ge=1, le=365)
     excluded_product_ids: list[str] = Field(default_factory=list)
     excluded_tags: list[str] = Field(default_factory=lambda: ["no-social"])
+    # Pictures and videos of a post are deleted from this machine this many days after it was published,
+    # cancelled or rejected (the post, its texts and its results stay; the networks keep their own copy).
+    keep_media_days: int = Field(90, ge=7, le=3650)
 
 
 # Awareness days: a 20%-off sale on these can read badly, so they're never automatic.

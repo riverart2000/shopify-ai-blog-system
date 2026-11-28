@@ -146,25 +146,6 @@ def map_post_metrics(raw: Sequence[Mapping[str, Any]]) -> dict[str, int]:
     return metrics
 
 
-def _slug(label: str) -> str:
-    return re.sub(r"[^a-z0-9]+", "_", str(label or "").casefold()).strip("_") or "metric"
-
-
-def map_channel_metrics(raw: Sequence[Mapping[str, Any]]) -> list[dict[str, Any]]:
-    rows: list[dict[str, Any]] = []
-    for series in raw:
-        if not isinstance(series, Mapping):
-            continue
-        label = str(series.get("label") or "")
-        metric = canonical_metric(label) or _slug(label)
-        for day, value in _points(series):
-            rows.append({
-                "metric": metric, "label": label, "day": day,
-                "value": int(value) if value.is_integer() else value,
-            })
-    return rows
-
-
 def classify_notification(content: str) -> str:
     text = _HTML_TAG.sub(" ", str(content or "")).casefold()
     if any(word in text for word in _ERROR_WORDS):
@@ -529,9 +510,6 @@ class PostizPublisher:
         raw: list[AnalyticsSeries] = await self.client.post_analytics(external_id, max(1, int(days)))
         return PostMetrics(metrics=map_post_metrics(raw), raw=raw)
 
-    async def channel_metrics(self, channel_id: str, days: int = 30) -> list[dict[str, Any]]:
-        return map_channel_metrics(await self.client.platform_analytics(channel_id, max(1, int(days))))
-
     async def notifications(self, page: int = 0) -> list[PublisherNotification]:
         body = await self.client.list_notifications(page=page)
         items: list[PublisherNotification] = []
@@ -580,12 +558,6 @@ class PostizPublisher:
         self._log(logging.INFO, "Generated %d AI video(s) with Postiz (%s, %s)", len(results), kind, orientation)
         return results
 
-    async def video_voices(self, identifier: str = "image-text-slides") -> list[dict[str, Any]]:
-        """Postiz extra: voices available for image-text-slides videos."""
-        body = await self.client.video_function("loadVoices", identifier)
-        voices = body.get("voices") if isinstance(body, dict) else None
-        return [dict(v) for v in voices or [] if isinstance(v, Mapping)]
-
     async def start_clipping(
         self, url: str, *, channel_ids: Sequence[str] = (), clips: int | None = None, fit: str | None = None,
     ) -> str:
@@ -606,5 +578,5 @@ class PostizPublisher:
 __all__ = [
     "CANONICAL_METRICS", "PartialPublishError", "PostizPublisher", "canonical_metric",
     "channel_from_integration", "classify_notification", "external_post_from_postiz",
-    "map_channel_metrics", "map_post_metrics", "series_total",
+    "map_post_metrics", "series_total",
 ]

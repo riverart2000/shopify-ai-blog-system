@@ -216,8 +216,3 @@ def get_directory(directory_id: str) -> Directory | None:
 def ranked() -> list[Directory]:
     """Highest trust first, then reach, then name."""
     return sorted(DIRECTORIES, key=lambda d: (-d.trust, -d.reach, d.name.lower()))
-
-
-def needs_text(directory: Directory) -> str:
-    parts = [NEEDS_LABELS.get(n, n) for n in directory.needs]
-    return ", ".join(parts)

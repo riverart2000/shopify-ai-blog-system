@@ -267,14 +267,6 @@ async def upsert_template(store_id: str, template: dict) -> str:
     return template_id
 
 
-async def get_template(store_id: str, key: str) -> dict | None:
-    async with connect() as conn:
-        async with conn.execute(
-            "SELECT * FROM social_templates WHERE store_id=? AND key=?", (store_id, key),
-        ) as cur:
-            return _template(await cur.fetchone())
-
-
 async def list_templates(store_id: str, *, active_only: bool = False, content_type: str = "") -> list[dict]:
     clauses = ["store_id=?"]
     params: list[Any] = [store_id]

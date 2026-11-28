@@ -224,18 +224,6 @@ async def count_posts_by_status(store_id: str) -> dict[str, int]:
             return {str(row["status"]): int(row["n"]) for row in await cur.fetchall()}
 
 
-async def posts_needing_reconcile(limit: int = 100) -> list[dict]:
-    async with connect() as conn:
-        async with conn.execute(
-            """SELECT DISTINCT p.* FROM social_planned_posts p
-               JOIN social_post_targets t ON t.post_id = p.id
-               WHERE t.status IN ('scheduled','uncertain','publishing')
-               ORDER BY COALESCE(t.scheduled_at, 0) ASC LIMIT ?""",
-            (limit,),
-        ) as cur:
-            return rows_to_dicts(await cur.fetchall(), _POST_JSON)
-
-
 # ---------------------------------------------------------------------------
 # Targets (one per channel)
 # ---------------------------------------------------------------------------
@@ -351,11 +339,22 @@ async def list_targets(
             return rows_to_dicts(await cur.fetchall(), {**_TARGET_JSON, "product_ids": []})
 
 
-async def planned_channel_times(store_id: str, *, scheduled_from: int, scheduled_to: int) -> list[dict]:
+CAPACITY_STATUSES = ("pending", "publishing", "uncertain", "draft", "scheduled", "published")
+
+
+async def capacity_targets(store_id: str, scheduled_from: int, scheduled_to: int) -> list[dict]:
+    """Every slot taken in a period, for the slot planner: channel versions sent or waiting to be sent, plus
+    posts planned but not generated yet. Versions of a cancelled or rejected post hold no slot."""
+    targets = await list_targets(store_id, statuses=CAPACITY_STATUSES, scheduled_from=scheduled_from,
+                                 scheduled_to=scheduled_to, limit=5000)
+    held = [t for t in targets if t["post_status"] not in ("cancelled", "rejected")]
+    return held + await _planned_channel_times(store_id, scheduled_from=scheduled_from, scheduled_to=scheduled_to)
+
+
+async def _planned_channel_times(store_id: str, *, scheduled_from: int, scheduled_to: int) -> list[dict]:
     """Capacity held by posts that have no channel versions yet (planned/generating).
 
-    Returned rows look like targets ({channel_id, scheduled_at, post_id, status})
-    so the slot planner can count them against daily limits.
+    Returned rows look like targets ({channel_id, scheduled_at, post_id, status}).
     """
     rows = await list_posts(store_id, statuses=("planned", "generating"), limit=1000)
     out: list[dict] = []
@@ -442,6 +441,20 @@ async def set_asset_uploaded(asset_id: str, *, external_id: str, external_path: 
             (external_id, external_path, now(), asset_id),
         )
         await conn.commit()
+
+
+async def forget_finished_assets(store_id: str, older_than_seconds: int) -> int:
+    """Drop the media rows of posts published, cancelled or rejected that long ago. Their files then belong to
+    no post, so the orphan prune deletes them. Failed posts keep theirs: they can still be sent again."""
+    async with connect() as conn:
+        cur = await conn.execute(
+            """DELETE FROM social_media_assets WHERE store_id=? AND post_id IN (
+                   SELECT id FROM social_planned_posts
+                   WHERE store_id=? AND status IN ('published','cancelled','rejected') AND updated_at < ?)""",
+            (store_id, store_id, now() - older_than_seconds),
+        )
+        await conn.commit()
+        return cur.rowcount
 
 
 async def detach_assets(post_id: str) -> list[dict]:
@@ -579,31 +592,3 @@ async def targets_due_for_metrics(
             ),
         ) as cur:
             return rows_to_dicts(await cur.fetchall(), _TARGET_JSON)
-
-
-async def upsert_channel_metric(store_id: str, channel_id: str, metric: str, day: str, value: float) -> None:
-    async with connect() as conn:
-        await conn.execute(
-            """INSERT INTO social_channel_metrics(store_id, channel_id, metric, day, value, fetched_at)
-               VALUES (?,?,?,?,?,?)
-               ON CONFLICT(store_id, channel_id, metric, day) DO UPDATE SET value=excluded.value, fetched_at=excluded.fetched_at""",
-            (store_id, channel_id, metric, day, float(value), now()),
-        )
-        await conn.commit()
-
-
-async def list_channel_metrics(store_id: str, channel_id: str = "", *, since_day: str = "") -> list[dict]:
-    clauses = ["store_id=?"]
-    params: list[Any] = [store_id]
-    if channel_id:
-        clauses.append("channel_id=?")
-        params.append(channel_id)
-    if since_day:
-        clauses.append("day>=?")
-        params.append(since_day)
-    async with connect() as conn:
-        async with conn.execute(
-            f"SELECT * FROM social_channel_metrics WHERE {' AND '.join(clauses)} ORDER BY channel_id, metric, day",
-            params,
-        ) as cur:
-            return rows_to_dicts(await cur.fetchall())

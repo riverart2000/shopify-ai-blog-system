@@ -28,8 +28,6 @@ from .base import PlanItem, ProductFilter, RuleContext, ScheduleConfig, get_rule
 
 logger = logging.getLogger("ai_blog_server.social_engine.campaigns")
 
-_CAPACITY_STATUSES = ("pending", "publishing", "uncertain", "draft", "scheduled", "published")
-
 
 def _state_key(campaign_id: str) -> str:
     return f"campaign_state:{campaign_id}"
@@ -55,6 +53,14 @@ async def campaign_channels(sctx: StoreContext, campaign: dict) -> list[dict]:
     return usable
 
 
+async def build_planner(sctx: StoreContext, channels: list[dict], *, now: datetime, rng: random.Random) -> SlotPlanner:
+    """A slot planner that knows every slot taken right now."""
+    ts = int(now.timestamp())
+    existing = await post_store.capacity_targets(sctx.store_id, ts - 2 * 86400, ts + 23 * 86400)
+    return SlotPlanner(sctx.settings.schedule, channels, existing, now=now, rng=rng,
+                       windows=await windows_for(channels))
+
+
 async def build_rule_context(
     sctx: StoreContext, campaign: dict, *, now: datetime | None = None, seed: int | None = None,
 ) -> RuleContext:
@@ -70,14 +76,7 @@ async def build_rule_context(
         )
     now = (now or datetime.now(timezone.utc)).astimezone(timezone.utc)
     ts = int(now.timestamp())
-    existing = await post_store.list_targets(
-        sctx.store_id, statuses=_CAPACITY_STATUSES, scheduled_from=ts - 2 * 86400, scheduled_to=ts + 23 * 86400,
-    )
-    existing += await post_store.planned_channel_times(
-        sctx.store_id, scheduled_from=ts - 2 * 86400, scheduled_to=ts + 23 * 86400,
-    )
-    planner = SlotPlanner(sctx.settings.schedule, channels, existing, now=now,
-                          rng=random.Random(seed if seed is not None else ts), windows=await windows_for(channels))
+    planner = await build_planner(sctx, channels, now=now, rng=random.Random(seed if seed is not None else ts))
     schedule = ScheduleConfig.model_validate((campaign.get("config") or {}).get("schedule") or {})
     state = await observability.get_state(_state_key(str(campaign["id"])), {}) or {}
     return RuleContext(

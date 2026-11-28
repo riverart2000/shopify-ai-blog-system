@@ -28,7 +28,7 @@ from services.social_engine.ai.guard import check_captions
 from services.social_engine.ai.llm import OpenAICompatibleProvider, check_llm, get_router
 from services.social_engine.ai.review import review_post
 from services.social_engine.ai.text import (
-    HASHTAG_RE, URL_RE, count_emojis, extract_json, measure_for, normalise_hashtag, strip_reasoning, x_length,
+    EMOJI_RE, HASHTAG_RE, URL_RE, extract_json, measure_for, normalise_hashtag, strip_reasoning, x_length,
 )
 from services.social_engine.context import load_store_context
 from services.social_engine.errors import ExternalServiceError, ValidationError
@@ -374,7 +374,7 @@ async def test_ai_captions_respect_every_profile_limit_with_adversarial_output(s
 
     assert result.source == "ai" and set(result.channel_captions) == {c.channel_id for c in channels}
     assert len(result.headline) <= 40 and len(result.subheadline) <= 70 and len(result.cta) <= 18
-    assert len(result.alt_text) <= 250 and count_emojis(result.headline) == 0
+    assert len(result.alt_text) <= 250 and not EMOJI_RE.findall(result.headline)
     for channel in channels:
         item = result.channel_captions[channel.channel_id]
         profile = profile_for(channel.provider)
@@ -384,7 +384,7 @@ async def test_ai_captions_respect_every_profile_limit_with_adversarial_output(s
         caption_tags = HASHTAG_RE.findall(item.caption)
         assert len(caption_tags) <= cap and len(item.hashtags) <= cap, channel.channel_id
         assert len({tag.casefold() for tag in caption_tags}) == len(caption_tags)
-        assert count_emojis(item.caption) <= 4, channel.channel_id
+        assert len(EMOJI_RE.findall(item.caption)) <= 4, channel.channel_id
         assert "evil.example.com" not in item.caption + item.first_comment
         urls = URL_RE.findall(item.caption)
         if profile.link_policy == "inline" and channel.max_length is None:
@@ -421,7 +421,7 @@ async def test_emoji_level_off_strips_every_emoji(sctx):
     request = caption_request(["instagram", "x", "pinterest"], caption_overrides={"emoji_level": "off"})
     result = await generate_captions(request, sctx)
     for item in result.channel_captions.values():
-        assert count_emojis(item.caption + item.title + item.first_comment) == 0
+        assert not EMOJI_RE.findall(item.caption + item.title + item.first_comment)
     assert "Calm evenings." in result.channel_captions["ch_instagram"].caption
 
 

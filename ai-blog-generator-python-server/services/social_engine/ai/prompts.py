@@ -14,7 +14,7 @@ from __future__ import annotations
 
 import json
 import re
-from typing import Any, Iterable
+from typing import Any
 
 from ..models import CONTENT_TYPE_LABELS, ContentType, ProviderProfile
 from ..settings import BrandContentKind, BrandKit, CaptionSettings, Offering, VoiceSettings
@@ -741,10 +741,6 @@ def insights_prompt(*, rollups: dict, content_types: list[str], hours: list[int]
         'Reply: {"summary": "2–3 sentences", "recommendations": ["…"], '
         '"content_type_weights": {"content_type": 1.0}, "best_hours": [9, 18]}'
     ])
-
-
-def join_lines(values: Iterable[str]) -> str:
-    return "\n".join(f"- {value}" for value in values if value)
 
 
 # ---------------------------------------------------------------------------

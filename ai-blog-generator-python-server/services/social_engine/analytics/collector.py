@@ -2,7 +2,6 @@
 
 Per-post metrics are refreshed on a decaying schedule (young posts more often),
 within the Postiz analytics coverage (only some networks report per-post data).
-Channel metrics (followers, impressions...) are pulled daily.
 """
 from __future__ import annotations
 
@@ -10,7 +9,6 @@ import logging
 import time
 from typing import Any
 
-from db.social_engine import config_store
 from db.social_engine import posts as post_store
 
 from ..context import load_store_context
@@ -68,31 +66,3 @@ async def collect_post_metrics(store_id: str, *, limit: int = 40) -> dict[str, A
                        extra={"store_id": store_id, "operation": "social_engine.analytics"})
     return {"collected": collected, "failures": len(failures)}
 
-
-async def collect_channel_metrics(store_id: str, *, days: int = 30) -> dict[str, Any]:
-    from ..publishers import get_publisher
-
-    channels = [c for c in await config_store.list_channels(store_id, usable_only=True)
-                if profile_for(c["provider"]).has_post_analytics]
-    if not channels:
-        return {"channels": 0}
-    sctx = await load_store_context(store_id)
-    publisher = get_publisher(sctx, correlation_id=f"analytics:{store_id}")
-    stored = 0
-    errors: list[str] = []
-    try:
-        for channel in channels:
-            try:
-                rows = await publisher.channel_metrics(channel["channel_id"], days=days)
-            except SocialEngineError as exc:
-                errors.append(f"{channel['name']}: {exc.message}")
-                continue
-            for row in rows:
-                await post_store.upsert_channel_metric(
-                    store_id, channel["channel_id"], str(row.get("metric", "")), str(row.get("day", "")),
-                    float(row.get("value") or 0),
-                )
-                stored += 1
-    finally:
-        await publisher.aclose()
-    return {"channels": len(channels), "points": stored, "errors": errors}

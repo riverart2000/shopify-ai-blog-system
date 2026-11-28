@@ -44,7 +44,7 @@ from ..models import profile_for
 from ..scheduling.allowance import (
     AllowanceWindow, ProblemRule, ProblemRules, load_rules, note_used_up, relax_windows, window_for, windows_for,
 )
-from ..scheduling.fill import CAPACITY_STATUSES, channel_cap
+from ..scheduling.fill import channel_cap
 from ..scheduling.slots import SlotPlanner
 
 logger = logging.getLogger("ai_blog_server.social_engine.pipeline")
@@ -120,12 +120,11 @@ async def free_moment(
     zone = ZoneInfo(schedule.timezone)
     start = start.astimezone(timezone.utc)
     moment = window.next_open(start) if window else _into_posting_hours(start, schedule)
-    rows = await post_store.list_targets(
-        store_id, statuses=CAPACITY_STATUSES, channel_id=str(channel["channel_id"]),
-        scheduled_from=int(moment.timestamp()) - 2 * 86400,
-        scheduled_to=int(moment.timestamp()) + (_SEARCH_DAYS + 2) * 86400, limit=2000,
+    rows = await post_store.capacity_targets(
+        store_id, int(moment.timestamp()) - 2 * 86400, int(moment.timestamp()) + (_SEARCH_DAYS + 2) * 86400,
     )
-    taken = sorted(int(r["scheduled_at"]) for r in rows if r.get("scheduled_at") and r["id"] not in skip_target_ids)
+    taken = sorted(int(r["scheduled_at"]) for r in rows if r["channel_id"] == str(channel["channel_id"])
+                   and r.get("scheduled_at") and r.get("id") not in skip_target_ids)
     cap = channel_cap(settings, channel) + rules.extra_posts_per_day
     spacing = rules.retry_spacing_minutes * 60
     first = int(moment.timestamp())
@@ -531,14 +530,8 @@ async def protect_scheduled(store_id: str) -> dict[str, Any]:
     channels = await config_store.list_channels(store_id, usable_only=True)
     by_id = {str(c["channel_id"]): c for c in channels}
     risk_ids = tuple(t["id"] for t in at_risk)
-    existing = [
-        t for t in [
-            *await post_store.list_targets(store_id, statuses=CAPACITY_STATUSES, scheduled_from=now - 2 * 86400,
-                                           scheduled_to=now + 23 * 86400, limit=5000),
-            *await post_store.planned_channel_times(store_id, scheduled_from=now - 2 * 86400,
-                                                    scheduled_to=now + 23 * 86400),
-        ] if t.get("id") not in risk_ids
-    ]
+    existing = [t for t in await post_store.capacity_targets(store_id, now - 2 * 86400, now + 23 * 86400)
+                if t.get("id") not in risk_ids]
     planner = SlotPlanner(sctx.settings.schedule, channels, existing, windows=await windows_for(channels))
     publisher = get_publisher(sctx, correlation_id=f"protect:{store_id}")
     moved = 0

@@ -126,10 +126,6 @@ EMOJI_RE = re.compile(
 _EMOJI_DEBRIS = re.compile("[‍️⃣]")
 
 
-def count_emojis(text: str) -> int:
-    return len(EMOJI_RE.findall(text or ""))
-
-
 def limit_emojis(text: str, max_count: int) -> str:
     """Keep the first `max_count` emojis and remove the rest."""
     kept = 0
@@ -215,10 +211,6 @@ def plain_from_markup(text: str) -> str:
     value = _HTML_BREAK.sub("\n", value)
     value = _MARKUP.sub("", value)
     return tidy(html.unescape(value))
-
-
-def strip_urls(text: str) -> str:
-    return tidy(URL_RE.sub("", text or ""))
 
 
 def remove_urls(text: str) -> str:

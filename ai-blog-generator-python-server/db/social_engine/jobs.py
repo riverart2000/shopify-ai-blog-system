@@ -297,7 +297,7 @@ async def count_running(job_types: Iterable[str]) -> int:
 async def prune_finished(older_than_seconds: int) -> int:
     async with connect() as conn:
         cur = await conn.execute(
-            "DELETE FROM social_jobs WHERE status IN ('succeeded','cancelled') AND finished_at < ?",
+            "DELETE FROM social_jobs WHERE status IN ('succeeded','cancelled','failed') AND finished_at < ?",
             (now() - older_than_seconds,),
         )
         await conn.commit()
