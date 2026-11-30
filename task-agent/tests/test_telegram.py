@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+from datetime import datetime
 
 import httpx
 import pytest
@@ -198,6 +199,40 @@ async def test_morning_summary_once_a_day(bot, tg, monkeypatch):
     api = bot.api()
     assert await bot.notifier.morning(api, 4242) is True
     assert await bot.notifier.morning(api, 4242) is False
+
+
+async def test_ad_shortlist_goes_out_once_a_week_and_never_repeats_a_video(bot, tg, monkeypatch):
+    await link(bot)
+    monkeypatch.setattr(bot.ctx.settings, "telegram_summary_hour", 0)
+    monkeypatch.setattr(bot.ctx.settings, "telegram_ads_weekday", datetime.now(bot.ctx.tz).weekday())
+
+    def pick(n):
+        return {
+            "post_id": f"post_{n}",
+            "title": f"Video {n}",
+            "watched": 100 - n,
+            "video_asset_id": f"media_v{n}",
+            "text": "Long day at a desk.",
+            "post_url": "",
+            "link": f"https://bioluxelab.com/products/p{n}?utm_medium=paid",
+        }
+
+    tg.get(f"{SE}/analytics/ad-candidates").mock(
+        return_value=httpx.Response(200, json={"size": 2, "candidates": [pick(1), pick(2), pick(3)]})
+    )
+    media = tg.get(url__startswith=f"{SE}/media/media_v").mock(
+        return_value=httpx.Response(200, content=b"mp4", headers={"content-type": "video/mp4"})
+    )
+    api = bot.api()
+    assert await bot.notifier.ad_shortlist(api, 4242) is True
+    assert len(sent(tg, "sendVideo")) == 2 and bot.tg.sent("ad", "post_2") and not bot.tg.sent("ad", "post_3")
+    assert await bot.notifier.ad_shortlist(api, 4242) is False  # once a week
+
+    media.mock(return_value=httpx.Response(404, json={"detail": "Media not found."}))
+    await bot.handle_update(api, message("/ads"))  # asked for now: the next one, as text when the file is gone
+    text = sent(tg, "sendMessage")[-1]["text"]
+    assert text.startswith("🎯 Ad 1 of 1: Video 3") and "products/p3?utm_medium=paid" in text
+    assert len(sent(tg, "sendVideo")) == 2
 
 
 async def test_errors_never_leak_the_token(bot):

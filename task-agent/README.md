@@ -85,6 +85,10 @@ then send `/start` to the bot. Only that account can use it, locked to its perma
 message. The bot runs inside the worker and long-polls Telegram, so no public address is needed.
 - **Sends:** posts waiting for approval (with Approve/Reject buttons), failures, results of tasks
   queued from Telegram, and a summary every morning (`TELEGRAM_SUMMARY_HOUR`, default 08:00).
+- **Weekly ad shortlist:** every Monday (`TELEGRAM_ADS_WEEKDAY`, 0 = Monday) from the summary hour, the most-watched
+  videos of the last two weeks that haven't been sent before, each with its file, ad text and a link tagged
+  `utm_medium=paid` and the post's id, ready to run in Meta Ads Manager. `/ads` sends the next ones now. How many,
+  the window and the link's tags are Social Autopilot settings (`ads`).
 - **Answers:** questions from live Social Autopilot and Task Agent data, using the shared local model.
 - **Changes:** pause/resume campaigns, approve/reject posts, auto promotions on/off, queue/cancel/retry tasks.
   The model only *proposes*; each change runs (by code, not the model) after you press Confirm.

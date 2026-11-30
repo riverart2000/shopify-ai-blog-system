@@ -8,7 +8,7 @@ from fastapi import APIRouter, Depends
 from pydantic import BaseModel
 
 from db.social_engine import jobs as job_store, observability
-from services.social_engine.analytics.reports import learned_weights, performance_report
+from services.social_engine.analytics.reports import ad_candidates, learned_weights, performance_report
 from services.social_engine.analytics.store_results import store_results
 from services.social_engine.errors import NotFoundError, ValidationError
 from services.social_engine.jobs import load_handlers, registry
@@ -30,6 +30,11 @@ async def analytics(store_id: str = "", days: int = 30) -> dict[str, Any]:
         "insights": await observability.get_state(f"insights:{sid}"),
         "store": await store_results(sid),
     }
+
+
+@router.get("/analytics/ad-candidates")
+async def analytics_ad_candidates(store_id: str = "") -> dict[str, Any]:
+    return await ad_candidates(await resolve_store_id(store_id))
 
 
 @router.post("/analytics/collect")

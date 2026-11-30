@@ -33,7 +33,8 @@ HELP = """I'm your BioluxeLab assistant. You can:
   I'll show what I'm about to do, and nothing happens until you press Confirm.
 • Approve or reject posts with the buttons on their cards.
 
-Commands: /summary (morning summary now) · /queue (everything waiting for you) · /help"""
+Commands: /summary (morning summary now) · /queue (everything waiting for you) · /ads (this week's ad
+shortlist now) · /help"""
 
 PROPOSAL_TTL_HOURS = 24
 
@@ -156,6 +157,8 @@ class TelegramBot:
             await api.send_message(chat_id, HELP)
         elif command == "/summary":
             await self.notifier.morning(api, chat_id, force=True)
+        elif command == "/ads":
+            await self.notifier.ad_shortlist(api, chat_id, force=True)
         elif command == "/queue":
             sent = await self.notifier.post_cards(api, chat_id, resend=True)
             if not sent:

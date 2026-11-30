@@ -291,6 +291,15 @@ class UtmSettings(_Model):
     source_overrides: dict[str, str] = Field(default_factory=dict)
 
 
+class AdShortlistSettings(_Model):
+    """The weekly shortlist of most-watched videos to run as paid ads (the Task Agent sends it on Telegram)."""
+    shortlist_size: int = Field(3, ge=1, le=10)
+    window_days: int = Field(14, ge=1, le=90)      # videos published in the last N days compete
+    network: str = "facebook"                      # where the ads run: the ad link's utm_source
+    utm_medium: str = "paid"
+    utm_campaign: str = "autopilot-winners"
+
+
 class CatalogSettings(_Model):
     """Where the things a brand posts about come from. "shopify": the store's products. "none": the brand has
     no product catalogue (a consultancy, a performer); it posts brand content only, and every job that needs
@@ -456,6 +465,7 @@ class EngineSettings(_Model):
     ai: AISettings = Field(default_factory=AISettings)
     guards: GuardSettings = Field(default_factory=GuardSettings)
     utm: UtmSettings = Field(default_factory=UtmSettings)
+    ads: AdShortlistSettings = Field(default_factory=AdShortlistSettings)
     auto_promotions: AutoPromotionSettings = Field(default_factory=AutoPromotionSettings)
     founder_videos: FounderVideoSettings = Field(default_factory=FounderVideoSettings)
     listings: ListingsSettings = Field(default_factory=ListingsSettings)

@@ -83,6 +83,7 @@ class Settings(BaseSettings):
     telegram_bot_token: SecretStr = SecretStr("")
     telegram_owner_username: str = ""  # only this account may use the bot; locked to its numeric id on first message
     telegram_summary_hour: int = 8  # morning summary, store time
+    telegram_ads_weekday: int = 0  # the weekly ad shortlist goes out this day (0 = Monday), from the summary hour
     store_timezone: str = "Europe/London"
     telegram_notify_seconds: int = 60
 

@@ -64,6 +64,7 @@ class Notifier:
             self.promotion_updates,
             self.social_errors,
             self.morning,
+            self.ad_shortlist,
         )
         for step in steps:
             try:
@@ -265,6 +266,42 @@ class Notifier:
         await api.send_message(chat, await self.summary())
         if not force:
             self.tg.set("summary_date", today)
+        return True
+
+    # ── weekly ad shortlist ─────────────────────────────────────────────────
+
+    async def ad_shortlist(self, api: TelegramAPI, chat: int, *, force: bool = False) -> bool:
+        """Once a week: the most-watched videos Joe hasn't been sent yet, each ready to run as a paid ad."""
+        local = datetime.now(self.ctx.tz)
+        week = f"{local:%G-W%V}"
+        settings = self.ctx.settings
+        due = local.weekday() == settings.telegram_ads_weekday and local.hour >= settings.telegram_summary_hour
+        if not force and (not due or self.tg.get("ads_week") == week):
+            return False
+        data = await self.ctx.social.get("/analytics/ad-candidates")
+        picks = [c for c in data.get("candidates") or [] if not self.tg.sent("ad", c["post_id"])][: data.get("size")]
+        if not force:
+            self.tg.set("ads_week", week)
+        if not picks:
+            await api.send_message(chat, "🎯 No new videos with views to shortlist for ads this week.")
+            return True
+        await api.send_message(
+            chat,
+            f"🎯 This week's {len(picks)} most-watched video(s), ready to run as ads in Meta Ads Manager.\n"
+            "For each: new ad → upload the video (or choose the existing post) → paste the text and the link.",
+        )
+        for number, pick in enumerate(picks, 1):
+            text = (
+                f"🎯 Ad {number} of {len(picks)}: {pick['title']}\n{pick['watched']} views"
+                + (f" · {pick['post_url']}" if pick.get("post_url") else "")
+                + f"\n\nAd link:\n{pick['link']}\n\nAd text:\n{pick['text']}"  # the link first: a long text is cut
+            )
+            try:
+                message = await api.send_video(chat, await self.ctx.social.media(pick["video_asset_id"]), text)
+            except (SocialError, TelegramError) as exc:
+                log.info("ad pick without video (%s)", exc)
+                message = await api.send_message(chat, text)
+            self.tg.mark_sent("ad", pick["post_id"], chat, message["message_id"])
         return True
 
     async def summary(self) -> str:

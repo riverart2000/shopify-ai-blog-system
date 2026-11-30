@@ -84,6 +84,14 @@ class TelegramAPI:
             files={"photo": ("post.jpg", photo, "image/jpeg")},
         )
 
+    async def send_video(self, chat_id: int, video: bytes, caption: str) -> dict[str, Any]:
+        return await self.call(
+            "sendVideo",
+            {"chat_id": chat_id, "caption": trim(caption, CAPTION_LIMIT)},
+            http_timeout=120,
+            files={"video": ("video.mp4", video, "video/mp4")},
+        )
+
     async def finish_card(self, chat_id: int, message_id: int, text: str, *, is_photo: bool = False) -> None:
         """Replace a card's text and remove its buttons (after a decision)."""
         method, field, limit = (

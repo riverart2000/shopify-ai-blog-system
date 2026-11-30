@@ -164,3 +164,36 @@ def test_paths_and_points():
     assert sr.points({"visits": 500}) == sr.points({"visits": 15}) < sr.points({"carts": 1, "visits": 1})
     assert sr.points({"purchases": 1, "carts": 1, "checkouts": 1}) > sr.points({"carts": 2, "checkouts": 1, "visits": 15})
     assert sr.points({"purchases": 1, "orders": 1}) == sr.points({"orders": 1})   # one sale is not counted twice
+
+
+async def _video(store_id: str, key: str, views: dict[str, int], *, content_type="product_video", link=True) -> str:
+    post_id, _ = await post_store.create_post(store_id, {
+        "content_type": content_type, "title": key, "dedupe_key": key, "base_caption": f"About {key}",
+        "link_url": f"https://bioluxelab.com/products/{key}?utm_medium=autopilot" if link else ""})
+    await post_store.add_asset(store_id, {"post_id": post_id, "kind": "video", "format": "story", "path": f"{key}.mp4"})
+    await post_store.replace_targets(store_id, post_id, [
+        {"channel_id": f"ch_{provider}", "provider": provider} for provider in views])
+    for target in await post_store.list_targets_for_post(post_id):
+        await post_store.update_target(target["id"], status="published", published_at=int(time.time()) - 3600,
+                                       release_url=f"https://{target['provider']}.example/{key}")
+        await post_store.add_post_metrics(store_id, target, {"views": views[target["provider"]]}, period_days=7, raw=[])
+    return post_id
+
+
+@pytest.mark.asyncio
+async def test_ad_candidates_are_the_most_watched_videos_with_a_paid_link(se_db):
+    from services.social_engine.analytics.reports import ad_candidates
+
+    quiet = await _video(se_db, "bowl", {"facebook": 3})
+    winner = await _video(se_db, "mat", {"facebook": 40, "youtube": 200})
+    await _video(se_db, "unwatched", {"facebook": 0})
+    await _video(se_db, "founder", {"facebook": 900}, link=False)             # nothing to send people to
+    await _video(se_db, "picture", {"facebook": 900}, content_type="collage")  # not a video
+
+    result = await ad_candidates(se_db)
+    assert [c["post_id"] for c in result["candidates"]] == [winner, quiet] and result["size"] == 3
+    best = result["candidates"][0]
+    assert best["watched"] == 240 and best["text"] == "About mat" and best["video_asset_id"]
+    assert best["post_url"] == "https://facebook.example/mat"
+    assert best["link"] == ("https://bioluxelab.com/products/mat?utm_source=facebook&utm_medium=paid"
+                            f"&utm_campaign=autopilot-winners&utm_content={winner}")

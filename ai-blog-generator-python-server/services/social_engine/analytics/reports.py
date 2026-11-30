@@ -65,6 +65,36 @@ async def performance_report(store_id: str, *, days: int = 30) -> dict[str, Any]
     return report
 
 
+async def ad_candidates(store_id: str) -> dict[str, Any]:
+    """The most-watched recent videos, each with what a paid ad needs: the file, the text and a link whose
+    visits and sales Shopify reports under the ad medium and this post's id."""
+    from ..models import VIDEO_CONTENT_TYPES
+    from ..settings import load_settings
+    from ..utm import tracked_url
+
+    settings = await load_settings(store_id)
+    ads = settings.ads
+    rows = await post_store.most_watched_posts(
+        store_id, content_types=VIDEO_CONTENT_TYPES, since=int(time.time()) - ads.window_days * 86400,
+        limit=ads.shortlist_size * 3,   # spare ones, for whoever skips videos already shortlisted
+    )
+    paid = settings.utm.model_copy(update={"medium": ads.utm_medium})
+    candidates: list[dict[str, Any]] = []
+    for row in rows:
+        post = await post_store.get_post(store_id, row["post_id"])
+        video = next((m for m in post["media"] if m["kind"] == "video"), None) if post else None
+        if not video or not post.get("link_url"):
+            continue
+        published = next((t for t in post["targets"] if t["provider"] == ads.network and t.get("release_url")), {})
+        candidates.append({
+            "post_id": post["id"], "title": post["title"], "watched": int(row["watched"]),
+            "video_asset_id": video["id"], "text": post["base_caption"], "post_url": published.get("release_url", ""),
+            "link": tracked_url(post["link_url"], provider=ads.network, campaign=ads.utm_campaign,
+                                content=post["id"], settings=paid),
+        })
+    return {"size": ads.shortlist_size, "days": ads.window_days, "candidates": candidates}
+
+
 async def learned_weights(store_id: str, *, days: int = 60, min_targets: int = 3) -> dict[str, Any]:
     """Engagement-rate weights per content type and best hours (feeds Gemma's planning)."""
     since = int(time.time()) - days * 86400
