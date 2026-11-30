@@ -79,6 +79,19 @@ def _platform_settings(channel: dict, content_type: str, texts: dict, link: str)
     return {}
 
 
+def _pinterest_board(channel: dict, pinterest, content_type: str, products: list[dict]) -> dict[str, Any]:
+    """The board for this pin: the article board, or the board of the first listed collection the product is
+    in. {} keeps the channel's own board."""
+    if channel.get("provider") != "pinterest":
+        return {}
+    if content_type == ContentType.BLOG_ARTICLE:
+        board = pinterest.article_board
+    else:
+        handles = {c.get("handle") for p in products[:1] for c in p.get("collections") or [] if isinstance(c, dict)}
+        board = next((b for handle, b in pinterest.boards_by_collection.items() if handle in handles), "")
+    return {"board": board, "board_name": ""} if board else {}
+
+
 def _render_product(product: dict, sctx: StoreContext, *, image_offset: int):
     from ..catalog import format_price
     from ..creatives.base import RenderProduct
@@ -466,6 +479,7 @@ async def generate_post(store_id: str, post_id: str, *, force: bool = False) -> 
         link = next((c.link_url for c in caption_channels if c.channel_id == str(channel["channel_id"])), "")
         target_settings = {**_platform_settings(channel, content_type, texts, link),
                            **(channel.get("default_settings") or {}),
+                           **_pinterest_board(channel, settings.pinterest, content_type, products),
                            **((options.get("channel_settings") or {}).get(str(channel["channel_id"])) or {})}
         if channel["provider"] == "tiktok-business" and settings.postiz.trending_tiktok_music:
             if kind == "video" and not target_settings.get("music"):

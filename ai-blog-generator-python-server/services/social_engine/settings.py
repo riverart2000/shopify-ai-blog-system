@@ -305,6 +305,15 @@ class AdShortlistSettings(_Model):
     utm_campaign: str = "autopilot-winners"
 
 
+class PinterestSettings(_Model):
+    """Which board a pin goes to, so Pinterest can tell what it is about. Anything not matched here goes to
+    the channel's own board (Channels page)."""
+    # Collection handle → board id. A product is in several collections: the first one written here that it
+    # is in decides, so list the specific collections before the broad ones (gifts last).
+    boards_by_collection: dict[str, str] = Field(default_factory=dict)
+    article_board: str = ""            # blog article pins
+
+
 class CatalogSettings(_Model):
     """Where the things a brand posts about come from. "shopify": the store's products. "none": the brand has
     no product catalogue (a consultancy, a performer); it posts brand content only, and every job that needs
@@ -471,6 +480,7 @@ class EngineSettings(_Model):
     guards: GuardSettings = Field(default_factory=GuardSettings)
     utm: UtmSettings = Field(default_factory=UtmSettings)
     ads: AdShortlistSettings = Field(default_factory=AdShortlistSettings)
+    pinterest: PinterestSettings = Field(default_factory=PinterestSettings)
     auto_promotions: AutoPromotionSettings = Field(default_factory=AutoPromotionSettings)
     founder_videos: FounderVideoSettings = Field(default_factory=FounderVideoSettings)
     listings: ListingsSettings = Field(default_factory=ListingsSettings)

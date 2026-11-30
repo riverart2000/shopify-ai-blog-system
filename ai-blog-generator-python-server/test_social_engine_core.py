@@ -222,3 +222,17 @@ def test_smartq_weekly_slots_spread_across_the_week():
         SmartQConfig(posts_per_day={}, posts_per_week={})
     with pytest.raises(ValueError):
         SmartQConfig(posts_per_week={"ai_video": 9})
+
+
+def test_a_pin_goes_to_the_board_of_its_products_collection():
+    from services.social_engine.pipeline.generate import _pinterest_board
+    from services.social_engine.settings import PinterestSettings
+
+    boards = PinterestSettings(boards_by_collection={"yoga-practice": "b_yoga", "gift-ideas": "b_gifts"},
+                               article_board="b_articles")
+    pinterest, facebook = {"provider": "pinterest"}, {"provider": "facebook"}
+    mat = {"collections": [{"handle": "gift-ideas"}, {"handle": "yoga-practice"}]}   # the specific one listed first wins
+    assert _pinterest_board(pinterest, boards, "single_product", [mat]) == {"board": "b_yoga", "board_name": ""}
+    assert _pinterest_board(pinterest, boards, "blog_article", []) == {"board": "b_articles", "board_name": ""}
+    assert _pinterest_board(pinterest, boards, "single_product", [{"collections": [{"handle": "shoes"}]}]) == {}
+    assert _pinterest_board(facebook, boards, "single_product", [mat]) == {}
