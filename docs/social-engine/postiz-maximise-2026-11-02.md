@@ -19,7 +19,7 @@ Both caps are enforced locally in `publishers/postiz_tools.py` before a credit i
 Settings (`store_settings` → `social_engine.settings`):
 
 - `schedule.posts_per_channel_per_day` 2 → 4 (the planner still spaces posts ≥ 2 h apart inside 08:00–21:00 London).
-- `captions.signature` = "New here? 10% off your first order with code WELCOME10", appended after the link line and before the hashtags on every channel (`captions.signature_providers` empty = all). It is the first thing dropped after hashtags when a channel limit is tight. Postiz's own signatures only apply inside its composer, never to API posts, which is why the engine adds it.
+- `captions.signature` = "New here? 10% off your first order with code WELCOME10", appended after the link line and before the hashtags on every channel (`captions.signature_providers` empty = all). It is the first thing dropped after hashtags when a channel limit is tight. Posts that carry their own coupon code (promotions) do not get it, so no post shows two codes (since 2026-11-30). Postiz's own signatures only apply inside its composer, never to API posts, which is why the engine adds it.
 - `captions.custom_instructions` = hook-first brief (feeling/moment/problem first, one benefit, UK English, no spec lists, no health claims).
 - The Shopify code **WELCOME10** exists (10% off, once per customer, no end date, combines with shipping discounts only). Discount node `gid://shopify/DiscountCodeNode/2292956823897`.
 

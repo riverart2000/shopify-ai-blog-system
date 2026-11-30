@@ -514,7 +514,7 @@ function CaptionsSection({ initial, providerOptions, collections, result }: {
               >
                 <input type="text" value={draft.closing_hashtag} onChange={(event) => update({ closing_hashtag: event.target.value })} placeholder="#bioluxelab_uk" maxLength={60} />
               </Field>
-              <Field label="Signature line" help="A standing line after the link, before the hashtags, e.g. a welcome offer. Dropped on a post only when it would not fit.">
+              <Field label="Signature line" help="A standing line after the link, before the hashtags, e.g. a welcome offer. Left off promotion posts that have their own coupon code, and dropped when it would not fit.">
                 <input type="text" value={draft.signature} onChange={(event) => update({ signature: event.target.value })} placeholder="New here? 10% off your first order with code WELCOME10" maxLength={200} />
               </Field>
             </div>

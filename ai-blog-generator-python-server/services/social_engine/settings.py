@@ -103,6 +103,7 @@ class CaptionSettings(_Model):
     # such as "New here? 10% off your first order with code WELCOME10". Postiz's
     # own signatures only apply in its composer, not to API posts, so the engine
     # adds it. Empty providers = every channel; otherwise e.g. ["instagram", "facebook"].
+    # Left off posts that carry their own coupon code (promotions), so no post shows two codes.
     signature: str = Field("", max_length=200)
     signature_providers: list[str] = Field(default_factory=list)
     # Ends every caption, on every network that takes hashtags, so posts made by Social Autopilot can be told

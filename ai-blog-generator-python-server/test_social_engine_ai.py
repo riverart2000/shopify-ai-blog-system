@@ -1025,6 +1025,11 @@ async def test_signature_is_appended_per_provider_and_dropped_when_it_does_not_f
     assert "WELCOME10" not in x_caption and PRODUCT_URL in x_caption and x_caption.strip()
     assert "WELCOME10" in squeezed.channel_captions["ch_facebook"].caption
 
+    # A post with its own coupon code shows that code alone: two codes on one post confuse the reader.
+    promo = template_captions(caption_request(
+        providers, caption_overrides={"signature": offer}, texts={"coupon_code": "CHRISTMAS26"}), sctx)
+    assert all("WELCOME10" not in cap.caption for cap in promo.channel_captions.values())
+
 
 @pytest.mark.asyncio
 async def test_closing_hashtag_ends_every_caption_as_typed(sctx):

@@ -514,8 +514,9 @@ def build_result(
         closing = closing_hashtag_for(plan, captions)
         tags = with_closing_hashtag(merge_hashtags(sources, plan.hashtag_cap), closing, max(plan.hashtag_cap, 1))
         link_line, first_comment = link_lines(plan, captions, cta)
-        caption, tags, link_line = assemble(plan, body, link_line, tags, warnings,
-                                             signature=signature_for(plan, captions), closing=closing)
+        # A post with its own coupon code shows that code alone: a second offer line confuses the reader.
+        signature = "" if request.texts.get("coupon_code") else signature_for(plan, captions)
+        caption, tags, link_line = assemble(plan, body, link_line, tags, warnings, signature=signature, closing=closing)
         channel_title = make_title(plan, [item.title if item else "", headline, title], captions)
         if captions.include_price and allowed_prices:
             for match in PRICE_RE.finditer(caption):
