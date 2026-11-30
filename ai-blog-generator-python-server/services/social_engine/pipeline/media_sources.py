@@ -174,6 +174,7 @@ _BACKUP_VIDEO = ("video_model", "videos.generate")   # how backup videos are nam
 async def fallback_video(sctx: StoreContext, *, prompt: str, image_url: str, post_id: str) -> tuple[str, int, str]:
     """Make the video with Grok on the store's xAI key (Models page). Returns (path, bytes, sha256)."""
     import asyncio
+    import base64
     import tempfile
     from pathlib import Path
 
@@ -181,8 +182,13 @@ async def fallback_video(sctx: StoreContext, *, prompt: str, image_url: str, pos
     from services.landing_pages.product_prompts.utils import build_session
     from services.landing_pages.video_service import LandingPageVideoService, configure_store_grok
 
+    from ..creatives.brand import hex_to_rgb
+    from ..creatives.images import ImageFetcher, decode_image, encode_jpeg
     from ..creatives.storage import save_media_bytes
+    from ..creatives.templates import FRAMES
+    from ..creatives.video import _motion_canvas
     from ..errors import ConfigurationError, ExternalServiceError, RateLimited
+    from ..models import MediaFormat
 
     postiz = sctx.settings.postiz
     budget = postiz.video_fallback_monthly_budget
@@ -200,11 +206,19 @@ async def fallback_video(sctx: StoreContext, *, prompt: str, image_url: str, pos
     if not await configure_store_grok(grok, sctx.store_id):
         raise ConfigurationError("this store has no xAI (Grok) model with a key on the Models page")
     renderer = LandingPageVideoService(grok, build_session(grok.user_agent, grok.max_retries))
+    # Grok keeps the shape of the picture it is given, so the (usually square) photo is framed upright first,
+    # the way our own product videos frame it.
+    async with ImageFetcher(store_id=sctx.store_id) as fetcher:
+        photo = decode_image(await fetcher.fetch_bytes(image_url), source=image_url)
+    frame = FRAMES[MediaFormat.STORY]
+    upright = _motion_canvas(photo.convert("RGBA"), (frame.W, frame.H), hex_to_rgb(sctx.settings.brand.colors.background))
+    reference = "data:image/jpeg;base64," + base64.b64encode(encode_jpeg(upright)).decode("ascii")
     started = time.monotonic()
     with tempfile.TemporaryDirectory() as folder:
         output = Path(folder) / "video.mp4"
         try:
-            await asyncio.to_thread(renderer.render, prompt, image_url, postiz.video_fallback_seconds, output)
+            await asyncio.to_thread(renderer.render, prompt, reference, postiz.video_fallback_seconds, output,
+                                    resolution=postiz.video_fallback_resolution)
         except Exception as exc:
             await record_api(sctx, grok.grok_video_model, started, post_id, service=service, operation=operation,
                              error=f"{type(exc).__name__}: {exc}")

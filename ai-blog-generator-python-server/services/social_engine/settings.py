@@ -216,6 +216,7 @@ class PostizSettings(_Model):
     # an AI video. Each one is paid for on the store's xAI key (Models page): this many a month, 0 = off.
     video_fallback_monthly_budget: int = Field(0, ge=0, le=100)
     video_fallback_seconds: int = Field(8, ge=6, le=12)
+    video_fallback_resolution: Literal["480p", "720p"] = "720p"   # 480p is under Facebook's size for reels
     ai_backgrounds_for_promotions: bool = True  # Postiz AI scene behind the real product on promo posts
     trending_tiktok_music: bool = True          # pick music via Postiz's TikTok musicSearch tool for videos
     webhook_token: str = ""

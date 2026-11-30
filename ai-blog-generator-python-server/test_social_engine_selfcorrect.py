@@ -269,7 +269,12 @@ async def test_backup_image_model_takes_over_when_postiz_credits_are_gone(se_db,
 
 
 @pytest.mark.asyncio
-async def test_grok_makes_the_ai_video_when_the_postiz_allowance_is_used_up(se_db, monkeypatch):
+async def test_grok_makes_the_ai_video_when_the_postiz_allowance_is_used_up(se_db, cdn, monkeypatch):
+    import base64
+    import io
+
+    from PIL import Image
+
     import db as app_db
     from db.social_engine import posts as post_store
     from services.landing_pages.video_service import LandingPageVideoService
@@ -298,7 +303,8 @@ async def test_grok_makes_the_ai_video_when_the_postiz_allowance_is_used_up(se_d
     monkeypatch.setattr(postiz_tools, "get_creative_tools", lambda sctx, correlation_id="": _PostizOutOfVideos())
     renders: list[tuple] = []
 
-    def render(self, prompt, image_url, duration, output_path):
+    def render(self, prompt, image_url, duration, output_path, *, resolution):
+        assert resolution == "720p"
         renders.append((image_url, duration, self.settings.grok_api_key))
         output_path.write_bytes(b"mp4")
     monkeypatch.setattr(LandingPageVideoService, "render", render)
@@ -321,7 +327,10 @@ async def test_grok_makes_the_ai_video_when_the_postiz_allowance_is_used_up(se_d
     assert video is None and not renders and "is off" in warnings[0]
     video, warnings = await make("first", 1)
     assert video["source"] == "video_model:grok" and video["kind"] == "video" and video["path"].endswith(".mp4")
-    assert renders == [("https://cdn.test/mat.jpg", 8, "k")] and "Grok" in warnings[0]
+    (reference, seconds, key), = renders                        # the square photo, framed upright for Grok
+    upright = Image.open(io.BytesIO(base64.b64decode(reference.split(",", 1)[1])))
+    assert reference.startswith("data:image/jpeg;base64,") and upright.height > upright.width
+    assert (seconds, key) == (8, "k") and "Grok" in warnings[0]
     video, warnings = await make("second", 1)                   # the month's one backup video is spent
     assert video is None and len(renders) == 1 and "budget is used" in warnings[0]
 

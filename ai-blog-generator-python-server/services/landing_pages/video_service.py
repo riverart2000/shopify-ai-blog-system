@@ -253,9 +253,9 @@ class LandingPageVideoService:
         prompt = self._ugc_video_prompt(base_prompt, spoken_script, duration)
         return self.render(prompt, self._image_data_uri(image_path), duration, output_path)
 
-    def render(self, prompt: str, image_url: str, duration: int, output_path: Path) -> dict:
-        """Image-to-video with Grok: a vertical 480p clip of `duration` seconds saved to `output_path`.
-        `image_url` is a web address or a data URI."""
+    def render(self, prompt: str, image_url: str, duration: int, output_path: Path, *, resolution: str = "480p") -> dict:
+        """Image-to-video with Grok: a clip of `duration` seconds saved to `output_path`, in the shape of the
+        picture it is given. `image_url` is a web address or a data URI."""
         if not self.settings.grok_api_key:
             raise RuntimeError(
                 "No xAI API key is configured for this store, so Grok cannot generate the video."
@@ -269,7 +269,7 @@ class LandingPageVideoService:
             "image": {"url": image_url},
             "duration": duration,
             "aspect_ratio": "9:16",
-            "resolution": "480p",
+            "resolution": resolution,
         }
         response = self.session.post(
             f"{self.settings.grok_base_url.rstrip('/')}/videos/generations",
