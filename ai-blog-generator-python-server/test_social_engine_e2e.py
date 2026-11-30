@@ -93,6 +93,36 @@ async def test_smartq_auto_pipeline_reaches_scheduled_in_dry_run(se_db, cdn):
 
 
 @pytest.mark.asyncio
+async def test_blog_article_pin_uses_the_articles_picture_and_the_article_board(se_db, cdn, monkeypatch):
+    from types import SimpleNamespace
+
+    import shopify_client
+
+    await _setup(se_db)
+    await save_settings(se_db, {"pinterest": {"article_board": "board-guides"}})
+
+    async def articles(store, limit_per_blog=50):
+        return [SimpleNamespace(id=7, title="How to set up a home yoga corner", blog_handle="guides",
+                                published_at="2026-11-01T09:00:00Z", image_url="https://cdn.test/article.jpg",
+                                article_url="https://bioluxelab.com/blogs/guides/home-yoga-corner",
+                                summary_html="A calm corner needs little.")]
+    monkeypatch.setattr(shopify_client, "fetch_store_articles", articles)
+    campaign_id = await config_store.save_campaign(se_db, {
+        "name": "Guides", "rule_type": "blog_smartq", "status": "active", "approval_mode": "auto",
+        "channel_ids": ["dry-pinterest"], "config": {"posts_per_week": 7},
+    })
+    assert (await evaluate_campaign(se_db, campaign_id, seed=3))["planned"] >= 1
+    await Worker(run_periodic=False).run_once(max_jobs=50)
+
+    posts = await post_store.list_posts(se_db, campaign_id=campaign_id)
+    post = await post_store.get_post(se_db, posts[0]["id"])
+    assert post["media"] and not post["error_message"], post["error_message"]   # the pin was drawn from the picture
+    pin = post["targets"][0]
+    assert pin["provider"] == "pinterest" and pin["settings"]["board"] == "board-guides"
+    assert pin["link_url"].startswith("https://bioluxelab.com/blogs/guides/home-yoga-corner")
+
+
+@pytest.mark.asyncio
 async def test_manual_studio_post_waits_for_approval_then_publishes(se_db, cdn):
     await _setup(se_db)
     when = int(time.time()) + 6 * 3600

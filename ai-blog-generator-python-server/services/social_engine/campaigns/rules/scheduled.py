@@ -287,7 +287,7 @@ class BlogSmartQRule(CampaignRule):
                     rctx, dedupe_key=key, content_type=ContentType.BLOG_ARTICLE, products=[],
                     template_key=config.template_key, title=article.title,
                     texts={"article_title": article.title, "article_url": article.article_url,
-                           "article_image": article.image_url or "", "headline": article.title,
+                           "image_url": article.image_url or "", "headline": article.title,
                            "excerpt": (article.summary_html or "")[:500]},
                     options={"link_override": article.article_url, "article_id": str(article.id)},
                 )
