@@ -269,6 +269,64 @@ async def test_backup_image_model_takes_over_when_postiz_credits_are_gone(se_db,
 
 
 @pytest.mark.asyncio
+async def test_grok_makes_the_ai_video_when_the_postiz_allowance_is_used_up(se_db, monkeypatch):
+    import db as app_db
+    from db.social_engine import posts as post_store
+    from services.landing_pages.video_service import LandingPageVideoService
+    from services.social_engine.context import load_store_context
+    from services.social_engine.errors import RateLimited
+    from services.social_engine.pipeline import media_sources
+    from services.social_engine.publishers import postiz_tools
+
+    await _setup(se_db)
+    await app_db.upsert_model({
+        "id": "m-grok", "store_id": "store_1", "name": "grok-latest", "provider": "openai", "model_type": "text",
+        "model_name": "grok-latest", "api_key": "k", "endpoint": "https://api.x.ai", "extra_json": "{}",
+        "priority": 0, "is_active": 1,
+    })
+    monkeypatch.setenv("SOCIAL_ENGINE_LIVE_PUBLISHING", "1")
+
+    class _PostizOutOfVideos:
+        async def upload_from_url(self, url):
+            return {"id": "media", "path": url}
+
+        async def start_video(self, **_):
+            raise RateLimited("Postiz AI video budget used (30 this month).", retry_at=0)
+
+        async def aclose(self):
+            pass
+    monkeypatch.setattr(postiz_tools, "get_creative_tools", lambda sctx, correlation_id="": _PostizOutOfVideos())
+    renders: list[tuple] = []
+
+    def render(self, prompt, image_url, duration, output_path):
+        renders.append((image_url, duration, self.settings.grok_api_key))
+        output_path.write_bytes(b"mp4")
+    monkeypatch.setattr(LandingPageVideoService, "render", render)
+    products = [{"title": "Yoga Mat", "images": [{"url": "https://cdn.test/mat.jpg"}]}]
+
+    async def make(key: str, budget: int) -> tuple[dict | None, list[str]]:
+        await save_settings(se_db, {"postiz": {"video_fallback_monthly_budget": budget}})
+        post_id, _ = await post_store.create_post(se_db, {"content_type": "ai_video", "title": key, "dedupe_key": key})
+        notes = media_sources.SourceNotes()
+        sctx = await load_store_context(se_db, correlation_id="t")
+        video = await media_sources.ai_video(sctx, post=await post_store.get_post(se_db, post_id), products=products,
+                                             notes=notes)
+        if video:   # a second attempt at the same post reuses the video that was paid for
+            again = await media_sources.ai_video(sctx, post=await post_store.get_post(se_db, post_id),
+                                                 products=products, notes=media_sources.SourceNotes())
+            assert again["path"] == video["path"]
+        return video, notes.warnings
+
+    video, warnings = await make("off", 0)                      # switched off: our own template video
+    assert video is None and not renders and "is off" in warnings[0]
+    video, warnings = await make("first", 1)
+    assert video["source"] == "video_model:grok" and video["kind"] == "video" and video["path"].endswith(".mp4")
+    assert renders == [("https://cdn.test/mat.jpg", 8, "k")] and "Grok" in warnings[0]
+    video, warnings = await make("second", 1)                   # the month's one backup video is spent
+    assert video is None and len(renders) == 1 and "budget is used" in warnings[0]
+
+
+@pytest.mark.asyncio
 async def test_template_previews_use_the_stores_own_products_without_claim_photos(se_db, cdn):
     from db.social_engine import photos as photo_store
     from services.social_engine.creatives.render import render_preview, store_preview_products

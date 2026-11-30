@@ -6,6 +6,7 @@
                       Postiz design editor templates), rotated by file-name search.
 * `ai_video`        — a Postiz AI video built from the product photos
                       ("seedance") or slides + ElevenLabs voice; polled until ready.
+                      Grok makes it when Postiz cannot (see `fallback_video`).
 * `tiktok_music`    — a track from TikTok's commercial library via Postiz.
 
 Every source falls back cleanly: when credits are used up, the environment
@@ -155,15 +156,63 @@ async def fallback_image(sctx: StoreContext, *, prompt: str, post_id: str) -> tu
     return path, f"image_model:{model_record.name}"
 
 
-async def record_api(sctx: StoreContext, name: str, started: float, post_id: str) -> None:
+async def record_api(sctx: StoreContext, name: str, started: float, post_id: str, *, service: str = "image_model",
+                     operation: str = "images.generate", error: str = "") -> None:
     try:
         await observability.record_api_call(
-            service="image_model", operation="images.generate", method="POST", url_path=f"registry/{name}",
-            status_code=200, ok=True, duration_ms=int((time.monotonic() - started) * 1000),
-            store_id=sctx.store_id, correlation_id=post_id,
+            service=service, operation=operation, method="POST", url_path=f"registry/{name}",
+            status_code=None if error else 200, ok=not error, error=error[:500],
+            duration_ms=int((time.monotonic() - started) * 1000), store_id=sctx.store_id, correlation_id=post_id,
         )
     except Exception:
-        logger.debug("Could not ledger the backup image call", exc_info=True)
+        logger.debug("Could not ledger the backup model call", exc_info=True)
+
+
+_BACKUP_VIDEO = ("video_model", "videos.generate")   # how backup videos are named in the API call ledger
+
+
+async def fallback_video(sctx: StoreContext, *, prompt: str, image_url: str, post_id: str) -> tuple[str, int, str]:
+    """Make the video with Grok on the store's xAI key (Models page). Returns (path, bytes, sha256)."""
+    import asyncio
+    import tempfile
+    from pathlib import Path
+
+    from services.landing_pages.product_prompts.config import Settings
+    from services.landing_pages.product_prompts.utils import build_session
+    from services.landing_pages.video_service import LandingPageVideoService, configure_store_grok
+
+    from ..creatives.storage import save_media_bytes
+    from ..errors import ConfigurationError, ExternalServiceError, RateLimited
+
+    postiz = sctx.settings.postiz
+    budget = postiz.video_fallback_monthly_budget
+    if budget <= 0:
+        raise ConfigurationError("the backup video model is off (its monthly budget is 0)")
+    if not image_url:
+        raise ConfigurationError("the product has no photo for the backup video model to work from")
+    service, operation = _BACKUP_VIDEO
+    used = await observability.count_api_calls(   # failed ones count too: xAI may still have charged
+        service=service, operation=operation, store_id=sctx.store_id, since=int(time.time()) - 30 * 86400,
+        reached_server_only=False)
+    if used >= budget:
+        raise RateLimited(f"the backup video budget is used ({budget} in 30 days)", retry_at=int(time.time()) + 86400)
+    grok = Settings.load()
+    if not await configure_store_grok(grok, sctx.store_id):
+        raise ConfigurationError("this store has no xAI (Grok) model with a key on the Models page")
+    renderer = LandingPageVideoService(grok, build_session(grok.user_agent, grok.max_retries))
+    started = time.monotonic()
+    with tempfile.TemporaryDirectory() as folder:
+        output = Path(folder) / "video.mp4"
+        try:
+            await asyncio.to_thread(renderer.render, prompt, image_url, postiz.video_fallback_seconds, output)
+        except Exception as exc:
+            await record_api(sctx, grok.grok_video_model, started, post_id, service=service, operation=operation,
+                             error=f"{type(exc).__name__}: {exc}")
+            raise ExternalServiceError(service, f"Grok: {exc}", retryable=False) from exc
+        stored = save_media_bytes(sctx.store_id, post_id, "story", 0, "mp4", output.read_bytes())
+    await record_api(sctx, grok.grok_video_model, started, post_id, service=service, operation=operation)
+    await record(sctx.store_id, "post", post_id, "AI video made with the backup video model (Grok)", stage="generate")
+    return stored.path, stored.bytes, stored.sha256
 
 
 async def postiz_design(sctx: StoreContext, *, post: dict, search: str, notes: SourceNotes) -> dict | None:
@@ -196,6 +245,7 @@ async def postiz_design(sctx: StoreContext, *, post: dict, search: str, notes: S
 async def ai_video(sctx: StoreContext, *, post: dict, products: list[dict], notes: SourceNotes) -> dict | None:
     """Start or poll a Postiz AI video. Raises Deferred while Postiz is rendering.
 
+    When Postiz cannot deliver (allowance used up, or it failed) the backup video model makes it instead.
     Returns an asset dict when ready, or None when the caller should fall back
     to our own ffmpeg product video.
     """
@@ -207,17 +257,19 @@ async def ai_video(sctx: StoreContext, *, post: dict, products: list[dict], note
     if not live_publishing_enabled():
         notes.warnings.append("Postiz AI video is only generated on the live system; used a template video.")
         return None
+    if state.get("backup"):   # already made (and paid for) by the backup model on an earlier attempt
+        notes.used.append("video_model:grok")
+        return await _video_asset(*state["backup"], "video/mp4", source="video_model:grok")
+    photos = [img.get("url") for product in products[:1] for img in product.get("images") or [] if img.get("url")]
+    title = products[0]["title"] if products else post.get("title", "")
+    prompt = (f"Short premium vertical product video for {title}. "
+              f"{post.get('angle') or 'Calm, natural-light wellness mood'}. Slow elegant camera movement, "
+              "the product must look exactly like the reference images, no text overlays, no people's faces.")
+    problem = ""    # why Postiz did not deliver, when the backup model may step in
     tools = get_creative_tools(sctx, correlation_id=post["id"])
     try:
         if not state.get("job_id") and not state.get("url"):
-            images: list[dict] = []
-            for product in products[:1]:
-                for url in [img.get("url") for img in product.get("images") or [] if img.get("url")][:3]:
-                    images.append(await tools.upload_from_url(url))
-            title = products[0]["title"] if products else post.get("title", "")
-            prompt = (f"Short premium vertical product video for {title}. "
-                      f"{post.get('angle') or 'Calm, natural-light wellness mood'}. Slow elegant camera movement, "
-                      "the product must look exactly like the reference images, no text overlays, no people's faces.")
+            images = [await tools.upload_from_url(url) for url in photos[:3]]
             generator = "seedance" if images else "image-text-slides"
             started = await tools.start_video(generator=generator, prompt=prompt, orientation="vertical",
                                               images=images or None, voice=sctx.settings.postiz.video_voice_id)
@@ -229,26 +281,46 @@ async def ai_video(sctx: StoreContext, *, post: dict, products: list[dict], note
         if not state.get("url"):
             status = await tools.video_status(state["job_id"])
             if status.status == "failed":
-                notes.warnings.append(f"Postiz AI video failed: {status.error or 'no reason given'}; used a template video.")
-                return None
-            if status.status != "ready":
-                if time.time() - int(state.get("started_at") or 0) > _VIDEO_TIMEOUT_SECONDS:
-                    notes.warnings.append("Postiz AI video took too long; used a template video.")
-                    return None
-                raise Deferred("Waiting for Postiz to finish the AI video.", run_at=int(time.time()) + _VIDEO_POLL_SECONDS)
-            state.update(url=status.url, external_id=status.external_id)
-            options["ai_video"] = state
-            await post_store.update_post(sctx.store_id, post["id"], options=options)
+                problem = f"Postiz AI video failed: {status.error or 'no reason given'}"
+            elif status.status != "ready":
+                if time.time() - int(state.get("started_at") or 0) <= _VIDEO_TIMEOUT_SECONDS:
+                    raise Deferred("Waiting for Postiz to finish the AI video.", run_at=int(time.time()) + _VIDEO_POLL_SECONDS)
+                problem = "Postiz AI video took too long"
+            else:
+                state.update(url=status.url, external_id=status.external_id)
+                options["ai_video"] = state
+                await post_store.update_post(sctx.store_id, post["id"], options=options)
     except Deferred:
         raise
     except SocialEngineError as exc:
-        notes.warnings.append(f"Postiz AI video unavailable: {exc.message}; used a template video.")
-        return None
+        if not fallback_applies(exc):
+            notes.warnings.append(f"Postiz AI video unavailable: {exc.message}; used a template video.")
+            return None
+        problem = f"Postiz AI video unavailable: {exc.message}"
     finally:
         await tools.aclose()
 
+    if problem:
+        try:
+            made = await fallback_video(sctx, prompt=prompt, image_url=photos[0] if photos else "", post_id=post["id"])
+        except SocialEngineError as exc:
+            notes.warnings.append(f"{problem}; backup video model not used: {exc.message}; used a template video.")
+            return None
+        options["ai_video"] = {**state, "backup": list(made)}
+        await post_store.update_post(sctx.store_id, post["id"], options=options)
+        notes.warnings.append(f"{problem}; the backup video model (Grok) made the video instead.")
+        notes.used.append("video_model:grok")
+        return await _video_asset(*made, "video/mp4", source="video_model:grok")
+
     path, size, sha, mime = await _download(sctx, state["url"], post_id=post["id"], fmt="story", position=0,
                                             default_ext=".mp4")
+    notes.used.append("postiz_ai_video")
+    return await _video_asset(path, size, sha, mime or "video/mp4", source=f"postiz:{state.get('generator', 'ai_video')}",
+                              external_id=state.get("external_id", ""), external_path=state["url"])
+
+
+async def _video_asset(path: str, size: int, sha: str, mime: str, *, source: str, external_id: str = "",
+                       external_path: str = "") -> dict:
     width = height = duration_ms = 0
     try:
         from ..creatives.video import probe_video
@@ -257,12 +329,10 @@ async def ai_video(sctx: StoreContext, *, post: dict, products: list[dict], note
         width, height = int(info.get("width") or 0), int(info.get("height") or 0)
         duration_ms = int(float(info.get("duration") or 0) * 1000)
     except Exception:  # probing is informational
-        logger.debug("Could not probe Postiz video", exc_info=True)
-    notes.used.append("postiz_ai_video")
-    return {"path": path, "bytes": size, "sha256": sha, "mime": mime or "video/mp4", "kind": "video",
-            "format": "story", "width": width, "height": height, "duration_ms": duration_ms,
-            "external_id": state.get("external_id", ""), "external_path": state["url"],
-            "source": f"postiz:{state.get('generator', 'ai_video')}"}
+        logger.debug("Could not probe the AI video", exc_info=True)
+    return {"path": path, "bytes": size, "sha256": sha, "mime": mime, "kind": "video", "format": "story",
+            "width": width, "height": height, "duration_ms": duration_ms, "external_id": external_id,
+            "external_path": external_path, "source": source}
 
 
 async def tiktok_music(sctx: StoreContext, channel_id: str, *, correlation_id: str = "") -> dict | None:

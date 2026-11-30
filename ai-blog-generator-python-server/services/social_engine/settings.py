@@ -202,9 +202,9 @@ class PostizSettings(_Model):
     tag_posts: bool = True
     upload_adjust_video: bool = True
     customer_id: str = ""
-    # Postiz Team plan: 100 AI images + 10 AI videos per month. Postiz's own RSS
-    # auto-posting ("generate picture") draws on the same image allowance, so the
-    # engine's share is set per store (see docs/social-engine/postiz-maximise.md).
+    # The Postiz plan allows 100 AI images and 30 AI videos a month (the owner's figure, 30 Nov 2026); each
+    # brand's share is set here. Postiz's own RSS auto-posting ("generate picture") draws on the same image
+    # allowance (see docs/social-engine/postiz-maximise.md).
     ai_video_monthly_budget: int = Field(10, ge=0, le=100)
     ai_image_monthly_budget: int = Field(100, ge=0, le=500)  # the Team plan's 100 AI images a month
     mcp_url: str = "https://mcp.postiz.com/mcp"
@@ -212,6 +212,10 @@ class PostizSettings(_Model):
     # Models-page image model (e.g. Grok) used when Postiz image credits are
     # used up or Postiz fails, so running out of credits never stops a post.
     image_fallback_model_id: str = ""
+    # Grok makes the video when the Postiz video allowance is used up or Postiz fails, so an AI video post stays
+    # an AI video. Each one is paid for on the store's xAI key (Models page): this many a month, 0 = off.
+    video_fallback_monthly_budget: int = Field(0, ge=0, le=100)
+    video_fallback_seconds: int = Field(8, ge=6, le=12)
     ai_backgrounds_for_promotions: bool = True  # Postiz AI scene behind the real product on promo posts
     trending_tiktok_music: bool = True          # pick music via Postiz's TikTok musicSearch tool for videos
     webhook_token: str = ""

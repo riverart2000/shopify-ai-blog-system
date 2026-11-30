@@ -11,7 +11,6 @@ from pydantic import BaseModel
 from starlette.concurrency import run_in_threadpool
 
 import db
-from providers import ModelRecord
 from routes.api import _verify_backend_api_key
 
 # Note: We're going to import from services.landing_pages
@@ -19,7 +18,9 @@ from services.landing_pages.product_prompts.config import Settings
 from services.landing_pages.social_publisher.pipeline import SocialPublisher
 from services.landing_pages.social_publisher.landing_page import LandingPagePublisher
 from services.landing_pages.social_publisher.rss_feed import read_product_section
-from services.landing_pages.video_service import LandingPageVideoService
+from services.landing_pages.video_service import (
+    LandingPageVideoService, apply_store_grok_model as _apply_store_grok_model, configure_store_grok,
+)
 from services.landing_pages.product_prompts.utils import build_session, slugify
 from services.landing_page_jobs import create_job, get_job, run_job
 from services.xai_billing_service import check_xai_credit
@@ -127,45 +128,12 @@ def _find_social_image(social_dir: Path, handle: str, concept: str) -> Optional[
     return None
 
 
-def _apply_store_grok_model(settings: Settings, row: dict) -> bool:
-    """Apply a store's existing xAI text-model record to landing pages."""
-    model = ModelRecord.from_dict(row)
-    api_key = model.resolved_api_key
-    if not api_key:
-        return False
-
-    endpoint = (model.endpoint or "https://api.x.ai").rstrip("/")
-    for suffix in ("/v1/chat/completions", "/chat/completions"):
-        if endpoint.endswith(suffix):
-            endpoint = endpoint[: -len(suffix)]
-            break
-    if endpoint == "https://api.x.ai":
-        endpoint += "/v1"
-
-    settings.grok_api_key = api_key
-    settings.grok_base_url = endpoint
-    configured_name = (model.model_name or "").strip()
-    # A store model left on "latest" uses the landing-page model (Settings.grok_model, the one place it is named).
-    default = Settings.grok_model
-    settings.grok_model = default if configured_name in ("", "grok-latest", f"{default}-latest") else configured_name
-    timeout = model.extra.get("timeout")
-    if timeout:
-        settings.grok_timeout = int(timeout)
-    return True
-
-
 async def _configure_store_grok(settings: Settings, shop: str) -> bool:
     """Reuse the Grok credentials already configured in the main blog system."""
     store = await db.get_store_by_domain(shop)
     if not store:
         return False
-    rows = await db.get_active_text_models(store["id"])
-    for row in rows:
-        model_name = str(row.get("model_name") or "").lower()
-        endpoint = str(row.get("endpoint") or "").lower()
-        if "grok" in model_name or "api.x.ai" in endpoint:
-            return _apply_store_grok_model(settings, row)
-    return False
+    return await configure_store_grok(settings, store["id"])
 
 
 def _configure_store_shopify(settings: Settings, store: dict) -> None:

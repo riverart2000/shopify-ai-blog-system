@@ -49,7 +49,7 @@ class SmartQConfig(BaseModel):
     order: Literal["latest", "latest_then_random", "random", "least_posted", "on_sale_first", "ai"] = "ai"
     posts_per_day: dict[str, int] = Field(default_factory=lambda: {"single_product": 1, "product_video": 1})
     # Content that should not run every day — e.g. {"ai_video": 2} uses two Postiz
-    # video credits a week (Mon + Thu), well inside the plan's 10 a month.
+    # video credits a week (Mon + Fri), well inside the brand's monthly video budget.
     posts_per_week: dict[str, int] = Field(default_factory=dict)
     template_keys: dict[str, list[str]] = Field(default_factory=dict)
     max_products_per_post: int = Field(4, ge=2, le=4)

@@ -10,6 +10,11 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
+import db
+from providers import ModelRecord
+
+from .product_prompts.config import Settings
+
 
 SCRIPT_SYSTEM_PROMPT = """You are a senior direct-response video creative director.
 Create an accurate, authentic UGC short-form marketing video plan from the supplied
@@ -233,28 +238,35 @@ class LandingPageVideoService:
         return f"data:{mime_type};base64,{encoded}"
 
     def generate_video(self, script: dict, image_path: Path, output_path: Path) -> dict:
-        if not self.settings.grok_api_key:
-            raise RuntimeError(
-                "No xAI API key is configured for this store, so Grok cannot generate the video."
-            )
         if not image_path.exists():
             raise RuntimeError(f"The source creative image is missing: {image_path.name}")
 
         duration = int(script.get("duration_seconds") or 0)
-        if not 6 <= duration <= 12:
-            raise RuntimeError("Video duration must be between 6 and 12 seconds.")
         base_prompt = str(script.get("video_prompt") or "").strip()
         if not base_prompt:
             raise RuntimeError("The video script has no generation prompt.")
+        if not 6 <= duration <= 12:
+            raise RuntimeError("Video duration must be between 6 and 12 seconds.")
         spoken_script = self._validate_spoken_script(
             script.get("spoken_script"), duration
         )
         prompt = self._ugc_video_prompt(base_prompt, spoken_script, duration)
+        return self.render(prompt, self._image_data_uri(image_path), duration, output_path)
+
+    def render(self, prompt: str, image_url: str, duration: int, output_path: Path) -> dict:
+        """Image-to-video with Grok: a vertical 480p clip of `duration` seconds saved to `output_path`.
+        `image_url` is a web address or a data URI."""
+        if not self.settings.grok_api_key:
+            raise RuntimeError(
+                "No xAI API key is configured for this store, so Grok cannot generate the video."
+            )
+        if not 6 <= duration <= 12:
+            raise RuntimeError("Video duration must be between 6 and 12 seconds.")
 
         payload = {
             "model": self.settings.grok_video_model,
             "prompt": prompt,
-            "image": {"url": self._image_data_uri(image_path)},
+            "image": {"url": image_url},
             "duration": duration,
             "aspect_ratio": "9:16",
             "resolution": "480p",
@@ -321,3 +333,40 @@ class LandingPageVideoService:
             "video_file": output_path.name,
             "video_version": output_path.stat().st_mtime_ns,
         }
+
+
+def apply_store_grok_model(settings: Settings, row: dict) -> bool:
+    """Apply a store's existing xAI text-model record to landing pages."""
+    model = ModelRecord.from_dict(row)
+    api_key = model.resolved_api_key
+    if not api_key:
+        return False
+
+    endpoint = (model.endpoint or "https://api.x.ai").rstrip("/")
+    for suffix in ("/v1/chat/completions", "/chat/completions"):
+        if endpoint.endswith(suffix):
+            endpoint = endpoint[: -len(suffix)]
+            break
+    if endpoint == "https://api.x.ai":
+        endpoint += "/v1"
+
+    settings.grok_api_key = api_key
+    settings.grok_base_url = endpoint
+    configured_name = (model.model_name or "").strip()
+    # A store model left on "latest" uses the landing-page model (Settings.grok_model, the one place it is named).
+    default = Settings.grok_model
+    settings.grok_model = default if configured_name in ("", "grok-latest", f"{default}-latest") else configured_name
+    timeout = model.extra.get("timeout")
+    if timeout:
+        settings.grok_timeout = int(timeout)
+    return True
+
+
+async def configure_store_grok(settings: Settings, store_id: str) -> bool:
+    """Point `settings` at the xAI model this store already has on the Models page. False when it has none."""
+    for row in await db.get_active_text_models(store_id):
+        model_name = str(row.get("model_name") or "").lower()
+        endpoint = str(row.get("endpoint") or "").lower()
+        if "grok" in model_name or "api.x.ai" in endpoint:
+            return apply_store_grok_model(settings, row)
+    return False
