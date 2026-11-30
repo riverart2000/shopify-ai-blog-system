@@ -68,6 +68,7 @@ async def performance_report(store_id: str, *, days: int = 30) -> dict[str, Any]
 async def ad_candidates(store_id: str) -> dict[str, Any]:
     """The most-watched recent videos, each with what a paid ad needs: the file, the text and a link whose
     visits and sales Shopify reports under the ad medium and this post's id."""
+    from ..ai.text import plain_from_markup
     from ..models import VIDEO_CONTENT_TYPES
     from ..settings import load_settings
     from ..utm import tracked_url
@@ -80,15 +81,18 @@ async def ad_candidates(store_id: str) -> dict[str, Any]:
     )
     paid = settings.utm.model_copy(update={"medium": ads.utm_medium})
     candidates: list[dict[str, Any]] = []
+    advertised: set[str] = set()   # one video per product page: the most-watched one
     for row in rows:
         post = await post_store.get_post(store_id, row["post_id"])
         video = next((m for m in post["media"] if m["kind"] == "video"), None) if post else None
-        if not video or not post.get("link_url"):
+        page = post["link_url"].split("?")[0] if post else ""
+        if not video or not page or page in advertised:
             continue
+        advertised.add(page)
         published = next((t for t in post["targets"] if t["provider"] == ads.network and t.get("release_url")), {})
         candidates.append({
             "post_id": post["id"], "title": post["title"], "watched": int(row["watched"]),
-            "video_asset_id": video["id"], "text": post["base_caption"], "post_url": published.get("release_url", ""),
+            "video_asset_id": video["id"], "text": plain_from_markup(post["base_caption"]), "post_url": published.get("release_url", ""),
             "link": tracked_url(post["link_url"], provider=ads.network, campaign=ads.utm_campaign,
                                 content=post["id"], settings=paid),
         })

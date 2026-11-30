@@ -166,10 +166,12 @@ def test_paths_and_points():
     assert sr.points({"purchases": 1, "orders": 1}) == sr.points({"orders": 1})   # one sale is not counted twice
 
 
-async def _video(store_id: str, key: str, views: dict[str, int], *, content_type="product_video", link=True) -> str:
+async def _video(store_id: str, key: str, views: dict[str, int], *, content_type="product_video", link=True,
+                 product="", rule_type="smartq") -> str:
     post_id, _ = await post_store.create_post(store_id, {
-        "content_type": content_type, "title": key, "dedupe_key": key, "base_caption": f"About {key}",
-        "link_url": f"https://bioluxelab.com/products/{key}?utm_medium=autopilot" if link else ""})
+        "content_type": content_type, "title": key, "dedupe_key": key, "base_caption": f"<p>About {key}</p>",
+        "rule_type": rule_type,
+        "link_url": f"https://bioluxelab.com/products/{product or key}?utm_medium=autopilot" if link else ""})
     await post_store.add_asset(store_id, {"post_id": post_id, "kind": "video", "format": "story", "path": f"{key}.mp4"})
     await post_store.replace_targets(store_id, post_id, [
         {"channel_id": f"ch_{provider}", "provider": provider} for provider in views])
@@ -189,6 +191,8 @@ async def test_ad_candidates_are_the_most_watched_videos_with_a_paid_link(se_db)
     await _video(se_db, "unwatched", {"facebook": 0})
     await _video(se_db, "founder", {"facebook": 900}, link=False)             # nothing to send people to
     await _video(se_db, "picture", {"facebook": 900}, content_type="collage")  # not a video
+    await _video(se_db, "mat again", {"facebook": 100}, product="mat")         # the mat already has a better one
+    await _video(se_db, "sale", {"facebook": 900}, rule_type="promotion")      # its code will have run out
 
     result = await ad_candidates(se_db)
     assert [c["post_id"] for c in result["candidates"]] == [winner, quiet] and result["size"] == 3

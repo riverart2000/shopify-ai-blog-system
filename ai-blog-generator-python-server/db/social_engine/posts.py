@@ -573,7 +573,8 @@ async def top_posts(store_id: str, *, since: int | None = None, limit: int = 20)
 
 async def most_watched_posts(store_id: str, *, content_types: Iterable[str], since: int, limit: int) -> list[dict]:
     """Posts of these types published since `since`, most-watched first. A network that reports no views
-    (X) counts by its impressions. Posts nobody watched are left out."""
+    (X) counts by its impressions. Posts nobody watched are left out, and so are promotion posts: their
+    offer ends."""
     types = sorted(str(t) for t in content_types)
     async with connect() as conn:
         async with conn.execute(
@@ -582,6 +583,7 @@ async def most_watched_posts(store_id: str, *, content_types: Iterable[str], sin
                   FROM latest JOIN social_post_targets t ON t.id = latest.target_id
                   JOIN social_planned_posts p ON p.id = latest.post_id
                   WHERE p.store_id=? AND p.content_type IN ({', '.join('?' * len(types))}) AND t.published_at >= ?
+                    AND p.rule_type != 'promotion'
                   GROUP BY p.id HAVING watched > 0 ORDER BY watched DESC, p.id LIMIT ?""",
             (store_id, store_id, *types, since, limit),
         ) as cur:
