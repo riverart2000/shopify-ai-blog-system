@@ -342,6 +342,8 @@ async def generate_post(store_id: str, post_id: str, *, force: bool = False) -> 
         **texts,
         "headline": texts.get("headline") or captions.headline,
         "subheadline": texts.get("subheadline") or captions.subheadline,
+        # A video opens on its hook; without one the intro slide falls back to the product title.
+        "intro_title": texts.get("intro_title") or captions.hook,
         "cta": texts.get("cta") or captions.cta or settings.brand.cta_text,
         "store_name": settings.brand.business_name,
         "website": sctx.storefront_url.replace("https://", "").replace("http://", ""),
