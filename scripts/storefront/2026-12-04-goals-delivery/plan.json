@@ -1,0 +1,151 @@
+{
+  "store_id": "store_1",
+  "api_version": "2025-10",
+  "snapshot_dir": "themes/live-snapshots/2026-12-04",
+
+  "goals": {
+    "sleep-recovery": {"title": "Sleep & recovery", "description": "Build a calmer evening and recovery routine."},
+    "stress-relief-relaxation": {"title": "Stress relief & relaxation", "description": "Create more calm and decompression in your day."},
+    "comfort-posture-mobility": {"title": "Comfort, posture & mobility", "description": "Support easier movement and post-activity comfort."},
+    "strength-home-fitness": {"title": "Strength & home fitness", "description": "Build a practical routine for movement and strength."},
+    "beauty-self-care": {"title": "Beauty & self-care", "description": "Create a simple, consistent personal-care ritual."},
+    "meditation-mindfulness": {"title": "Meditation & mindfulness", "description": "Make a mindful practice easier to begin and maintain."}
+  },
+  "goal_tag_prefix": "goal-",
+  "goals_by_product_type": {
+    "Acupressure Mat": ["sleep-recovery", "stress-relief-relaxation", "comfort-posture-mobility"],
+    "Affirmation Cards": ["stress-relief-relaxation", "meditation-mindfulness"],
+    "Balance Training": ["strength-home-fitness"],
+    "Beaded Bracelet": ["meditation-mindfulness"],
+    "Blue Light Glasses": ["sleep-recovery"],
+    "Bracelet": ["meditation-mindfulness"],
+    "Breathwork Light": ["sleep-recovery", "stress-relief-relaxation", "meditation-mindfulness"],
+    "Canvas Print": ["meditation-mindfulness"],
+    "Canvas Wall Art": ["meditation-mindfulness"],
+    "Decorative Figurine": ["meditation-mindfulness"],
+    "EMS Muscle Stimulators": ["strength-home-fitness"],
+    "Executive Toy": ["stress-relief-relaxation"],
+    "Eye Massager": ["sleep-recovery", "stress-relief-relaxation"],
+    "Facial Mask": ["beauty-self-care"],
+    "Facial Tool": ["beauty-self-care"],
+    "Fascia Tool": ["comfort-posture-mobility"],
+    "Foam Roller": ["comfort-posture-mobility", "strength-home-fitness"],
+    "Foot Comfort": ["comfort-posture-mobility"],
+    "Foot Massager": ["stress-relief-relaxation", "comfort-posture-mobility"],
+    "Grounding Mat": ["sleep-recovery", "meditation-mindfulness"],
+    "Humidifier": ["sleep-recovery", "stress-relief-relaxation"],
+    "Massage Ball": ["comfort-posture-mobility"],
+    "Massage Gun": ["comfort-posture-mobility"],
+    "Meditation Cards": ["stress-relief-relaxation", "meditation-mindfulness"],
+    "Oral Care Light": ["beauty-self-care"],
+    "Pendant Necklace": ["meditation-mindfulness"],
+    "Pilates Bar": ["strength-home-fitness"],
+    "Pilates Ring": ["strength-home-fitness"],
+    "Pinhole Glasses": ["stress-relief-relaxation"],
+    "Resistance Bands": ["strength-home-fitness"],
+    "Resistance Trainer": ["strength-home-fitness"],
+    "Resistance Training Accessories": ["strength-home-fitness"],
+    "Singing Bowl": ["stress-relief-relaxation", "meditation-mindfulness"],
+    "Singing Bowl Set": ["stress-relief-relaxation", "meditation-mindfulness"],
+    "Sleep Headphones": ["sleep-recovery"],
+    "Sleep Mask": ["sleep-recovery"],
+    "Sonic Toothbrush": ["beauty-self-care"],
+    "Strength Training": ["strength-home-fitness"],
+    "Stretch Band": ["comfort-posture-mobility", "strength-home-fitness"],
+    "Wall Tapestry": ["meditation-mindfulness"],
+    "Whistle Pendant": ["meditation-mindfulness"],
+    "Wide Toe Footwear": ["comfort-posture-mobility"],
+    "Wood Sculpture": ["meditation-mindfulness"],
+    "Yoga Block": ["strength-home-fitness", "meditation-mindfulness"],
+    "Yoga Blocks": ["strength-home-fitness", "meditation-mindfulness"],
+    "Yoga Mat": ["strength-home-fitness", "meditation-mindfulness"],
+    "Yoga Wheel": ["comfort-posture-mobility", "strength-home-fitness"],
+    "anti-snoring": ["sleep-recovery"],
+    "back support": ["comfort-posture-mobility"],
+    "hairstyling": ["beauty-self-care"],
+    "head massager": ["stress-relief-relaxation", "beauty-self-care"],
+    "knee support": ["comfort-posture-mobility"],
+    "portable bath": ["stress-relief-relaxation", "beauty-self-care"],
+    "reaction training": ["strength-home-fitness"],
+    "shoe accessories": ["comfort-posture-mobility"],
+    "skipping rope": ["strength-home-fitness"],
+    "sleep aids": ["sleep-recovery"],
+    "support": ["comfort-posture-mobility"]
+  },
+  "goals_by_handle": {
+    "evening-wind-down-kit": ["sleep-recovery", "stress-relief-relaxation", "meditation-mindfulness"],
+    "pilates-at-home-starter-kit": ["strength-home-fitness"],
+    "post-run-recovery-kit": ["comfort-posture-mobility", "sleep-recovery"]
+  },
+  "no_goal_product_types": ["Consultation", "Event Ticket", "portable kettle", "storage"],
+
+  "top_picks": {
+    "handle": "top-rated-picks",
+    "title": "Top-rated picks",
+    "description": "Our highest-rated products, chosen from customer reviews.",
+    "heading_html": "<h2>Top-rated picks</h2>",
+    "homepage_section": "featured_products",
+    "place_after_section": "slideshow_XCTb9P",
+    "product_titles": [
+      "Deep Tissue Massage Gun",
+      "Premium EVA Yoga Mat 4mm",
+      "Ergonomic Pilates Resistance Ring",
+      "Resistance Bands with Handles, Four Levels",
+      "Sculpted Contour Sleep Mask",
+      "Seven Chakra Beaded Bracelet",
+      "Four-Corner Fascia Massage Ball",
+      "Chakra Meditation Wall Tapestry"
+    ]
+  },
+
+  "menu": {
+    "handle": "main-menu",
+    "items": [
+      {"title": "Shop by product", "url": "/collections/all", "items": [
+        {"title": "Yoga", "collection": "yoga-practice"},
+        {"title": "Home fitness", "collection": "home-fitness"},
+        {"title": "Meditation", "collection": "meditation-essentials"},
+        {"title": "Sound healing", "collection": "sound-healing"},
+        {"title": "Aromatherapy & relaxation", "collection": "aromatherapy-relaxation"},
+        {"title": "Beauty", "collection": "beauty-anti-ageing"},
+        {"title": "Health care", "collection": "health-care"},
+        {"title": "Mindful decor", "collection": "mindful-decor"},
+        {"title": "All products", "url": "/collections/all"}
+      ]},
+      {"title": "Shop by goal", "url": "/collections/all", "items": [
+        {"title": "Sleep & recovery", "collection": "sleep-recovery"},
+        {"title": "Stress relief & relaxation", "collection": "stress-relief-relaxation"},
+        {"title": "Comfort, posture & mobility", "collection": "comfort-posture-mobility"},
+        {"title": "Strength & home fitness", "collection": "strength-home-fitness"},
+        {"title": "Beauty & self-care", "collection": "beauty-self-care"},
+        {"title": "Meditation & mindfulness", "collection": "meditation-mindfulness"}
+      ]},
+      {"title": "Kits", "collection": "hero-kits"},
+      {"title": "Gifts", "collection": "gift-ideas"},
+      {"title": "Guides", "keep": "The Ultimate Health Resource", "items": [
+        {"title": "Stress & mindfulness", "keep": "Stress, Mindfulness & Mental Wellness Hub"},
+        {"title": "Sleep & recovery", "keep": "Sleep & Recovery Hub"},
+        {"title": "Pain relief & posture", "keep": "Pain Relief & Posture Fix Hub"},
+        {"title": "Home fitness & mobility", "keep": "Home Fitness & Mobility Hub"},
+        {"title": "Inside the products", "keep": "Inside the Products"},
+        {"title": "All articles", "keep": "Blog Hub"}
+      ]},
+      {"title": "About", "keep": "About", "items": [
+        {"title": "People & Resources I Recommend", "keep": "People & Resources I Recommend"}
+      ]},
+      {"title": "Events", "keep": "Events"}
+    ]
+  },
+
+  "delivery": {
+    "quotes_file": "supplier-quotes-uk-2026-12-04.json",
+    "dispatch_days": [1, 3],
+    "metafield_namespace": "custom",
+    "metafield_min": "delivery_days_min",
+    "metafield_max": "delivery_days_max",
+    "kit_components_metafield": "kit_components",
+    "liquid_file": "delivery-estimate.liquid",
+    "block_id": "delivery_estimate",
+    "product_templates": ["templates/product.json", "templates/product.kit-evening.json", "templates/product.kit-pilates.json", "templates/product.kit-recovery.json"]
+  }
+}

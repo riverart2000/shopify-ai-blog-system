@@ -1,0 +1,34 @@
+{%- liquid
+  assign dmin = product.metafields.custom.delivery_days_min.value
+  assign dmax = product.metafields.custom.delivery_days_max.value
+-%}
+{%- if dmin and dmax and localization.country.iso_code == 'GB' -%}
+  {%- comment -%} data-christmas-buffer: extra days allowed for the Christmas post when working out the last order date. {%- endcomment -%}
+  <blx-delivery data-min="{{ dmin }}" data-max="{{ dmax }}" data-christmas-buffer="2" style="display:block;margin-block:0.5rem;font-size:0.9rem;line-height:1.5">
+    <strong>Free UK delivery</strong> in {{ dmin }}–{{ dmax }} days.
+  </blx-delivery>
+  <script>
+    if (!customElements.get('blx-delivery')) {
+      customElements.define('blx-delivery', class extends HTMLElement {
+        connectedCallback() {
+          const min = Number(this.dataset.min), max = Number(this.dataset.max);
+          if (!(min > 0 && max >= min)) return;
+          const day = 86400000, now = new Date();
+          const fmt = (d) => d.toLocaleDateString('en-GB', { weekday: 'short', day: 'numeric', month: 'short' });
+          const lines = ['<strong>Free UK delivery</strong>: order today, estimated arrival ' +
+            fmt(new Date(now.getTime() + min * day)) + ' – ' + fmt(new Date(now.getTime() + max * day)) + '.'];
+          const buffer = Number(this.dataset.christmasBuffer);
+          if (buffer >= 0) {
+            const eve = new Date(now.getFullYear(), 11, 24, 23, 59);
+            const lastOrder = new Date(eve.getTime() - (max + buffer) * day);
+            if (now.getMonth() >= 10 && now <= lastOrder) {
+              const today = now.toDateString() === lastOrder.toDateString();
+              lines.push('Order ' + (today ? 'today' : 'by ' + fmt(lastOrder)) + ' for Christmas delivery.');
+            }
+          }
+          this.innerHTML = lines.join('<br>');
+        }
+      });
+    }
+  </script>
+{%- endif -%}

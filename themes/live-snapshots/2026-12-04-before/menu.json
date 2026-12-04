@@ -1,0 +1,195 @@
+{
+ "id": "gid://shopify/Menu/337939824985",
+ "handle": "main-menu",
+ "title": "Main menu",
+ "items": [
+  {
+   "id": "gid://shopify/MenuItem/852520567129",
+   "title": "Home",
+   "type": "HTTP",
+   "url": "/",
+   "resourceId": null,
+   "items": []
+  },
+  {
+   "id": "gid://shopify/MenuItem/852520599897",
+   "title": "Our Fabulous Products",
+   "type": "HTTP",
+   "url": "/collections/all",
+   "resourceId": null,
+   "items": [
+    {
+     "id": "gid://shopify/MenuItem/854666608985",
+     "title": "Aromatherapy & Relaxation",
+     "type": "COLLECTION",
+     "url": "/collections/aromatherapy-relaxation",
+     "resourceId": "gid://shopify/Collection/697524355417",
+     "items": []
+    },
+    {
+     "id": "gid://shopify/MenuItem/854666871129",
+     "title": "Beauty & Anti-Ageing",
+     "type": "COLLECTION",
+     "url": "/collections/beauty-anti-ageing",
+     "resourceId": "gid://shopify/Collection/697524322649",
+     "items": []
+    },
+    {
+     "id": "gid://shopify/MenuItem/852520730969",
+     "title": "Gift Ideas",
+     "type": "COLLECTION",
+     "url": "/collections/gift-ideas",
+     "resourceId": "gid://shopify/Collection/697471730009",
+     "items": []
+    },
+    {
+     "id": "gid://shopify/MenuItem/854666838361",
+     "title": "Home Fitness",
+     "type": "COLLECTION",
+     "url": "/collections/home-fitness",
+     "resourceId": "gid://shopify/Collection/697524289881",
+     "items": []
+    },
+    {
+     "id": "gid://shopify/MenuItem/852520698201",
+     "title": "Sound Healing",
+     "type": "COLLECTION",
+     "url": "/collections/sound-healing",
+     "resourceId": "gid://shopify/Collection/697463570777",
+     "items": []
+    },
+    {
+     "id": "gid://shopify/MenuItem/852520665433",
+     "title": "Meditation",
+     "type": "COLLECTION",
+     "url": "/collections/meditation-essentials",
+     "resourceId": "gid://shopify/Collection/697463538009",
+     "items": []
+    },
+    {
+     "id": "gid://shopify/MenuItem/852520632665",
+     "title": "Yoga Practice",
+     "type": "COLLECTION",
+     "url": "/collections/yoga-practice",
+     "resourceId": "gid://shopify/Collection/697463505241",
+     "items": []
+    },
+    {
+     "id": "gid://shopify/MenuItem/871519945049",
+     "title": "Health Care",
+     "type": "COLLECTION",
+     "url": "/collections/health-care",
+     "resourceId": "gid://shopify/Collection/698512900441",
+     "items": []
+    },
+    {
+     "id": "gid://shopify/MenuItem/871521026393",
+     "title": "Health & Beauty",
+     "type": "COLLECTION",
+     "url": "/collections/health-beauty",
+     "resourceId": "gid://shopify/Collection/698512867673",
+     "items": []
+    }
+   ]
+  },
+  {
+   "id": "gid://shopify/MenuItem/930441101657",
+   "title": "Kits",
+   "type": "COLLECTION",
+   "url": "/collections/hero-kits",
+   "resourceId": "gid://shopify/Collection/721072193881",
+   "items": []
+  },
+  {
+   "id": "gid://shopify/MenuItem/854411641177",
+   "title": "The Ultimate Health Resource",
+   "type": "BLOG",
+   "url": "/blogs/the-ultimate-health-wellness-resource",
+   "resourceId": "gid://shopify/Blog/128478839129",
+   "items": [
+    {
+     "id": "gid://shopify/MenuItem/854787719513",
+     "title": "Stress, Mindfulness & Mental Wellness Hub",
+     "type": "BLOG",
+     "url": "/blogs/stress-mindfulness-mental-wellness-hub",
+     "resourceId": "gid://shopify/Blog/128520880473",
+     "items": []
+    },
+    {
+     "id": "gid://shopify/MenuItem/854787752281",
+     "title": "Sleep & Recovery Hub",
+     "type": "BLOG",
+     "url": "/blogs/sleep-recovery-hub",
+     "resourceId": "gid://shopify/Blog/128520782169",
+     "items": []
+    },
+    {
+     "id": "gid://shopify/MenuItem/854787785049",
+     "title": "Pain Relief & Posture Fix Hub",
+     "type": "BLOG",
+     "url": "/blogs/pain-relief-posture-fix-hub",
+     "resourceId": "gid://shopify/Blog/128520814937",
+     "items": []
+    },
+    {
+     "id": "gid://shopify/MenuItem/854787817817",
+     "title": "Home Fitness & Mobility Hub",
+     "type": "BLOG",
+     "url": "/blogs/home-fitness-mobility-hub",
+     "resourceId": "gid://shopify/Blog/128520847705",
+     "items": []
+    },
+    {
+     "id": "gid://shopify/MenuItem/855410180441",
+     "title": "Inside the Products",
+     "type": "BLOG",
+     "url": "/blogs/inside-the-products",
+     "resourceId": "gid://shopify/Blog/128595591513",
+     "items": []
+    },
+    {
+     "id": "gid://shopify/MenuItem/858551320921",
+     "title": "Blog Hub",
+     "type": "BLOG",
+     "url": "/blogs/blog-hub",
+     "resourceId": "gid://shopify/Blog/128960299353",
+     "items": []
+    }
+   ]
+  },
+  {
+   "id": "gid://shopify/MenuItem/852520796505",
+   "title": "About",
+   "type": "HTTP",
+   "url": "/pages/about-bio-luxe-lab",
+   "resourceId": null,
+   "items": [
+    {
+     "id": "gid://shopify/MenuItem/930729754969",
+     "title": "People & Resources I Recommend",
+     "type": "PAGE",
+     "url": "/pages/people-and-resources-i-recommend",
+     "resourceId": "gid://shopify/Page/727425974617",
+     "items": []
+    }
+   ]
+  },
+  {
+   "id": "gid://shopify/MenuItem/930669855065",
+   "title": "Events",
+   "type": "COLLECTION",
+   "url": "/collections/events",
+   "resourceId": "gid://shopify/Collection/724795064665",
+   "items": [
+    {
+     "id": "gid://shopify/MenuItem/934305169753",
+     "title": "Learn to Juggle",
+     "type": "PRODUCT",
+     "url": "/products/learn-to-juggle-online-workshop",
+     "resourceId": "gid://shopify/Product/16760289034585",
+     "items": []
+    }
+   ]
+  }
+ ]
+}

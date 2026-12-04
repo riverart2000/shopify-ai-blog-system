@@ -1,12 +1,17 @@
 # BioLuxeLab Shopify theme safety and rollback
 
-## Current protected themes
+## Current themes
 
-- Live original: `Heritage` — Shopify theme ID `198474465625`
-- Redesign preview: `BioLuxeLab Modern Botanical Preview` — Shopify theme ID `203311743321`
+- Live: whichever theme Shopify shows as published (role `MAIN`). Scripts look it up
+  instead of naming an ID; on 4 Dec 2026 it was `Updated copy of BioLuxeLab Modern
+  Botanical Pre...`, ID `209606738265`.
+- Original: `Heritage`, ID `198474465625`, unpublished and kept as the fallback.
 
-The redesign must remain unpublished until it has been reviewed and explicitly
-approved. The live Heritage theme is not modified by preview work.
+## Live snapshots
+
+`live-snapshots/<date>-before/` and `<date>-after/` hold the live theme files (and the
+main menu) as they were before and after each scripted change in `scripts/storefront/`.
+To undo a change, upload the `-before` files to the live theme again.
 
 ## Rollback options
 
