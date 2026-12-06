@@ -232,7 +232,7 @@ class PromotionRule(CampaignRule):
                 discount_text=config.discount_text, coupon_code=config.coupon_code, count=5,
             )
         except Exception as exc:
-            logger.warning("Promotion %s: Gemma promo texts unavailable: %s", rctx.campaign_id, exc)
+            logger.warning("Promotion %s: AI promo texts unavailable: %s", rctx.campaign_id, exc)
         texts = texts or list(theme.promo_texts) or [config.discount_text or config.title]
         rctx.state["promo_texts"] = texts
         return texts

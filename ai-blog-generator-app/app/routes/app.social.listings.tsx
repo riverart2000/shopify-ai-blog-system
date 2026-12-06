@@ -272,7 +272,7 @@ function ProfileCard({ data, busy, suggesting }: { data: ListingsResponse; busy:
             <Hidden values={{ intent: "suggest" }} />
             <button type="submit" className="sa-btn" disabled={busy}>{suggesting ? "Writing… (a minute or two)" : "Write the descriptions for me"}</button>
             <label className="sa-small"><input type="checkbox" name="overwrite" value="1" /> replace what is there</label>
-            <span className="sa-muted sa-small">Gemma drafts tagline, descriptions, founder bio, keywords and categories from the brand kit and the catalogue; every line is checked for claims.</span>
+            <span className="sa-muted sa-small">The AI drafts tagline, descriptions, founder bio, keywords and categories from the brand kit and the catalogue; every line is checked for claims.</span>
           </Form>
           <Form method="post" className="sa-stack">
             <Hidden values={{ intent: "save_profile" }} />

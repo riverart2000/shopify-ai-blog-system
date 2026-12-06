@@ -118,7 +118,7 @@ function BrandForm({ brand, hasLogo }: { brand: BrandKit; hasLogo: boolean }) {
         <Field label="Button text" help="Shown on images and used as the call to action."><input type="text" name="cta_text" defaultValue={brand.cta_text} maxLength={30} /></Field>
       </div>
       <div className="sa-grid-2">
-        <Field label="About your business" help="Gemma uses this to write captions that sound like you."><textarea name="description" rows={3} defaultValue={brand.description} /></Field>
+        <Field label="About your business" help="The AI uses this to write captions that sound like you."><textarea name="description" rows={3} defaultValue={brand.description} /></Field>
         <Field label="What you sell" help="e.g. “plant-based supplements for sleep and recovery”."><textarea name="what_you_sell" rows={3} defaultValue={brand.what_you_sell} /></Field>
       </div>
       <fieldset className="sa-fieldset">

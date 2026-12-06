@@ -323,7 +323,7 @@ export default function ActivityPage() {
                 </table>
               </div>
             ) : null}
-            {data.calls.calls.length ? <ApiCallList calls={data.calls.calls} tz={tz} /> : <EmptyState title="No API calls in this period">Calls to Postiz, Gemma and Shopify are logged here with timings and errors.</EmptyState>}
+            {data.calls.calls.length ? <ApiCallList calls={data.calls.calls} tz={tz} /> : <EmptyState title="No API calls in this period">Calls to Postiz, the AI and Shopify are logged here with timings and errors.</EmptyState>}
           </div>
         ) : null}
 
@@ -373,7 +373,7 @@ export default function ActivityPage() {
                   <JsonBlock value={decision.output} label="Output" />
                 </div>
               </Card>
-            )) : <EmptyState title="No AI decisions yet">When Gemma chooses products, writes promo lines or reviews posts, each decision is recorded here.</EmptyState>}
+            )) : <EmptyState title="No AI decisions yet">When the AI chooses products, writes promo lines or reviews posts, each decision is recorded here.</EmptyState>}
           </div>
         ) : null}
       </s-section>

@@ -286,7 +286,7 @@ async def review_post(
         verifier = await _second_opinion(sctx, prompt=prompt, subject_id=subject_id, threshold=threshold)
         if verifier and verifier.get("approve"):
             gemma_said = "; ".join(draft.critical_issues[:3]) or f"score {draft.score}/10"
-            suggestions = [f"Gemma rejected this ({gemma_said}); {verifier['model']} checked it and found nothing "
+            suggestions = [f"The local AI rejected this ({gemma_said}); {verifier['model']} checked it and found nothing "
                            f"blocking, so it was approved."] + list(verifier.get("suggestions") or [])[:3]
             issues = [i for i in issues if i.startswith("Vision")] + list(verifier.get("issues") or [])
             blocking = []

@@ -94,7 +94,7 @@ export default function PostDetailPage() {
             <dt>Approval</dt><dd>{approvalLabel(post.approval_mode)}{post.approved_at ? <> · approved by {post.approved_by || "—"} <TimeText epoch={post.approved_at} tz={tz} relative /></> : null}</dd>
             <dt>Publishing</dt><dd>{PUBLISH_MODE_LABEL[post.publish_mode] || humanize(post.publish_mode)}</dd>
             <dt>Origin</dt><dd>{post.campaign_id ? <Link to={`/app/social/campaigns?edit=${post.campaign_id}`}>{rules[post.rule_type]?.label || humanize(post.rule_type)} campaign</Link> : "Created by hand in the studio"}</dd>
-            {post.options?.decided_by ? <><dt>Chosen by</dt><dd>{post.options.decided_by === "gemma" ? "Gemma" : humanize(post.options.decided_by)}{post.options.decision_reason ? ` — ${post.options.decision_reason}` : ""}</dd></> : null}
+            {post.options?.decided_by ? <><dt>Chosen by</dt><dd>{post.options.decided_by === "gemma" ? "Local AI" : humanize(post.options.decided_by)}{post.options.decision_reason ? ` — ${post.options.decision_reason}` : ""}</dd></> : null}
             {post.angle ? <><dt>Angle</dt><dd>{post.angle}</dd></> : null}
             {post.brief ? <><dt>Brief</dt><dd className="sa-prewrap">{post.brief}</dd></> : null}
             {post.link_url ? <><dt>Link</dt><dd className="sa-break"><a href={post.link_url} target="_blank" rel="noreferrer">{post.link_url}</a></dd></> : null}
@@ -174,7 +174,7 @@ export default function PostDetailPage() {
       <s-section heading="Generation">
         <dl className="sa-kv">
           <dt>Captions written by</dt><dd>{generation.caption_source === "template" ? "Caption templates" : generation.model || post.model || "—"}</dd>
-          <dt>Fallback model used</dt><dd>{generation.used_fallback ? <Badge tone="warning">Yes — Gemma was unavailable</Badge> : "No"}</dd>
+          <dt>Fallback model used</dt><dd>{generation.used_fallback ? <Badge tone="warning">Yes — the local AI was unavailable</Badge> : "No"}</dd>
           <dt>Postiz tools used</dt><dd>{postizTools.length ? <PostizToolBadges tools={postizTools} /> : "None (our own templates)"}</dd>
           {generation.rendered_as && generation.rendered_as !== post.content_type ? (
             <><dt>Rendered as</dt><dd>{contentTypeLabel(generation.rendered_as, contentTypes)}</dd></>

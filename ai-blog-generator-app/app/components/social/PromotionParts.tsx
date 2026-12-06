@@ -307,7 +307,7 @@ export function PromotionForm({
   if (texts.some((text) => text.trim().length > PROMO_TEXT_MAX)) problems.push(`Shorten promo lines to ${PROMO_TEXT_MAX} characters or fewer.`);
   if (config.scope === "collections" && !config.collection_ids.length) problems.push("Choose at least one collection.");
   if (config.scope === "products" && !config.product_ids.length) problems.push("Choose at least one product.");
-  if (config.caption_mode === "custom" && !config.custom_caption.trim()) problems.push("Write your custom caption, or let Gemma write the captions.");
+  if (config.caption_mode === "custom" && !config.custom_caption.trim()) problems.push("Write your custom caption, or let the AI write the captions.");
   if (draft.schedule && !days.length) problems.push("Pick at least one posting day.");
 
   const warnings: string[] = [];
@@ -420,11 +420,11 @@ export function PromotionForm({
                     </div>
                   );
                 })}
-                {!texts.length ? <span className="sa-small sa-muted">No lines yet — Gemma will write some when the promotion starts, or add your own.</span> : null}
+                {!texts.length ? <span className="sa-small sa-muted">No lines yet — the AI will write some when the promotion starts, or add your own.</span> : null}
                 <div className="sa-row">
                   <button type="button" className="sa-btn sa-btn-sm" disabled={texts.length >= MAX_PROMO_LINES} onClick={() => setTexts([...texts, ""])}>Add a line</button>
                   <button type="button" className="sa-btn sa-btn-sm" disabled={suggest.state !== "idle"} onClick={requestSuggestions}>
-                    {suggest.state !== "idle" ? "Gemma is writing…" : "✨ Suggest with Gemma"}
+                    {suggest.state !== "idle" ? "AI is writing…" : "✨ Suggest with AI"}
                   </button>
                   {texts.length && theme.promo_texts.length ? (
                     <button type="button" className="sa-btn sa-btn-sm sa-btn-plain" onClick={() => setTexts([...theme.promo_texts])}>Reset to the theme&apos;s lines</button>
@@ -632,7 +632,7 @@ export function PromotionForm({
               <div className="sa-stack-sm">
                 <span className="sa-field-label">Captions</span>
                 <div className="sa-grid">
-                  <Choice title="Written by Gemma (AI)" description="A fresh caption for every post, using your promo line, discount and code in your usual caption style.">
+                  <Choice title="Written by AI" description="A fresh caption for every post, using your promo line, discount and code in your usual caption style.">
                     <input type="radio" name="caption_choice" checked={config.caption_mode === "ai"} onChange={() => setConfig({ caption_mode: "ai" })} />
                   </Choice>
                   <Choice title="My own caption" description="The same caption on every post, with placeholders filled in for each product.">

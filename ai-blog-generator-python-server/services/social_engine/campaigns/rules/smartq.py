@@ -277,12 +277,12 @@ async def _ai_choices(
             subject_id=rctx.campaign_id,
         )
     except Exception as exc:  # Gemma unavailable → deterministic plan, but say so
-        rctx.state["last_note"] = f"Gemma planning unavailable ({type(exc).__name__}: {exc}); used fallback order."
-        logger.warning("SmartQ %s: Gemma planning failed: %s", rctx.campaign_id, exc)
+        rctx.state["last_note"] = f"AI planning unavailable ({type(exc).__name__}: {exc}); used fallback order."
+        logger.warning("SmartQ %s: AI planning failed: %s", rctx.campaign_id, exc)
         return {}
     if plan.source != "ai" or plan.error:
-        rctx.state["last_note"] = (f"Gemma plan not used ({plan.error or plan.source}); "
+        rctx.state["last_note"] = (f"AI plan not used ({plan.error or plan.source}); "
                                    f"filled {len(slots)} slot(s) with the fallback order.")
     elif plan.rejected:
-        rctx.state["last_note"] = f"Gemma planned {len(plan.slots)} slot(s); {len(plan.rejected)} choice(s) rejected by validation."
+        rctx.state["last_note"] = f"AI planned {len(plan.slots)} slot(s); {len(plan.rejected)} choice(s) rejected by validation."
     return {slot.slot_id: slot.model_dump() for slot in plan.slots}

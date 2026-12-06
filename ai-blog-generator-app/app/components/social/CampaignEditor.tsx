@@ -284,7 +284,7 @@ export function CampaignEditor({ campaign, ruleType, rules, channels, templates,
               <input type="url" value={draft.caption.custom_url || ""} onChange={(event) => setCaption({ custom_url: event.target.value })} placeholder="https://…" />
             </Field>
           ) : null}
-          <Field label="Extra instructions for Gemma" help="Up to 1000 characters." className="sa-grow">
+          <Field label="Extra instructions for the AI" help="Up to 1000 characters." className="sa-grow">
             <textarea rows={2} maxLength={1000} value={draft.caption.custom_instructions || ""} onChange={(event) => setCaption({ custom_instructions: event.target.value })} />
           </Field>
         </div>

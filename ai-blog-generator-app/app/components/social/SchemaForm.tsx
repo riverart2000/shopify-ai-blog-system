@@ -40,7 +40,7 @@ const LABELS: Record<string, string> = {
   template_keys: "Templates to use",
   max_products_per_post: "Max products in a multi-product post",
   allow_reposting: "Allow reposting",
-  strategy_hint: "Strategy hint for Gemma",
+  strategy_hint: "Strategy hint for the AI",
   theme: "Promotion theme",
   occasion_key: "Occasion",
   scope: "Which products",
@@ -85,14 +85,14 @@ const LABELS: Record<string, string> = {
 
 const HELP: Record<string, string> = {
   allow_reposting: "Off: never repeat a product. On: repeat only after every eligible product has posted once.",
-  strategy_hint: "Optional guidance Gemma uses when choosing products and angles, e.g. \"push gift sets in December\".",
+  strategy_hint: "Optional guidance the AI uses when choosing products and angles, e.g. \"push gift sets in December\".",
   occasion_key: "Optional, e.g. black_friday or christmas — used on holiday templates.",
-  promo_texts: "One per line. Leave empty and Gemma writes five for you.",
+  promo_texts: "One per line. Leave empty and the AI writes five for you.",
   days_before: "Comma separated, e.g. 3, 0 (0 = on the day).",
   occasions: "Comma separated occasion keys.",
   blog_handles: "Comma separated blog handles. Empty = all blogs.",
   custom_occasions: "JSON list, e.g. [{\"key\":\"launch_day\",\"name\":\"Launch day\",\"date\":\"2026-11-20\"}]",
-  template_keys: "Leave all unticked to let Gemma pick any template for that content type.",
+  template_keys: "Leave all unticked to let the AI pick any template for that content type.",
   posts_per_day: "How many posts of each kind per day, on every selected channel (0–3).",
 };
 

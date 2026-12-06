@@ -11,7 +11,7 @@ type StatusInfo = { label: string; tone: Tone; help?: string };
 
 export const POST_STATUS: Record<string, StatusInfo> = {
   planned: { label: "Planned", tone: "info", help: "Waiting to be created" },
-  generating: { label: "Creating…", tone: "info", help: "Gemma is writing captions and images are rendering" },
+  generating: { label: "Creating…", tone: "info", help: "AI is writing captions and images are rendering" },
   pending_approval: { label: "Needs approval", tone: "attention" },
   approved: { label: "Approved", tone: "info", help: "Being sent to Postiz" },
   publishing: { label: "Sending to Postiz…", tone: "info" },
@@ -93,7 +93,7 @@ export const POSTIZ_TOOLS: Record<string, string> = {
 
 /** Doctor check names → plain English. */
 export const CHECK_LABELS: Record<string, string> = {
-  database: "Database", worker: "Background worker", postiz: "Postiz", gemma: "Gemma (local AI)", ffmpeg: "Video tools (ffmpeg)",
+  database: "Database", worker: "Background worker", postiz: "Postiz", gemma: "Local AI", ffmpeg: "Video tools (ffmpeg)",
   media_storage: "Media storage", shopify: "Shopify catalogue", channels: "Channels", daily_fill: "Daily slots filled",
   webhooks: "Postiz webhook", recent_problems: "Recent problems",
 };
@@ -117,7 +117,7 @@ export function statusInfo(map: Record<string, StatusInfo>, status: string): Sta
 
 export const APPROVAL_MODES: Array<{ value: "manual" | "ai_review" | "auto"; label: string; help: string }> = [
   { value: "manual", label: "I approve every post", help: "Nothing goes out until you approve it in the queue." },
-  { value: "ai_review", label: "Gemma reviews, I approve anything flagged", help: "Posts Gemma is happy with go out automatically." },
+  { value: "ai_review", label: "The AI reviews, I approve anything flagged", help: "Posts the AI is happy with go out automatically." },
   { value: "auto", label: "Publish automatically", help: "Content guards (health claims, banned words) still hold risky posts for you." },
 ];
 
@@ -192,9 +192,9 @@ export const TEXT_FIELDS: Record<string, TextFieldInfo> = {
   ends_at: { label: "Ends", placeholder: "Sunday at midnight" },
   occasion: { label: "Occasion", placeholder: "Mother's Day" },
   greeting: { label: "Greeting", placeholder: "Happy Mother's Day!" },
-  headline: { label: "Headline on the image", placeholder: "Leave blank to let Gemma write it" },
+  headline: { label: "Headline on the image", placeholder: "Leave blank to let the AI write it" },
   collection_title: { label: "Collection name", placeholder: "Best sellers" },
-  quote: { label: "Quote, fact or question", placeholder: "Leave blank to let Gemma write one", multiline: true },
+  quote: { label: "Quote, fact or question", placeholder: "Leave blank to let the AI write one", multiline: true },
   topic_hint: { label: "Topic", placeholder: "Sleep and recovery" },
   brand_kind: {
     label: "Kind of brand post",
@@ -228,7 +228,7 @@ export const LINK_MODES: Record<string, string> = {
   none: "no links",
 };
 
-export const CAPTION_SOURCES: Array<[string, string]> = [["ai", "Written by Gemma (AI)"], ["template", "Caption templates (no AI)"]];
+export const CAPTION_SOURCES: Array<[string, string]> = [["ai", "Written by AI"], ["template", "Caption templates (no AI)"]];
 
 export const LANGUAGES: Array<[string, string]> = [
   ["en-GB", "English (UK)"], ["en-US", "English (US)"], ["fr-FR", "French"], ["de-DE", "German"], ["es-ES", "Spanish"],
@@ -246,7 +246,7 @@ export const PRODUCT_ORDERS: Record<string, string> = {
   random: "Random",
   least_posted: "Least posted first",
   on_sale_first: "On-sale products first",
-  ai: "Let Gemma choose (AI)",
+  ai: "Let AI choose",
 };
 
 /** Network capabilities the API does not expose per channel (from models.py PROVIDER_PROFILES). */

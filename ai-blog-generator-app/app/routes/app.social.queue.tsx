@@ -151,7 +151,7 @@ export default function QueuePage() {
                     {post.template_key ? <Badge tone="neutral">Template: {post.template_key}</Badge> : null}
                     <span className="sa-muted">{post.campaign_id ? `Campaign · ${rules[post.rule_type]?.label || humanize(post.rule_type)}` : "Created by hand"}</span>
                     <span className="sa-muted">· {approvalLabel(post.approval_mode)}</span>
-                    {post.options?.decided_by ? <span className="sa-muted" title={post.options.decision_reason || ""}>· Chosen by {post.options.decided_by === "gemma" ? "Gemma" : humanize(post.options.decided_by)}</span> : null}
+                    {post.options?.decided_by ? <span className="sa-muted" title={post.options.decision_reason || ""}>· Chosen by {post.options.decided_by === "gemma" ? "Local AI" : humanize(post.options.decided_by)}</span> : null}
                   </div>
                   <ProductChips post={post} />
                   <PostizToolBadges tools={post.postiz_tools} />
@@ -163,7 +163,7 @@ export default function QueuePage() {
                   {post.targets.length ? (
                     <PostEditor post={post} channels={channels} tz={tz} />
                   ) : (
-                    <p className="sa-muted">{["planned", "generating"].includes(post.status) ? "Gemma is writing the captions and the images are rendering…" : "No channel versions yet."}</p>
+                    <p className="sa-muted">{["planned", "generating"].includes(post.status) ? "AI is writing the captions and the images are rendering…" : "No channel versions yet."}</p>
                   )}
                   <PostActions post={post} />
                 </div>

@@ -534,7 +534,7 @@ async def generate_post(store_id: str, post_id: str, *, force: bool = False) -> 
     elif approval_mode == ApprovalMode.AUTO:
         status, reason = "approved", "auto-approved"
     elif approval_mode == ApprovalMode.AI_REVIEW and review is not None and review.approve:
-        status, reason = "approved", f"approved by Gemma review (score {review.score}/10)"
+        status, reason = "approved", f"approved by AI review (score {review.score}/10)"
     else:
         status, reason = "pending_approval", "waiting for approval"
 

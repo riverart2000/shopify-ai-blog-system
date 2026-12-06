@@ -118,9 +118,9 @@ function buildChecklist(overview: OverviewResponse): ChecklistItem[] {
   }
   const gemma = findCheck(checks, "gemma");
   items.push({
-    key: "gemma", label: "Gemma (local AI) reachable",
+    key: "gemma", label: "Local AI reachable",
     status: !gemma ? "unknown" : live ? gemma.status : "unknown",
-    message: gemma ? (live ? gemma.message : `${gemma.message} — press “Run diagnostics” to test it.`) : "Run diagnostics to test Gemma.",
+    message: gemma ? (live ? gemma.message : `${gemma.message} — press “Run diagnostics” to test it.`) : "Run diagnostics to test the AI.",
     fix: gemma?.status === "error" ? { to: "/app/social/settings#ai", label: "AI settings" } : undefined,
   });
   const worker = findCheck(checks, "worker");
@@ -199,7 +199,7 @@ export default function OverviewPage() {
               <h2 style={{ fontSize: "1.05rem" }}>{settings.enabled ? "Social Autopilot is on" : "Social Autopilot is off"}</h2>
               <p className="sa-muted">
                 {settings.enabled
-                  ? "Active campaigns plan posts, Gemma writes them, and approved posts are scheduled in Postiz."
+                  ? "Active campaigns plan posts, the AI writes them, and approved posts are scheduled in Postiz."
                   : "Nothing is planned or published automatically. You can still create posts by hand."}
               </p>
               <div className="sa-row">

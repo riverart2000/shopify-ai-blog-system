@@ -151,7 +151,7 @@ export function SettingsSections({ settings, providers, fallbackModels, collecti
             <Toggle
               checked={draft.always_fill_daily_slots} onChange={(value) => update({ always_fill_daily_slots: value })}
               label="Always fill every daily slot"
-              help="Every channel always gets its daily posts. If you have no SmartQ campaign, a 'Daily auto-fill' campaign is created for you (Gemma checks each post; anything flagged waits for you). Failed or rejected posts are replaced while the day's window is open; promotions take priority. A post still waiting for approval when its time passes is moved once, then released."
+              help="Every channel always gets its daily posts. If you have no SmartQ campaign, a 'Daily auto-fill' campaign is created for you (the local AI checks each post; anything flagged waits for you). Failed or rejected posts are replaced while the day's window is open; promotions take priority. A post still waiting for approval when its time passes is moved once, then released."
             />
             <fieldset className="sa-fieldset">
               <legend>Posting days</legend>
@@ -205,7 +205,7 @@ export function SettingsSections({ settings, providers, fallbackModels, collecti
 
       <Section<Omit<AISettings, "api_key_configured" | "api_key_env">>
         key={`ai-${hash(settings.ai)}`}
-        id="ai" title="AI (Gemma)" section="ai" {...common}
+        id="ai" title="AI (local model)" section="ai" {...common}
         initial={{
           base_url: settings.ai.base_url, model: settings.ai.model, timeout_seconds: settings.ai.timeout_seconds,
           temperature: settings.ai.temperature, decision_temperature: settings.ai.decision_temperature, max_tokens: settings.ai.max_tokens,
@@ -213,7 +213,7 @@ export function SettingsSections({ settings, providers, fallbackModels, collecti
           ai_decisions: settings.ai.ai_decisions, ai_review: settings.ai.ai_review, strict_json: settings.ai.strict_json ?? false,
           vision_model: settings.ai.vision_model, writer: settings.ai.writer ?? "local",
         }}
-        description="Gemma runs locally (oMLX) and writes captions, plans campaigns and reviews posts."
+        description="The local AI (oMLX) writes captions, plans campaigns and reviews posts."
         render={(draft, update) => (
           <div className="sa-stack">
             <div className="sa-row sa-small">
@@ -222,29 +222,29 @@ export function SettingsSections({ settings, providers, fallbackModels, collecti
                 : <Badge tone="neutral">No API key ({settings.ai.api_key_env || "none"}) — fine for a local server</Badge>}
             </div>
             <div className="sa-grid">
-              <Field label="Gemma server URL" help={SHARED_MODEL_HELP}><input type="url" value={draft.base_url} readOnly /></Field>
+              <Field label="Local AI server URL" help={SHARED_MODEL_HELP}><input type="url" value={draft.base_url} readOnly /></Field>
               <Field label="Model" help={SHARED_MODEL_HELP}><input type="text" value={draft.model} readOnly /></Field>
-              <Field label="Image review" help="Gemma's partner model looks at each rendered image before a post is approved. The model itself is set in the shared file.">
+              <Field label="Image review" help="The local AI looks at each rendered image before a post is approved. The model itself is set in the shared file.">
                 <select value={draft.vision_model ? "on" : "off"} onChange={(event) => update({ vision_model: event.target.value === "on" ? (settings.ai.vision_model || "on") : "" })}>
                   <option value="on">On{settings.ai.vision_model ? ` (${settings.ai.vision_model})` : ""}</option>
                   <option value="off">Off</option>
                 </select>
               </Field>
-              <Field label="Who writes the posts" help="Postiz's own AI agent (the one behind 'Generate with AI' in Postiz) writes captions, brand content and promotion lines to this brand's rules; Gemma then reviews them, and writes if Postiz doesn't answer. Or Gemma writes everything.">
+              <Field label="Who writes the posts" help="Postiz's own AI agent (the one behind 'Generate with AI' in Postiz) writes captions, brand content and promotion lines to this brand's rules; the local AI then reviews them, and writes if Postiz doesn't answer. Or the local AI writes everything.">
                 <select value={draft.writer ?? "local"} onChange={(event) => update({ writer: event.target.value as "local" | "postiz" })}>
-                  <option value="postiz">Postiz AI writes, Gemma reviews</option>
-                  <option value="local">Gemma writes and reviews</option>
+                  <option value="postiz">Postiz AI writes, the local AI reviews</option>
+                  <option value="local">The local AI writes and reviews</option>
                 </select>
               </Field>
-              <Field label="Fallback model" help="Used only if Gemma fails. Comes from the app's Models page.">
+              <Field label="Fallback model" help="Used only if the local AI fails. Comes from the app's Models page.">
                 <select value={draft.fallback_model_id} onChange={(event) => update({ fallback_model_id: event.target.value })}>
                   <option value="">No fallback</option>
                   {fallbackModels.filter((model) => (model.model_type ?? "text") === "text").map((model) => <option key={model.id} value={model.id}>{model.name} ({model.provider}{model.model_name ? ` · ${model.model_name}` : ""})</option>)}
                 </select>
               </Field>
-              <Field label="Second-opinion reviewer" help="Asked only when Gemma rejects a post on its wording. If it finds nothing blocking, the post goes out.">
+              <Field label="Second-opinion reviewer" help="Asked only when the local AI rejects a post on its wording. If it finds nothing blocking, the post goes out.">
                 <select value={draft.verify_model_id} onChange={(event) => update({ verify_model_id: event.target.value })}>
-                  <option value="">None (Gemma&apos;s verdict stands)</option>
+                  <option value="">None (the local AI&apos;s verdict stands)</option>
                   {fallbackModels.filter((model) => (model.model_type ?? "text") === "text").map((model) => <option key={model.id} value={model.id}>{model.name} ({model.provider}{model.model_name ? ` · ${model.model_name}` : ""})</option>)}
                 </select>
               </Field>
@@ -254,9 +254,9 @@ export function SettingsSections({ settings, providers, fallbackModels, collecti
               <NumberField label="Max answer length (tokens)" value={draft.max_tokens} min={128} max={16384} onChange={(value) => update({ max_tokens: value })} />
             </div>
             <div className="sa-row">
-              <Toggle checked={draft.ai_decisions} onChange={(value) => update({ ai_decisions: value })} label="Let Gemma make automation decisions" help="Which products, content mix and angles. Off = simple rotation rules." />
-              <Toggle checked={draft.ai_review} onChange={(value) => update({ ai_review: value })} label="Gemma reviews every post" help="Scores each post and lists issues before approval." />
-              <Toggle checked={draft.strict_json ?? false} onChange={(value) => update({ strict_json: value })} label="Strict JSON replies" help="Forces every reply into JSON on the server. About twice as slow, because Gemma's speed-up drafter can't run with it. Leave off unless replies keep failing to read." />
+              <Toggle checked={draft.ai_decisions} onChange={(value) => update({ ai_decisions: value })} label="Let the local AI make automation decisions" help="Which products, content mix and angles. Off = simple rotation rules." />
+              <Toggle checked={draft.ai_review} onChange={(value) => update({ ai_review: value })} label="The local AI reviews every post" help="Scores each post and lists issues before approval." />
+              <Toggle checked={draft.strict_json ?? false} onChange={(value) => update({ strict_json: value })} label="Strict JSON replies" help="Forces every reply into JSON on the server. About twice as slow, because the local AI's speed-up drafter can't run with it. Leave off unless replies keep failing to read." />
             </div>
           </div>
         )}
@@ -269,7 +269,7 @@ export function SettingsSections({ settings, providers, fallbackModels, collecti
         render={(draft, update) => (
           <div className="sa-grid">
             <Toggle checked={draft.hold_health_claims} onChange={(value) => update({ hold_health_claims: value })} label="Hold posts with health claims" help="Recommended for supplements and wellness products." />
-            <NumberField label="Hold posts Gemma scores below" help="0 = never hold on score." value={draft.hold_low_review_score} min={0} max={10} onChange={(value) => update({ hold_low_review_score: value })} />
+            <NumberField label="Hold posts the local AI scores below" help="0 = never hold on score." value={draft.hold_low_review_score} min={0} max={10} onChange={(value) => update({ hold_low_review_score: value })} />
             <NumberField label="Rewrite attempts for a bad caption" value={draft.max_caption_retries} min={0} max={3} onChange={(value) => update({ max_caption_retries: value })} />
             <NumberField label="Fixes before a person is asked" help="Rejected drafts are rewritten from the reviewer's notes this many times first." value={draft.max_review_rewrites ?? 2} min={0} max={4} onChange={(value) => update({ max_review_rewrites: value })} />
           </div>
@@ -459,7 +459,7 @@ function CaptionsSection({ initial, providerOptions, collections, result }: {
   return (
     <Section<CaptionSettings>
       id="captions" title="Captions" section="captions" initial={initial} result={result}
-      description="How Gemma (or your templates) write captions. Campaigns and single posts can override these."
+      description="How the AI (or your templates) write captions. Campaigns and single posts can override these."
       render={(draft, update) => {
         const clouds = draft.hashtag_clouds;
         const setCloud = (index: number, patch: Partial<HashtagCloud>) => update({ hashtag_clouds: clouds.map((cloud, other) => (other === index ? { ...cloud, ...patch } : cloud)) });
@@ -500,7 +500,7 @@ function CaptionsSection({ initial, providerOptions, collections, result }: {
               <Toggle checked={draft.include_cta} onChange={(value) => update({ include_cta: value })} label="End with a call to action" />
               <Toggle checked={draft.link_in_first_comment} onChange={(value) => update({ link_in_first_comment: value })} label="Put the link in the first comment where links aren't clickable" />
             </div>
-            <Field label="Extra instructions for Gemma" help={`${draft.custom_instructions.length}/1000 characters.`} error={draft.custom_instructions.length > 1000 ? "Too long — 1000 characters maximum." : undefined}>
+            <Field label="Extra instructions for the AI" help={`${draft.custom_instructions.length}/1000 characters.`} error={draft.custom_instructions.length > 1000 ? "Too long — 1000 characters maximum." : undefined}>
               <textarea rows={3} maxLength={1000} value={draft.custom_instructions} onChange={(event) => update({ custom_instructions: event.target.value })} placeholder="e.g. Never call products a cure. Mention free UK delivery over £30." />
             </Field>
             <Field label="Banned words and phrases" help="One per line or comma separated. Posts containing them are held for review.">

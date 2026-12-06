@@ -122,7 +122,7 @@ async def _gemma(sctx: StoreContext, live: bool) -> Check:
 
         result = await check_llm(ai)
     except Exception as exc:
-        return _check("gemma", "error", f"Gemma at {ai.base_url} failed: {type(exc).__name__}: {exc}. "
+        return _check("gemma", "error", f"The local AI at {ai.base_url} failed: {type(exc).__name__}: {exc}. "
                       "Is the oMLX app running?")
     ok = result.get("ok", result.get("status") == "ok")
     # The LLM result has its own name/status/message keys; keep them out of the check's details.

@@ -510,7 +510,7 @@ export default function StudioPage() {
                   <Field key={`${contentType}-${key}`} label={field.label} help={themeLines ? `Click for ${theme?.label} suggestions, or write your own.` : undefined}>
                     {field.options ? (
                       <select name={`text:${key}`} defaultValue="">
-                        <option value="">Let Gemma choose</option>
+                        <option value="">Let the AI choose</option>
                         {field.options.map(([value, label]) => <option key={value} value={value}>{label}</option>)}
                       </select>
                     ) : field.multiline ? (
@@ -532,7 +532,7 @@ export default function StudioPage() {
             </datalist>
           ) : null}
           <div className="sa-grid-2">
-            <Field label="Brief for Gemma (optional)" help="Anything Gemma should know: the occasion, who it's for, what to stress.">
+            <Field label="Brief for the AI (optional)" help="Anything the AI should know: the occasion, who it's for, what to stress.">
               <textarea name="brief" rows={3} maxLength={2000} placeholder="e.g. Perfect as a Christmas gift for runners" />
             </Field>
             <Field label="Angle (optional)" help="One line, e.g. “morning routine” or “ingredient spotlight”.">
@@ -619,7 +619,7 @@ export default function StudioPage() {
       <s-section>
         <div className="sa-spread">
           <span className="sa-small sa-muted">
-            {productProblem || (channelIds.length ? `Gemma writes a caption for each of the ${channelIds.length} channel(s); images render in each network's format.${creditText}` : "Choose at least one channel.")}
+            {productProblem || (channelIds.length ? `The AI writes a caption for each of the ${channelIds.length} channel(s); images render in each network's format.${creditText}` : "Choose at least one channel.")}
           </span>
           <button type="submit" className="sa-btn sa-btn-primary" disabled={busy || !canSubmit}>
             {isSubmitting("create") ? "Creating…" : "Create post"}

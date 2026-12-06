@@ -32,7 +32,7 @@ export const action = async ({ request }: ActionFunctionArgs) => {
   return runIntent<Insights>(intent, async () => {
     if (intent === "insights") {
       const result = await seFetch<{ insights: Insights }>("/analytics/insights", { method: "POST", query: { days }, timeoutMs: 300_000 });
-      return { message: "Gemma analysed your results.", data: result.insights };
+      return { message: "The AI analysed your results.", data: result.insights };
     }
     if (intent === "collect") {
       const result = await seFetch<{ already_queued: boolean }>("/analytics/collect", { method: "POST" });
@@ -188,7 +188,7 @@ export default function AnalyticsPage() {
           </div>
           <div className="sa-row">
             <Form method="post"><Hidden values={{ intent: "collect", days }} /><button type="submit" className="sa-btn" disabled={busy}>{isSubmitting("collect") ? "Starting…" : "Collect now"}</button></Form>
-            <Form method="post"><Hidden values={{ intent: "insights", days }} /><button type="submit" className="sa-btn sa-btn-primary" disabled={busy || !hasData}>{isSubmitting("insights") ? "Gemma is thinking… (up to a few minutes)" : "Ask Gemma for insights"}</button></Form>
+            <Form method="post"><Hidden values={{ intent: "insights", days }} /><button type="submit" className="sa-btn sa-btn-primary" disabled={busy || !hasData}>{isSubmitting("insights") ? "The AI is thinking… (up to a few minutes)" : "Ask the AI for insights"}</button></Form>
           </div>
         </div>
       </s-section>
@@ -208,7 +208,7 @@ export default function AnalyticsPage() {
       {analytics?.store ? <StoreResultsSection store={analytics.store} tz={tz} contentTypes={contentTypes} /> : null}
 
       {insights?.summary || insights?.recommendations?.length ? (
-        <s-section heading="Gemma's insights">
+        <s-section heading="AI insights">
           <Card>
             <div className="sa-stack-sm">
               {insights.summary ? <p>{insights.summary}</p> : null}

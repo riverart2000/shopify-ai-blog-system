@@ -234,7 +234,7 @@ export default function CampaignsPage() {
                                     <td>{item.product_ids.map((id) => preview.productTitles[id] || `#${id}`).join(", ") || "—"}</td>
                                     <td className="sa-small">
                                       {item.title}
-                                      {item.options?.decided_by ? <div className="sa-muted">Chosen by {String(item.options.decided_by) === "gemma" ? "Gemma" : humanize(String(item.options.decided_by))}{item.options.decision_reason ? `: ${String(item.options.decision_reason)}` : ""}</div> : null}
+                                      {item.options?.decided_by ? <div className="sa-muted">Chosen by {String(item.options.decided_by) === "gemma" ? "Local AI" : humanize(String(item.options.decided_by))}{item.options.decision_reason ? `: ${String(item.options.decision_reason)}` : ""}</div> : null}
                                       {item.angle ? <div className="sa-muted">Angle: {item.angle}</div> : null}
                                     </td>
                                   </tr>

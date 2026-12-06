@@ -104,7 +104,7 @@ export function PostActions({ post }: { post: PostSummary }) {
               <Form method="post" preventScrollReset className="sa-stack-sm">
                 <Hidden values={{ intent: "regenerate", post_id: post.id }} />
                 <div className="sa-grid-2">
-                  <Field label="New brief (optional)" help="Extra instructions for Gemma. Leave blank to keep the current brief.">
+                  <Field label="New brief (optional)" help="Extra instructions for the AI. Leave blank to keep the current brief.">
                     <textarea name="brief" rows={2} maxLength={2000} placeholder={post.brief || "e.g. Focus on the morning routine"} />
                   </Field>
                   <Field label="New angle (optional)">
@@ -245,7 +245,7 @@ export function PostEditor({ post, channels, tz }: { post: PostSummary; channels
 
 const SEVERITY_TONE: Record<string, "critical" | "warning" | "info"> = { block: "critical", warning: "warning", info: "info" };
 
-/** Content-guard issues, Gemma's review and generation warnings. */
+/** Content-guard issues, the AI's review and generation warnings. */
 export function PostReviewPanel({ review, warnings, channels }: { review?: PostReview; warnings?: string[]; channels?: ChannelLookup }) {
   const guard = review?.guard;
   const ai = review?.ai_review;
@@ -275,7 +275,7 @@ export function PostReviewPanel({ review, warnings, channels }: { review?: PostR
       {ai ? (
         <div className="sa-stack-sm">
           <div className="sa-row">
-            <h4>Gemma review</h4>
+            <h4>AI review</h4>
             {ai.error ? <Badge tone="warning">Review failed</Badge> : (
               <>
                 {typeof ai.score === "number" ? <Badge tone={ai.score >= 8 ? "success" : ai.score >= 6 ? "warning" : "critical"}>{ai.score}/10</Badge> : null}
@@ -288,7 +288,7 @@ export function PostReviewPanel({ review, warnings, channels }: { review?: PostR
           {ai.verifier ? (
             <div className="sa-small">
               <Badge tone={ai.verifier.approve ? "success" : "warning"}>Second opinion: {ai.verifier.model} {ai.verifier.score}/10</Badge>{" "}
-              <span className="sa-muted">{ai.verifier.approve ? "found nothing blocking" : "agreed with Gemma"}</span>
+              <span className="sa-muted">{ai.verifier.approve ? "found nothing blocking" : "agreed with the AI"}</span>
             </div>
           ) : null}
           {ai.issues?.length ? (

@@ -258,7 +258,7 @@ def main(argv: list[str] | None = None) -> None:
     sub = parser.add_subparsers(dest="command", required=True)
 
     p = sub.add_parser("doctor", help="check every dependency")
-    p.add_argument("--offline", action="store_true", help="skip live calls to Postiz/Gemma/Shopify")
+    p.add_argument("--offline", action="store_true", help="skip live calls to Postiz/local AI/Shopify")
     p.set_defaults(func=cmd_doctor)
 
     p = sub.add_parser("worker", help="run the job worker")

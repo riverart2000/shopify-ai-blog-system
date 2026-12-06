@@ -65,7 +65,7 @@ export const loader = async ({ request }: LoaderFunctionArgs) => {
   }
 };
 
-/** "Suggest with Gemma" runs through a fetcher: don't reload the page (and lose nothing) for it. */
+/** "Suggest with AI" runs through a fetcher: don't reload the page (and lose nothing) for it. */
 export const shouldRevalidate: ShouldRevalidateFunction = ({ formData, defaultShouldRevalidate }) =>
   formData?.get("intent") === "suggest" ? false : defaultShouldRevalidate;
 
@@ -98,8 +98,8 @@ export const action = async ({ request }: ActionFunctionArgs) => {
       const suggestion = await seFetch<SuggestData>("/promotions/suggest-texts", { body, timeoutMs: 180_000 });
       return {
         message: suggestion.source === "gemma"
-          ? "Gemma wrote these lines for you:"
-          : "Gemma isn't available right now, so here are the theme's own lines:",
+          ? "The AI wrote these lines for you:"
+          : "The AI isn't available right now, so here are the theme's own lines:",
         data: suggestion,
       };
     });
@@ -212,7 +212,7 @@ function AutoOccasions({ auto }: { auto?: AutoPromotions }) {
           Every morning from {String(auto.run_hour).padStart(2, "0")}:00, an occasion starting the next day gets a real Shopify code
           ({auto.percent}% off everything, once per customer, doesn&apos;t combine with other discounts, no minimum order)
           and a promotion that starts straight away. Both run from {auto.days_before} day before the occasion until {auto.days_after} day
-          after it ends. Gemma writes the promo lines; posts go out on every connected channel, at the times and prices
+          after it ends. The AI writes the promo lines; posts go out on every connected channel, at the times and prices
           of the occasion&apos;s country (UK, US or both). The code works for every customer, wherever they are.
           {auto.skipped_labels.length ? ` Never automatic: ${auto.skipped_labels.join(", ")}.` : ""}
         </p>
