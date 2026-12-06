@@ -85,10 +85,20 @@ then send `/start` to the bot. Only that account can use it, locked to its perma
 message. The bot runs inside the worker and long-polls Telegram, so no public address is needed.
 - **Sends:** posts waiting for approval (with Approve/Reject buttons), failures, results of tasks
   queued from Telegram, and a summary every morning (`TELEGRAM_SUMMARY_HOUR`, default 08:00).
+- **Weekly review:** every Monday, just before the ad shortlist, last week against the week before, read from
+  Shopify: the shop's visits → carts → checkouts → sales, orders and takings, and where visits came from (paid ads,
+  autopilot posts, everything else). A change is only called when it's bigger than ordinary week-to-week ups and
+  downs. It ends with up to three actions, closest to money first: the checkout, products to feature, the paid ads
+  (which shortlisted video sold, or that the ads ran without the shortlist link), a product page with visits but no
+  carts. "Feature these products" comes with Confirm: Social Autopilot's planning then leads with them for a week
+  (`review.focus_days`). The rest are yours to do. Channels are never proposed for switching off. `/review` sends
+  it now. The thresholds are Social Autopilot settings (`review`); the code is
+  `services/social_engine/analytics/weekly.py`.
 - **Weekly ad shortlist:** every Monday (`TELEGRAM_ADS_WEEKDAY`, 0 = Monday) from the summary hour, the most-watched
   videos of the last two weeks that haven't been sent before, each with its file, ad text and a link tagged
   `utm_medium=paid` and the post's id, ready to run in Meta Ads Manager. `/ads` sends the next ones now. How many,
-  the window and the link's tags are Social Autopilot settings (`ads`).
+  the window and the link's tags are Social Autopilot settings (`ads`). What each shortlisted video brought as an
+  ad (visits, carts, sales by its post id) goes back into planning, so new videos reuse the angles that sold.
 - **Answers:** questions from live Social Autopilot and Task Agent data, using the shared local model.
 - **Changes:** pause/resume campaigns, approve/reject posts, auto promotions on/off, queue/cancel/retry tasks.
   The model only *proposes*; each change runs (by code, not the model) after you press Confirm.

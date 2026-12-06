@@ -12,6 +12,7 @@ from pydantic import SecretStr
 from pydantic_ai import ModelResponse, TextPart, ToolCallPart, ToolReturnPart
 from pydantic_ai.models.function import AgentInfo, FunctionModel
 
+from task_agent.social import SocialError
 from task_agent.telegram.bot import TelegramBot
 
 TOKEN = "123:secret-token"
@@ -233,6 +234,48 @@ async def test_ad_shortlist_goes_out_once_a_week_and_never_repeats_a_video(bot, 
     text = sent(tg, "sendMessage")[-1]["text"]
     assert text.startswith("🎯 Ad 1 of 1: Video 3") and "products/p3?utm_medium=paid" in text
     assert len(sent(tg, "sendVideo")) == 2
+
+
+async def test_weekly_review_goes_out_once_and_only_the_autopilots_action_gets_confirm(bot, tg, monkeypatch):
+    await link(bot)
+    monkeypatch.setattr(bot.ctx.settings, "telegram_summary_hour", 0)
+    monkeypatch.setattr(bot.ctx.settings, "telegram_ads_weekday", datetime.now(bot.ctx.tz).weekday())
+    review = tg.get(f"{SE}/analytics/weekly-review")
+    review.mock(return_value=httpx.Response(503, json={"detail": "Shopify is down"}))
+    api = bot.api()
+    with pytest.raises(SocialError):
+        await bot.notifier.weekly_review(api, 4242)
+    assert await bot.notifier.weekly_review(api, 4242) is False  # not asked again on every tick
+    assert review.call_count == 1
+
+    bot.tg.set("review_tried", 0)
+    review.mock(
+        return_value=httpx.Response(
+            200,
+            json={
+                "text": "📊 Your week",
+                "actions": [
+                    {"id": "W49:checkout", "kind": "checkout", "executable": False, "text": "Check the checkout."},
+                    {"id": "W49:focus", "kind": "focus_products", "executable": True, "text": "Feature “Bowl”."},
+                ],
+            },
+        )
+    )
+    apply = tg.post(f"{SE}/analytics/weekly-review/apply").mock(
+        return_value=httpx.Response(200, json={"ok": True, "message": "Posts will feature “Bowl”."})
+    )
+    assert await bot.notifier.weekly_review(api, 4242) is True
+    assert await bot.notifier.weekly_review(api, 4242) is False  # once a week
+    messages = sent(tg, "sendMessage")
+    assert messages[-2]["text"] == "📊 Your week"
+    assert messages[-1]["text"] == "Confirm? Feature “Bowl”."  # the checkout is Joe's to do: no button
+    data = messages[-1]["reply_markup"]["inline_keyboard"][0][0]["callback_data"]
+
+    await bot.handle_update(api, button(data))
+    assert json.loads(apply.calls[0].request.content) == {"action_id": "W49:focus"}
+    assert sent(tg, "answerCallbackQuery")[-1]["text"] == "✅ Done. Posts will feature “Bowl”."
+    await bot.handle_update(api, button(data))
+    assert apply.call_count == 1
 
 
 async def test_errors_never_leak_the_token(bot):

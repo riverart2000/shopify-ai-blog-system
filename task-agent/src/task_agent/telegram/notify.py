@@ -21,6 +21,17 @@ log = logging.getLogger("task_agent.telegram")
 
 APPROVE_REJECT = "post"
 NEED = "need"
+REVIEW_RETRY_SECONDS = 3600  # the weekly review asks Shopify again at most this often after a failure
+
+
+def confirm_buttons(action_id: int) -> list[list[dict[str, str]]]:
+    """Confirm / Cancel for a proposed action (handled by the bot's `act:` buttons)."""
+    return [
+        [
+            {"text": "✅ Confirm", "callback_data": f"act:{action_id}:y"},
+            {"text": "✖ Cancel", "callback_data": f"act:{action_id}:n"},
+        ]
+    ]
 
 
 def post_buttons(post_id: str) -> list[list[dict[str, str]]]:
@@ -64,6 +75,7 @@ class Notifier:
             self.promotion_updates,
             self.social_errors,
             self.morning,
+            self.weekly_review,
             self.ad_shortlist,
         )
         for step in steps:
@@ -266,6 +278,32 @@ class Notifier:
         await api.send_message(chat, await self.summary())
         if not force:
             self.tg.set("summary_date", today)
+        return True
+
+    # ── weekly review ───────────────────────────────────────────────────────
+
+    async def weekly_review(self, api: TelegramAPI, chat: int, *, force: bool = False) -> bool:
+        """Once a week, before the ad shortlist: last week against the week before, read from Shopify, with up
+        to three actions. The ones the autopilot can carry out come with Confirm; nothing changes without it."""
+        local = datetime.now(self.ctx.tz)
+        week = f"{local:%G-W%V}"
+        settings = self.ctx.settings
+        due = local.weekday() == settings.telegram_ads_weekday and local.hour >= settings.telegram_summary_hour
+        if not force:
+            if not due or self.tg.get("review_week") == week:
+                return False
+            if time.time() - float(self.tg.get("review_tried") or 0) < REVIEW_RETRY_SECONDS:
+                return False  # Shopify could not be read a moment ago: don't ask again every tick
+            self.tg.set("review_tried", time.time())
+        data = await self.ctx.social.get("/analytics/weekly-review")
+        if not force:
+            self.tg.set("review_week", week)
+        await api.send_message(chat, data["text"])
+        for action in data.get("actions") or []:
+            if not action.get("executable"):
+                continue
+            action_id = self.tg.propose(chat, "apply_review_action", {"action_id": action["id"]}, action["text"])
+            await api.send_message(chat, f"Confirm? {action['text']}", confirm_buttons(action_id))
         return True
 
     # ── weekly ad shortlist ─────────────────────────────────────────────────

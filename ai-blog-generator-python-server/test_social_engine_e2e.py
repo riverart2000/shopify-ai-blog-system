@@ -255,6 +255,38 @@ async def test_smartq_sees_slots_taken_while_gemma_was_thinking(se_db, cdn, monk
 
 
 @pytest.mark.asyncio
+async def test_planning_hears_the_owners_weekly_focus_and_what_the_ads_brought(se_db, cdn, monkeypatch):
+    from services.social_engine.ai import decisions
+
+    await _setup(se_db)
+    await save_settings(se_db, {"schedule": {"posts_per_channel_per_day": 1}, "ai": {"ai_decisions": True}})
+    smartq = await config_store.save_campaign(se_db, {
+        "name": "Daily", "rule_type": "smartq", "status": "active", "approval_mode": "manual",
+        "config": {"order": "ai", "posts_per_day": {"single_product": 1}},
+    })
+    now = int(time.time())
+    await observability.set_state(f"weekly_focus:{se_db}", {"until": now + 86400, "products": [
+        {"product_id": "3", "title": "Omega-3 Fish Oil", "why": "6 visits, 2 carts, 1 sold in the last 28 days"},
+        {"product_id": "99", "title": "Gone", "why": "no longer on sale"}]})
+    await observability.set_state(f"store_results:{se_db}", {"generated_at": now, "products": [], "ads": [
+        {"post_id": "post_x", "title": "Fish oil", "angle": "Desk lunch slump", "content_type": "product_video",
+         "visits": 12, "carts": 2, "checkouts": 1, "purchases": 1}]})
+    seen: list[dict] = []
+
+    async def plan(*_args, **kwargs):
+        seen.append(kwargs["performance"])
+        raise RuntimeError("model busy")
+
+    monkeypatch.setattr(decisions, "choose_content_plan", plan)
+    await evaluate_campaign(se_db, smartq, seed=1)
+    performance = seen[0]
+    assert list(performance)[:2] == ["owner_focus", "ad_results"]       # first: the prompt shows a limited length
+    assert performance["owner_focus"] == [{"id": "3", "title": "Omega-3 Fish Oil",
+                                           "why": "6 visits, 2 carts, 1 sold in the last 28 days"}]
+    assert performance["ad_results"][0]["angle"] == "Desk lunch slump"
+
+
+@pytest.mark.asyncio
 async def test_promotion_preview_never_cancels_smartq_posts(se_db, cdn):
     """Preview (dry run) on a full day shows the promotion taking a slot but leaves SmartQ posts alone."""
     await _setup(se_db)

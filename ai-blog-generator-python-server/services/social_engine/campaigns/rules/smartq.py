@@ -248,11 +248,24 @@ async def _ai_choices(
 ) -> dict[str, dict]:
     """Ask Gemma to fill the day's slots; failures fall back to deterministic picks."""
     from ...ai.decisions import choose_content_plan
-    from ...analytics.store_results import summary_for_planning
+    from ...analytics.store_results import ads_for_planning, store_results, summary_for_planning
+    from ...analytics.weekly import active_focus
 
     available = [p for p in candidates if str(p["product_id"]) not in busy] or list(candidates)
-    performance: dict = {"product_scores": dict(sorted(scores.items(), key=lambda kv: -kv[1])[:20])}
     on_offer = {str(p["product_id"]) for p in available}
+    performance: dict = {}   # most important first: the prompt shows a limited length of it
+    try:   # the owner's choice from the weekly note, and what the videos did when run as ads
+        focus = [item for item in await active_focus(rctx.store_id) if str(item.get("product_id")) in on_offer]
+        ads = ads_for_planning(await store_results(rctx.store_id))
+    except Exception:
+        logger.debug("Weekly focus or ad results unavailable", exc_info=True)
+        focus, ads = [], []
+    if focus:
+        performance["owner_focus"] = [{"id": item["product_id"], "title": item["title"], "why": item["why"]}
+                                      for item in focus]
+    if ads:
+        performance["ad_results"] = ads
+    performance["product_scores"] = dict(sorted(scores.items(), key=lambda kv: -kv[1])[:20])
     store_facts = summary_for_planning({pid: item for pid, item in (demand or {}).items() if pid in on_offer})
     if store_facts:
         performance["store_results"] = store_facts

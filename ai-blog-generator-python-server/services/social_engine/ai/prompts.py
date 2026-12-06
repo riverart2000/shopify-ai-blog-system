@@ -651,7 +651,7 @@ def content_plan_prompt(
     if recent_lines:
         sections.append("RECENT POSTS (newest first)\n" + "\n".join(recent_lines))
     if performance:
-        sections.append("PERFORMANCE SUMMARY\n" + compact_json(performance, 1500))
+        sections.append("PERFORMANCE SUMMARY\n" + compact_json(performance, 3000))
     sections.append(
         "RULES\n"
         "- Use only product ids from the candidate list and only the allowed content types and templates.\n"
@@ -660,6 +660,10 @@ def content_plan_prompt(
         + "- Vary content types and products across the day; favour products not posted recently, products on "
         "sale or new, and what performs well. Performance is 0–1; where PERFORMANCE SUMMARY lists store_results, "
         "a product that visitors added to their cart or bought matters more than one that was only liked.\n"
+        "- owner_focus (when listed): products the owner chose to feature this week. Give them the slots they fit "
+        "first, ahead of any rule about not repeating a product, and use a different angle each time.\n"
+        "- ad_results (when listed): how videos did when run as paid ads. Reuse the angles that brought carts or "
+        "sales; don't reuse an angle that brought visits but no carts.\n"
         "- angle: one sentence describing the creative angle (compliant: no health or disease claims).\n"
         "- reason: max 20 words on why this choice.\n"
         'Reply: {"slots": [{"slot_id": "…", "product_ids": ["…"], "content_type": "…", "template_key": "…", '

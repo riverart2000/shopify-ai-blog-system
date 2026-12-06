@@ -59,6 +59,11 @@ async def _auto_promotions(ctx: BotContext, p: dict[str, Any]) -> str:
     return "Automatic occasion promotions are on." if p["enabled"] else "Automatic occasion promotions are off."
 
 
+async def _apply_review_action(ctx: BotContext, p: dict[str, Any]) -> str:
+    result = await ctx.social.post("/analytics/weekly-review/apply", {"action_id": p["action_id"]})
+    return str(result.get("message") or "Done.")
+
+
 async def _queue_task(ctx: BotContext, p: dict[str, Any]) -> str:
     template = ctx.templates.get(p["template_key"])
     spec = TASKS[template.task_type]
@@ -97,6 +102,7 @@ ACTIONS: dict[str, Executor] = {
     "reject_post": _reject_post,
     "campaign_status": _campaign_status,
     "auto_promotions": _auto_promotions,
+    "apply_review_action": _apply_review_action,
     "queue_task": _queue_task,
     "cancel_task": _cancel_task,
     "retry_task": _retry_task,

@@ -115,28 +115,58 @@ async def _query(sctx, query: str) -> list[dict]:
     return await shopify_client.run_shopifyql_query(sctx.store_config, query)
 
 
-async def collect_store_results(store_id: str, *, days: int = WINDOW_DAYS) -> dict[str, Any]:
-    """Ask Shopify for the last `days` days and store the snapshot. Raises if Shopify cannot be read."""
-    sctx = await load_store_context(store_id)
-    since = f"SINCE -{int(days)}d"
-    medium = _SAFE_VALUE.sub("", sctx.settings.utm.medium or "social") or "social"
+def paid_medium(settings) -> str:
+    """The utm_medium the ad shortlist's links carry."""
+    return _SAFE_VALUE.sub("", settings.ads.utm_medium or "")
 
-    landing = await _query(sctx, "FROM sessions " + _SHOW + _PEOPLE + f"GROUP BY landing_page_path {since} "
+
+async def query_product_rows(sctx, window: str) -> tuple[list[dict], list[dict]]:
+    """(sessions by landing page, sales by product) for a ShopifyQL date window such as 'SINCE -28d'."""
+    landing = await _query(sctx, "FROM sessions " + _SHOW + _PEOPLE + f"GROUP BY landing_page_path {window} "
                            "ORDER BY sessions DESC LIMIT 1000")
-    totals_rows = await _query(sctx, "FROM sessions " + _SHOW + _PEOPLE + since)
     try:
-        tracked = await _query(sctx, "FROM sessions " + _SHOW + _PEOPLE + f"AND utm_medium = '{medium}' "
-                               f"GROUP BY utm_source, utm_content {since} ORDER BY sessions DESC LIMIT 1000")
-    except Exception as exc:  # tracking links are optional; the product figures do not depend on them
-        logger.warning("Store results: visits per post unavailable: %s", exc, extra={"store_id": store_id})
-        tracked = []
-    try:
-        sales = await _query(sctx, f"FROM sales SHOW orders, net_items_sold GROUP BY product_id {since} "
+        sales = await _query(sctx, f"FROM sales SHOW orders, net_items_sold GROUP BY product_id {window} "
                              "ORDER BY orders DESC LIMIT 1000")
     except Exception as exc:
-        logger.warning("Store results: sales per product unavailable: %s", exc, extra={"store_id": store_id})
+        logger.warning("Store results: sales per product unavailable: %s", exc, extra={"store_id": sctx.store_id})
         sales = []
+    return landing, sales
 
+
+async def query_paid_rows(sctx, window: str) -> list[dict]:
+    """Paid visits by network and utm_content; [] when there is no ad medium or Shopify cannot say."""
+    medium = paid_medium(sctx.settings)
+    if not medium:
+        return []
+    try:
+        return await _query(sctx, "FROM sessions " + _SHOW + _PEOPLE + f"AND utm_medium = '{medium}' "
+                            f"GROUP BY utm_source, utm_content {window} ORDER BY sessions DESC LIMIT 1000")
+    except Exception as exc:  # optional, like the posts' own tracking links
+        logger.warning("Store results: paid visits per ad unavailable: %s", exc, extra={"store_id": sctx.store_id})
+        return []
+
+
+async def ad_results(store_id: str, rows: list[dict]) -> tuple[list[dict], dict[str, int]]:
+    """Paid visits split into the autopilot videos whose shortlist link was used (utm_content = post id),
+    best first, and the rest (ads run with other links)."""
+    ads: dict[str, dict] = {}
+    untagged = dict.fromkeys(_COUNTS, 0)
+    for row in rows:
+        post_id, counts = str(row.get("utm_content") or ""), _counts(row)
+        post = await post_store.get_post(store_id, post_id, with_children=False) if post_id.startswith("post_") else None
+        if not post:
+            _add(untagged, counts)
+            continue
+        _add(ads.setdefault(post_id, {
+            "post_id": post_id, "title": post.get("title", ""), "angle": post.get("angle") or "",
+            "content_type": post.get("content_type", ""), "product_ids": [str(p) for p in post.get("product_ids") or []],
+            **dict.fromkeys(_COUNTS, 0)}), counts)
+    return sorted(ads.values(), key=lambda ad: (-points(ad), -ad["visits"], ad["title"])), untagged
+
+
+async def product_results(store_id: str, landing: list[dict], sales: list[dict]) -> tuple[dict[str, dict], list[dict]]:
+    """(product id → visits, carts, checkouts, purchases, orders, units, for products on sale now; guide rows).
+    A visit to a product's page or to its guide article counts for the product."""
     catalogue = await product_store.list_products(store_id, limit=1000)   # on sale now
     by_handle = {str(p.get("handle") or "").lower(): p for p in catalogue if p.get("handle")}
     async with connect() as conn:  # every product ever synced, to name the ones that have since been removed
@@ -184,6 +214,27 @@ async def collect_store_results(store_id: str, *, days: int = WINDOW_DAYS) -> di
             item = entry(product)
             item["orders"] += _int(row.get("orders"))
             item["units"] += _int(row.get("net_items_sold"))
+    for item in products.values():
+        item["points"] = points(item)
+    return products, guide_rows
+
+
+async def collect_store_results(store_id: str, *, days: int = WINDOW_DAYS) -> dict[str, Any]:
+    """Ask Shopify for the last `days` days and store the snapshot. Raises if Shopify cannot be read."""
+    sctx = await load_store_context(store_id)
+    since = f"SINCE -{int(days)}d"
+    medium = _SAFE_VALUE.sub("", sctx.settings.utm.medium or "social") or "social"
+
+    landing, sales = await query_product_rows(sctx, since)
+    totals_rows = await _query(sctx, "FROM sessions " + _SHOW + _PEOPLE + since)
+    try:
+        tracked = await _query(sctx, "FROM sessions " + _SHOW + _PEOPLE + f"AND utm_medium = '{medium}' "
+                               f"GROUP BY utm_source, utm_content {since} ORDER BY sessions DESC LIMIT 1000")
+    except Exception as exc:  # tracking links are optional; the product figures do not depend on them
+        logger.warning("Store results: visits per post unavailable: %s", exc, extra={"store_id": store_id})
+        tracked = []
+    ads, ads_untagged = await ad_results(store_id, await query_paid_rows(sctx, since))
+    products, guide_rows = await product_results(store_id, landing, sales)
 
     posts: list[dict] = []
     by_network: dict[str, dict] = {}
@@ -207,8 +258,6 @@ async def collect_store_results(store_id: str, *, days: int = WINDOW_DAYS) -> di
             if str(pid) in products:  # already counted as visits to its page; kept to show where they came from
                 products[str(pid)]["post_visits"] += counts["visits"]
 
-    for item in products.values():
-        item["points"] = points(item)
     top = max((item["points"] for item in products.values()), default=0.0)
     for item in products.values():
         item["score"] = round(item["points"] / top, 3) if top > 0 else 0.0
@@ -223,6 +272,8 @@ async def collect_store_results(store_id: str, *, days: int = WINDOW_DAYS) -> di
         "posts": sorted(posts, key=lambda p: (-p["carts"], -p["visits"]))[:50],
         "by_network": sorted(by_network.values(), key=lambda r: -r["visits"]),
         "by_content_type": sorted(by_type.values(), key=lambda r: -r["visits"]),
+        "ads": ads[:20],
+        "ads_untagged": ads_untagged,
     }
     await observability.set_state(_STATE_KEY.format(store_id), snapshot)
     return {"products": len(snapshot["products"]), "posts": len(posts), "store": snapshot["store"],
@@ -249,3 +300,13 @@ def summary_for_planning(scores: dict[str, dict], *, limit: int = 8) -> list[dic
     return [{"id": item["product_id"], "store_visits": item["visits"], "added_to_cart": item["carts"],
              "reached_checkout": item["checkouts"], "sold": max(item["purchases"], item["orders"])}
             for item in ranked]
+
+
+def ads_for_planning(snapshot: dict | None, *, limit: int = 5) -> list[dict]:
+    """Autopilot videos that ran as paid ads, with what each brought, so planning can reuse the angles
+    that sold. [] without a recent snapshot."""
+    if not snapshot or time.time() - int(snapshot.get("generated_at") or 0) > MAX_AGE_SECONDS:
+        return []
+    return [{"angle": ad["angle"] or ad["title"], "content_type": ad["content_type"], "ad_visits": ad["visits"],
+             "added_to_cart": ad["carts"], "sold": ad["purchases"]}
+            for ad in snapshot.get("ads") or [] if ad.get("visits")][:limit]

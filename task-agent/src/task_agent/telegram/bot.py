@@ -22,7 +22,7 @@ from task_agent.social import SocialClient
 from task_agent.telegram.actions import BotContext, execute
 from task_agent.telegram.assistant import AssistantDeps, answer
 from task_agent.telegram.client import TelegramAPI, TelegramError
-from task_agent.telegram.notify import APPROVE_REJECT, Notifier
+from task_agent.telegram.notify import APPROVE_REJECT, Notifier, confirm_buttons
 from task_agent.telegram.store import TelegramStore
 
 log = logging.getLogger("task_agent.telegram")
@@ -33,8 +33,8 @@ HELP = """I'm your BioluxeLab assistant. You can:
   I'll show what I'm about to do, and nothing happens until you press Confirm.
 • Approve or reject posts with the buttons on their cards.
 
-Commands: /summary (morning summary now) · /queue (everything waiting for you) · /ads (this week's ad
-shortlist now) · /help"""
+Commands: /summary (morning summary now) · /queue (everything waiting for you) · /review (last week
+against the week before, now) · /ads (this week's ad shortlist now) · /help"""
 
 PROPOSAL_TTL_HOURS = 24
 
@@ -159,6 +159,8 @@ class TelegramBot:
             await self.notifier.morning(api, chat_id, force=True)
         elif command == "/ads":
             await self.notifier.ad_shortlist(api, chat_id, force=True)
+        elif command == "/review":
+            await self.notifier.weekly_review(api, chat_id, force=True)
         elif command == "/queue":
             sent = await self.notifier.post_cards(api, chat_id, resend=True)
             if not sent:
@@ -185,16 +187,7 @@ class TelegramBot:
             for action_id in deps.proposals:
                 action = self.tg.action(action_id)
                 if action:
-                    await api.send_message(
-                        chat_id,
-                        f"Confirm? {action['summary']}",
-                        [
-                            [
-                                {"text": "✅ Confirm", "callback_data": f"act:{action_id}:y"},
-                                {"text": "✖ Cancel", "callback_data": f"act:{action_id}:n"},
-                            ]
-                        ],
-                    )
+                    await api.send_message(chat_id, f"Confirm? {action['summary']}", confirm_buttons(action_id))
 
     async def _keep_typing(self, api: TelegramAPI, chat_id: int) -> None:
         with contextlib.suppress(TelegramError, asyncio.CancelledError):

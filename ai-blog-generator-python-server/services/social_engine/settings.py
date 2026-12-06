@@ -305,6 +305,18 @@ class AdShortlistSettings(_Model):
     utm_campaign: str = "autopilot-winners"
 
 
+class WeeklyReviewSettings(_Model):
+    """The Monday note (the Task Agent sends it on Telegram): last week against the week before, read from
+    Shopify, ending with up to three actions."""
+    min_count: int = Field(5, ge=1, le=100)            # a change is only called when one week has this many
+    noise_z: float = Field(2.0, ge=1.0, le=4.0)        # ...and it is this many standard deviations of a count
+    lookback_days: int = Field(28, ge=7, le=90)        # products, ads and the checkout are read over this window
+    page_min_visits: int = Field(10, ge=3, le=1000)    # a product page with this many visits and no cart is flagged
+    checkout_buy_share: float = Field(0.3, ge=0.0, le=1.0)   # flagged when fewer than this share of checkouts buy
+    focus_products: int = Field(2, ge=1, le=5)
+    focus_days: int = Field(7, ge=1, le=28)
+
+
 class PinterestSettings(_Model):
     """Which board a pin goes to, so Pinterest can tell what it is about. Anything not matched here goes to
     the channel's own board (Channels page)."""
@@ -480,6 +492,7 @@ class EngineSettings(_Model):
     guards: GuardSettings = Field(default_factory=GuardSettings)
     utm: UtmSettings = Field(default_factory=UtmSettings)
     ads: AdShortlistSettings = Field(default_factory=AdShortlistSettings)
+    review: WeeklyReviewSettings = Field(default_factory=WeeklyReviewSettings)
     pinterest: PinterestSettings = Field(default_factory=PinterestSettings)
     auto_promotions: AutoPromotionSettings = Field(default_factory=AutoPromotionSettings)
     founder_videos: FounderVideoSettings = Field(default_factory=FounderVideoSettings)

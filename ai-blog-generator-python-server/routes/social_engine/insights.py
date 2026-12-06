@@ -9,6 +9,7 @@ from pydantic import BaseModel
 
 from db.social_engine import jobs as job_store, observability
 from services.social_engine.analytics.reports import ad_candidates, learned_weights, performance_report
+from services.social_engine.analytics import weekly
 from services.social_engine.analytics.store_results import store_results
 from services.social_engine.errors import NotFoundError, ValidationError
 from services.social_engine.jobs import load_handlers, registry
@@ -35,6 +36,22 @@ async def analytics(store_id: str = "", days: int = 30) -> dict[str, Any]:
 @router.get("/analytics/ad-candidates")
 async def analytics_ad_candidates(store_id: str = "") -> dict[str, Any]:
     return await ad_candidates(await resolve_store_id(store_id))
+
+
+@router.get("/analytics/weekly-review")
+async def analytics_weekly_review(store_id: str = "") -> dict[str, Any]:
+    """The Monday note: last week against the week before, from Shopify, with up to three actions."""
+    return await weekly.weekly_review(await resolve_store_id(store_id))
+
+
+class ReviewAction(BaseModel):
+    store_id: str = ""
+    action_id: str
+
+
+@router.post("/analytics/weekly-review/apply")
+async def analytics_weekly_review_apply(payload: ReviewAction) -> dict[str, Any]:
+    return await weekly.apply_action(await resolve_store_id(payload.store_id), payload.action_id)
 
 
 @router.post("/analytics/collect")
