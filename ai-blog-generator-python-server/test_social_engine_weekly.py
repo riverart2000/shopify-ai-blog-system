@@ -65,7 +65,7 @@ def test_only_changes_beyond_ordinary_ups_and_downs_are_called():
 @pytest.mark.asyncio
 async def test_the_note_compares_the_weeks_and_ends_with_actions_closest_to_money_first(se_db, shopify):
     await _product(se_db, "1", "mask", "Gel Mask")
-    await _product(se_db, "2", "bowl", "Singing Bowl")
+    await _product(se_db, "2", "bowl", "Singing Bowl &amp; Co")      # as Shopify sends it
     await _product(se_db, "3", "mat", "Yoga Mat")
     shopify["landing"] = [_row(21, landing_page_path="/products/mask"), _row(8, 3, 2, 1, landing_page_path="/products/bowl"),
                           _row(5, 1, landing_page_path="/products/mat")]
@@ -86,8 +86,8 @@ async def test_the_note_compares_the_weeks_and_ends_with_actions_closest_to_mone
     checkout, focus, ads = review["actions"]
     assert "10 visits reached it and 2 bought" in checkout["text"] and not checkout["executable"]
     assert focus["executable"] and [p["product_id"] for p in focus["products"]] == ["2", "3"]
-    assert focus["text"].startswith("Feature “Singing Bowl” and “Yoga Mat” in next week's posts. They did best in the "
-                                    "shop in the last 28 days: Singing Bowl 8 visits, 3 carts, 1 sold; Yoga Mat")
+    assert focus["text"] == ("Feature these products in next week's posts. They did best in the shop in the last 28 days:\n"
+                             "   • Singing Bowl & Co: 8 visits, 3 carts, 1 sold\n   • Yoga Mat: 5 visits, 1 cart, 0 sold")
     assert "without the shortlist link" in ads["text"] and "14 visits → 1 cart → 1 checkout → 1 sale" in ads["text"]
     assert "1. Check the checkout" in text and "Tap Confirm below" in text
 
@@ -97,7 +97,7 @@ async def test_the_note_compares_the_weeks_and_ends_with_actions_closest_to_mone
         await weekly.apply_action(se_db, "2020-W01:focus")
     assert await weekly.active_focus(se_db) == []
     result = await weekly.apply_action(se_db, focus["id"])
-    assert "“Singing Bowl” and “Yoga Mat”" in result["message"]
+    assert "“Singing Bowl & Co” and “Yoga Mat”" in result["message"]
     assert [p["product_id"] for p in await weekly.active_focus(se_db)] == ["2", "3"]
 
     state = await observability.get_state(f"weekly_focus:{se_db}")

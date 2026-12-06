@@ -14,6 +14,7 @@ Channels are never proposed for switching off: the owner decided that.
 """
 from __future__ import annotations
 
+import html
 import math
 import time
 from datetime import datetime, timedelta
@@ -84,8 +85,12 @@ def _sales(rows: list[dict]) -> tuple[int, float]:
     return _int(row.get("orders")), amount
 
 
+def _title(item: dict) -> str:
+    return html.unescape(str(item.get("title") or ""))   # Shopify titles arrive HTML-escaped ("&amp;")
+
+
 def _names(items: list[dict]) -> str:
-    titles = [f"“{item['title']}”" for item in items]
+    titles = [f"“{_title(item)}”" for item in items]
     return titles[0] if len(titles) == 1 else ", ".join(titles[:-1]) + " and " + titles[-1]
 
 
@@ -108,19 +113,20 @@ def _actions(*, week: str, days: int, review, window: dict[str, int], products: 
                                 f"{max(p['purchases'], p['orders'])} sold in the last {days} days" for p in best}
         actions.append({
             "id": f"{week}:focus", "kind": "focus_products", "executable": True,
-            "text": f"Feature {_names(best)} in next week's posts. They did best in the shop in the last {days} days: "
-                    + "; ".join(f"{p['title']} {why[p['product_id']].rsplit(' in the last', 1)[0]}" for p in best) + ".",
-            "products": [{"product_id": p["product_id"], "title": p["title"], "why": why[p["product_id"]]} for p in best],
+            "text": f"Feature {'this product' if len(best) == 1 else 'these products'} in next week's posts. "
+                    f"They did best in the shop in the last {days} days:\n"
+                    + "\n".join(f"   • {_title(p)}: {why[p['product_id']].rsplit(' in the last', 1)[0]}" for p in best),
+            "products": [{"product_id": p["product_id"], "title": _title(p), "why": why[p["product_id"]]} for p in best],
         })
 
     sold = [ad for ad in ads if ad["carts"] or ad["purchases"]]
     idle = [ad for ad in ads if ad["visits"] >= review.min_count and not ad["carts"]]
     if sold:
         ad = sold[0]
-        todo("ads", f"Keep the budget on the ad for “{ad['title']}”: {_funnel(ad)} in {days} days.")
+        todo("ads", f"Keep the budget on the ad for “{_title(ad)}”: {_funnel(ad)} in {days} days.")
     elif idle:
         ad = idle[0]
-        todo("ads", f"Swap the ad for “{ad['title']}” for one from this week's shortlist: "
+        todo("ads", f"Swap the ad for “{_title(ad)}” for one from this week's shortlist: "
                     f"{_plural(ad['visits'], 'visit', 'visits')} and no cart in {days} days.")
     elif untagged["visits"] and not ads:
         todo("ads", f"Your paid ads brought {_funnel(untagged)} in {days} days, but without the shortlist link, so "
@@ -131,7 +137,7 @@ def _actions(*, week: str, days: int, review, window: dict[str, int], products: 
                    key=lambda p: (-p["visits"], p["title"]))
     if pages:
         page = pages[0]
-        todo("page", f"“{page['title']}” had {page['visits']} visits and no cart in {days} days. Check its price, "
+        todo("page", f"“{_title(page)}” had {page['visits']} visits and no cart in {days} days. Check its price, "
                      "photos and delivery time against shops selling the same thing.")
     return actions[:3]
 
@@ -183,7 +189,7 @@ async def weekly_review(store_id: str) -> dict[str, Any]:
                        ads=ads, untagged=untagged)
     if actions:
         lines += ["", "To do this week:"]
-        lines += [f"{number}. {action['text']}" + (" Tap Confirm below and the autopilot does it."
+        lines += [f"{number}. {action['text']}" + ("\n   Tap Confirm below and the autopilot does it."
                                                      if action["executable"] else "")
                   for number, action in enumerate(actions, 1)]
     await observability.set_state(_REVIEW_KEY.format(store_id),
