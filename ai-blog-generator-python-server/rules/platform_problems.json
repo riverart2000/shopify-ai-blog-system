@@ -6,6 +6,7 @@
   "retry_spacing_minutes": 30,
   "extra_posts_per_day": 1,
   "leave_alone_minutes_before_posting": 20,
+  "pause_channel_after_failures": 5,
 
   "never_retry": [
     "may have already published",

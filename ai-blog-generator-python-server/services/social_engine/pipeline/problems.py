@@ -13,6 +13,9 @@
 4. anything else is left failed with a plain explanation of what the owner
    should do.
 
+Before any of that, a channel whose last `pause_channel_after_failures` posts
+all failed is switched off and its waiting posts withdrawn (`_pause_if_failing`).
+
 Postiz refuses a whole request when one channel version in it is wrong. The
 error names that network; the other versions are sent again as they were.
 
@@ -54,6 +57,7 @@ FIXES_KEY = "problem_fixes"       # post options: target id → automatic change
 NOTED_KEY = "problem_noted"       # post options: problems already explained to the owner (said once)
 _DIAGNOSIS_PREFIX = "problem:diagnosis:"
 _EXTRAS_PREFIX = "problem:extras:"   # engine state: times of the posts added to a channel's days by a retry
+_PAUSED_PREFIX = "problem:paused:"   # engine state: when a channel was last switched off for failing in a row
 _STEP_SECONDS = 300
 _SEARCH_DAYS = 14
 _RETRY_RESPONSES = ("wait_for_reset", "retry_later", "retry_next_day")
@@ -304,6 +308,93 @@ async def _fix_text(sctx, rules: ProblemRules, target: dict, channel: dict, *, k
     return changed, done
 
 
+def _not_its_fault(rules: ProblemRules, target: dict) -> bool:
+    """A failure that says nothing about the channel itself: Postiz refused the request over another network's
+    version, a used-up daily allowance (sent again after the reset), or an error type the rules ignore."""
+    provider = str(target.get("provider") or "")
+    message = str(target.get("error_message") or "")
+    blamed = _blamed_provider(message)
+    rule = rules.match(provider, message)
+    return ((bool(blamed) and blamed != provider.strip().lower())
+            or (rule is not None and rule.response == "wait_for_reset")
+            or (target.get("error_type") or "") in rules.ignore_error_types)
+
+
+async def _failures_in_a_row(store_id: str, channel_id: str, rules: ProblemRules) -> int:
+    """The channel's own failed posts since its last published one (and since it was last switched off).
+    A post waiting for its automatic retry counts once that retry has failed too."""
+    since = int(await observability.get_state(_PAUSED_PREFIX + channel_id, 0) or 0)
+    done = await post_store.list_targets(store_id, statuses=("published", "failed"), channel_id=channel_id,
+                                         scheduled_from=since + 1, limit=5000)
+    failures = 0
+    for target in sorted(done, key=lambda t: int(t.get("scheduled_at") or 0), reverse=True):
+        if target["status"] == "published":
+            break
+        failures += not _not_its_fault(rules, target)
+    return failures
+
+
+async def _withdraw_waiting(sctx, channel_id: str, reason: str) -> tuple[int, int]:
+    """Cancel the channel's posts that have not gone out yet, taking them back out of Postiz.
+    Returns (withdrawn, left in Postiz because deleting failed)."""
+    from ..publishers import get_publisher
+    from .publish import refresh_post_status
+
+    waiting = await post_store.list_targets(sctx.store_id, statuses=("pending", "scheduled"), channel_id=channel_id,
+                                            limit=5000)
+    publisher = None
+    withdrawn = kept = 0
+    try:
+        for target in waiting:
+            if target.get("external_id"):
+                publisher = publisher or get_publisher(sctx, correlation_id=f"pause:{channel_id}")
+                try:
+                    await publisher.delete_post(target["external_id"])
+                except SocialEngineError as exc:
+                    logger.warning("Could not take %s out of Postiz: %s", target["id"], exc.message,
+                                   extra={"store_id": sctx.store_id, "correlation_id": target["post_id"]})
+                    kept += 1
+                    continue
+            if await post_store.transition_target(target["id"], from_statuses=(target["status"],), to_status="cancelled",
+                                                  external_id="", error_type="ChannelPaused", error_message=reason):
+                withdrawn += 1
+                await refresh_post_status(sctx.store_id, target["post_id"])
+    finally:
+        if publisher is not None:
+            await publisher.aclose()
+    return withdrawn, kept
+
+
+async def _pause_if_failing(sctx, rules: ProblemRules, target: dict) -> dict[str, Any] | None:
+    """Switch the channel off when its last `pause_channel_after_failures` posts all failed, so the autopilot
+    stops posting to a network that keeps refusing; its waiting posts come back out of Postiz. The owner
+    switches it on again on the Channels page once the account is fixed."""
+    limit = rules.pause_channel_after_failures
+    if not limit or _not_its_fault(rules, target):
+        return None
+    store_id, channel_id = sctx.store_id, str(target["channel_id"])
+    channel = await config_store.get_channel(store_id, channel_id)
+    if not channel or not channel.get("enabled"):
+        return None
+    failures = await _failures_in_a_row(store_id, channel_id, rules)
+    if failures < limit:
+        return None
+    await config_store.update_channel_preferences(store_id, channel_id, enabled=False)
+    await observability.set_state(_PAUSED_PREFIX + channel_id, int(time.time()))
+    provider = str(target.get("provider") or channel.get("provider") or "")
+    name = f"{provider} ({channel.get('name')})" if channel.get("name") else provider
+    latest = " ".join(str(target.get("error_message") or "no reason given").split())[:200]
+    withdrawn, kept = await _withdraw_waiting(sctx, channel_id, f"{name} was switched off after {failures} failed posts in a row.")
+    left = f" {kept} could not be taken out of Postiz and may still fail there." if kept else ""
+    await record(
+        store_id, "channel", channel_id,
+        f"{name} switched off: its last {failures} posts all failed (latest: {latest}). "
+        f"{withdrawn} waiting post(s) cancelled.{left} Fix the account, then switch it back on in Channels.",
+        level="error", stage="problem", data={"failures": failures, "withdrawn": withdrawn, "kept": kept},
+    )
+    return {"response": "channel_paused", "failures": failures, "withdrawn": withdrawn}
+
+
 async def handle_failed_target(store_id: str, target_id: str, *, allow_ai: bool = True) -> dict[str, Any]:
     """Decide and carry out the response to one failed channel version. Safe to call again."""
     rules = load_rules()
@@ -322,6 +413,10 @@ async def handle_failed_target(store_id: str, target_id: str, *, allow_ai: bool 
     sctx = await load_store_context(store_id, correlation_id=post["id"])
     zone = ZoneInfo(sctx.settings.schedule.timezone)
     note_key = f"{provider}:{_message_key(provider, message)}"
+
+    paused = await _pause_if_failing(sctx, rules, target)
+    if paused is not None:
+        return paused
 
     if rules.blocks_retry(message):
         await _note_once(

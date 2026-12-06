@@ -124,6 +124,7 @@ class ProblemRules(_Strict):
     retry_spacing_minutes: int = Field(ge=1, le=720)
     extra_posts_per_day: int = Field(ge=1, le=10)
     leave_alone_minutes_before_posting: int = Field(ge=1, le=720)
+    pause_channel_after_failures: int = Field(ge=0, le=50)   # 0 = never switch a channel off
     never_retry: list[str]
     ignore_error_types: list[str]
     ai: AIDiagnosisRules

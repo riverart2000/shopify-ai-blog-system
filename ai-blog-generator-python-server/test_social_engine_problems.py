@@ -29,6 +29,7 @@ RULES = {
     "retry_spacing_minutes": 30,
     "extra_posts_per_day": 1,
     "leave_alone_minutes_before_posting": 20,
+    "pause_channel_after_failures": 3,
     "never_retry": ["may have already published"],
     "ignore_error_types": ["MissingInPostiz"],
     "ai": {"enabled": True, "min_retry_minutes": 15, "max_retry_minutes": 720, "remember_days": 30},
@@ -597,3 +598,82 @@ async def test_waiting_x_posts_with_tags_are_cleaned_before_they_fail(se_db, mon
     x, fb = await post_store.get_target(ids[0]), await post_store.get_target(ids[1])
     assert x["status"] == "pending" and "<p>" not in x["caption"] and x["scheduled_at"] == when
     assert fb["status"] == "scheduled" and fb["caption"] == TAGGED            # only the networks named in the rules
+
+
+# ------------------------------------------------- a channel that keeps failing
+
+NO_REASON = "The platform rejected this post (no message from Postiz)."
+
+
+async def _waiting(store_id: str, channel: str, provider: str, *, status: str, in_hours: int) -> str:
+    when = int(time.time()) + in_hours * 3600
+    post_id, _ = await post_store.create_post(store_id, {
+        "content_type": "single_product", "product_ids": [], "status": "scheduled", "scheduled_at": when,
+        "options": {"channel_ids": [channel]},
+    })
+    ids = await post_store.replace_targets(store_id, post_id, [
+        {"channel_id": channel, "provider": provider, "caption": "Hi", "scheduled_at": when},
+    ])
+    await post_store.update_target(ids[0], status=status, external_id=f"ext-{ids[0]}" if status == "scheduled" else "")
+    return ids[0]
+
+
+@pytest.mark.asyncio
+async def test_a_channel_that_keeps_failing_is_switched_off_and_its_waiting_posts_withdrawn(se_db, monkeypatch):
+    from services.social_engine import publishers
+
+    await _channels(se_db)
+    _, published = await _failed(se_db, provider="x", channel="x", ago=9000)
+    await post_store.update_target(published, status="published", error_message="")
+    deleted = []
+
+    class Publisher:
+        async def delete_post(self, external_id):
+            deleted.append(external_id)
+
+        async def aclose(self):
+            pass
+
+    monkeypatch.setattr(publishers, "get_publisher", lambda *a, **k: Publisher())
+    scheduled = await _waiting(se_db, "x", "x", status="scheduled", in_hours=5)
+    pending = await _waiting(se_db, "x", "x", status="pending", in_hours=30)
+    other = await _waiting(se_db, "fb", "facebook", status="scheduled", in_hours=5)
+
+    _, first = await _failed(se_db, provider="x", channel="x", message=NO_REASON, ago=8000)
+    _, second = await _failed(se_db, provider="x", channel="x", message=NO_REASON, ago=7000)
+    assert (await problems.handle_failed_target(se_db, second, allow_ai=False))["response"] == "retry_later"
+    assert (await config_store.get_channel(se_db, "x"))["enabled"]          # two in a row: not yet
+    await post_store.update_target(second, status="failed", error_message=NO_REASON)   # its retry failed too
+
+    _, third = await _failed(se_db, provider="x", channel="x", message=NO_REASON, ago=6000)
+    outcome = await problems.handle_failed_target(se_db, third, allow_ai=False)
+    assert outcome["response"] == "channel_paused" and outcome["failures"] == 3 and outcome["withdrawn"] == 2
+    assert not (await config_store.get_channel(se_db, "x"))["enabled"]
+    assert deleted == [f"ext-{scheduled}"]
+    for target_id in (scheduled, pending):
+        target = await post_store.get_target(target_id)
+        assert target["status"] == "cancelled" and target["error_type"] == "ChannelPaused"
+    assert (await post_store.get_target(third))["status"] == "failed"          # not sent again
+    assert (await post_store.get_target(other))["status"] == "scheduled"      # other channels untouched
+
+    # Switched back on by the owner: the old failures no longer count.
+    await config_store.update_channel_preferences(se_db, "x", enabled=True)
+    _, fresh = await _failed(se_db, provider="x", channel="x", message=NO_REASON, ago=-60)
+    assert (await problems.handle_failed_target(se_db, fresh, allow_ai=False))["response"] == "retry_later"
+    assert (await config_store.get_channel(se_db, "x"))["enabled"]
+
+
+@pytest.mark.asyncio
+async def test_failures_that_are_not_the_channels_fault_never_switch_it_off(se_db):
+    await _channels(se_db)
+    blamed = 'postiz: posts.create failed with HTTP 400: {"statusCode":400,"provider":"instagram"}'
+    for ago in (9000, 8000, 7000):
+        await _failed(se_db, provider="x", channel="x", message=blamed, ago=ago)     # Postiz blamed another network
+    _, own = await _failed(se_db, provider="x", channel="x", message=NO_REASON, ago=6000)
+    assert (await problems.handle_failed_target(se_db, own, allow_ai=False))["response"] == "retry_later"
+    for ago in (9000, 8000, 7000):
+        await _failed(se_db, ago=ago)                                               # YouTube's daily allowance
+    _, quota = await _failed(se_db, ago=6000)
+    assert (await problems.handle_failed_target(se_db, quota, allow_ai=False))["response"] == "wait_for_reset"
+    assert (await config_store.get_channel(se_db, "x"))["enabled"]
+    assert (await config_store.get_channel(se_db, "yt"))["enabled"]

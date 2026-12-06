@@ -36,6 +36,16 @@ Limits on every automatic retry:
 - a channel takes at most `extra_posts_per_day` retried posts a day on top of its normal ones, at least
   `retry_spacing_minutes` from its other posts.
 
+## A channel that keeps failing
+
+When a channel's last `pause_channel_after_failures` posts all failed with no published post in between,
+the channel is switched off: no new posts are planned for it, its waiting posts are cancelled and taken back
+out of Postiz, and an error in Activity says why. A post waiting for its automatic retry counts once that
+retry has failed too. Failures that are not the channel's fault never count: Postiz refusing the request over
+another network's version, a used-up daily allowance (`wait_for_reset`), and `ignore_error_types`. Switch the
+channel back on in Channels once the account is fixed; only failures after that count. `0` never switches a
+channel off.
+
 ## Fixing the post itself
 
 Only text is changed, and only on the channel version that was refused.
