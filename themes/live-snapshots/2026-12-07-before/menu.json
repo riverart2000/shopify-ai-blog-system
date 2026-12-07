@@ -1,0 +1,243 @@
+{
+ "id": "gid://shopify/Menu/337939824985",
+ "handle": "main-menu",
+ "title": "Main menu",
+ "items": [
+  {
+   "id": "gid://shopify/MenuItem/934305956185",
+   "title": "Shop by product",
+   "type": "HTTP",
+   "url": "/collections/all",
+   "resourceId": null,
+   "items": [
+    {
+     "id": "gid://shopify/MenuItem/934305988953",
+     "title": "Yoga",
+     "type": "COLLECTION",
+     "url": "/collections/yoga-practice",
+     "resourceId": "gid://shopify/Collection/697463505241",
+     "items": []
+    },
+    {
+     "id": "gid://shopify/MenuItem/934306021721",
+     "title": "Home fitness",
+     "type": "COLLECTION",
+     "url": "/collections/home-fitness",
+     "resourceId": "gid://shopify/Collection/697524289881",
+     "items": []
+    },
+    {
+     "id": "gid://shopify/MenuItem/934306054489",
+     "title": "Meditation",
+     "type": "COLLECTION",
+     "url": "/collections/meditation-essentials",
+     "resourceId": "gid://shopify/Collection/697463538009",
+     "items": []
+    },
+    {
+     "id": "gid://shopify/MenuItem/934306087257",
+     "title": "Sound healing",
+     "type": "COLLECTION",
+     "url": "/collections/sound-healing",
+     "resourceId": "gid://shopify/Collection/697463570777",
+     "items": []
+    },
+    {
+     "id": "gid://shopify/MenuItem/934306120025",
+     "title": "Aromatherapy & relaxation",
+     "type": "COLLECTION",
+     "url": "/collections/aromatherapy-relaxation",
+     "resourceId": "gid://shopify/Collection/697524355417",
+     "items": []
+    },
+    {
+     "id": "gid://shopify/MenuItem/934306152793",
+     "title": "Beauty",
+     "type": "COLLECTION",
+     "url": "/collections/beauty-anti-ageing",
+     "resourceId": "gid://shopify/Collection/697524322649",
+     "items": []
+    },
+    {
+     "id": "gid://shopify/MenuItem/934306185561",
+     "title": "Health care",
+     "type": "COLLECTION",
+     "url": "/collections/health-care",
+     "resourceId": "gid://shopify/Collection/698512900441",
+     "items": []
+    },
+    {
+     "id": "gid://shopify/MenuItem/934306218329",
+     "title": "Mindful decor",
+     "type": "COLLECTION",
+     "url": "/collections/mindful-decor",
+     "resourceId": "gid://shopify/Collection/697463472473",
+     "items": []
+    },
+    {
+     "id": "gid://shopify/MenuItem/934306251097",
+     "title": "All products",
+     "type": "HTTP",
+     "url": "/collections/all",
+     "resourceId": null,
+     "items": []
+    }
+   ]
+  },
+  {
+   "id": "gid://shopify/MenuItem/934306283865",
+   "title": "Shop by goal",
+   "type": "HTTP",
+   "url": "/collections/all",
+   "resourceId": null,
+   "items": [
+    {
+     "id": "gid://shopify/MenuItem/934306316633",
+     "title": "Sleep & recovery",
+     "type": "COLLECTION",
+     "url": "/collections/sleep-recovery",
+     "resourceId": "gid://shopify/Collection/726073442649",
+     "items": []
+    },
+    {
+     "id": "gid://shopify/MenuItem/934306349401",
+     "title": "Stress relief & relaxation",
+     "type": "COLLECTION",
+     "url": "/collections/stress-relief-relaxation",
+     "resourceId": "gid://shopify/Collection/726073475417",
+     "items": []
+    },
+    {
+     "id": "gid://shopify/MenuItem/934306382169",
+     "title": "Comfort, posture & mobility",
+     "type": "COLLECTION",
+     "url": "/collections/comfort-posture-mobility",
+     "resourceId": "gid://shopify/Collection/726073540953",
+     "items": []
+    },
+    {
+     "id": "gid://shopify/MenuItem/934306414937",
+     "title": "Strength & home fitness",
+     "type": "COLLECTION",
+     "url": "/collections/strength-home-fitness",
+     "resourceId": "gid://shopify/Collection/726073573721",
+     "items": []
+    },
+    {
+     "id": "gid://shopify/MenuItem/934306447705",
+     "title": "Beauty & self-care",
+     "type": "COLLECTION",
+     "url": "/collections/beauty-self-care",
+     "resourceId": "gid://shopify/Collection/726073606489",
+     "items": []
+    },
+    {
+     "id": "gid://shopify/MenuItem/934306480473",
+     "title": "Meditation & mindfulness",
+     "type": "COLLECTION",
+     "url": "/collections/meditation-mindfulness",
+     "resourceId": "gid://shopify/Collection/726073639257",
+     "items": []
+    }
+   ]
+  },
+  {
+   "id": "gid://shopify/MenuItem/934306513241",
+   "title": "Kits",
+   "type": "COLLECTION",
+   "url": "/collections/hero-kits",
+   "resourceId": "gid://shopify/Collection/721072193881",
+   "items": []
+  },
+  {
+   "id": "gid://shopify/MenuItem/934306546009",
+   "title": "Gifts",
+   "type": "COLLECTION",
+   "url": "/collections/gift-ideas",
+   "resourceId": "gid://shopify/Collection/697471730009",
+   "items": []
+  },
+  {
+   "id": "gid://shopify/MenuItem/854411641177",
+   "title": "Guides",
+   "type": "BLOG",
+   "url": "/blogs/the-ultimate-health-wellness-resource",
+   "resourceId": "gid://shopify/Blog/128478839129",
+   "items": [
+    {
+     "id": "gid://shopify/MenuItem/854787719513",
+     "title": "Stress & mindfulness",
+     "type": "BLOG",
+     "url": "/blogs/stress-mindfulness-mental-wellness-hub",
+     "resourceId": "gid://shopify/Blog/128520880473",
+     "items": []
+    },
+    {
+     "id": "gid://shopify/MenuItem/854787752281",
+     "title": "Sleep & recovery",
+     "type": "BLOG",
+     "url": "/blogs/sleep-recovery-hub",
+     "resourceId": "gid://shopify/Blog/128520782169",
+     "items": []
+    },
+    {
+     "id": "gid://shopify/MenuItem/854787785049",
+     "title": "Pain relief & posture",
+     "type": "BLOG",
+     "url": "/blogs/pain-relief-posture-fix-hub",
+     "resourceId": "gid://shopify/Blog/128520814937",
+     "items": []
+    },
+    {
+     "id": "gid://shopify/MenuItem/854787817817",
+     "title": "Home fitness & mobility",
+     "type": "BLOG",
+     "url": "/blogs/home-fitness-mobility-hub",
+     "resourceId": "gid://shopify/Blog/128520847705",
+     "items": []
+    },
+    {
+     "id": "gid://shopify/MenuItem/855410180441",
+     "title": "Inside the products",
+     "type": "BLOG",
+     "url": "/blogs/inside-the-products",
+     "resourceId": "gid://shopify/Blog/128595591513",
+     "items": []
+    },
+    {
+     "id": "gid://shopify/MenuItem/858551320921",
+     "title": "All articles",
+     "type": "BLOG",
+     "url": "/blogs/blog-hub",
+     "resourceId": "gid://shopify/Blog/128960299353",
+     "items": []
+    }
+   ]
+  },
+  {
+   "id": "gid://shopify/MenuItem/852520796505",
+   "title": "About",
+   "type": "HTTP",
+   "url": "/pages/about-bio-luxe-lab",
+   "resourceId": null,
+   "items": [
+    {
+     "id": "gid://shopify/MenuItem/930729754969",
+     "title": "People & Resources I Recommend",
+     "type": "PAGE",
+     "url": "/pages/people-and-resources-i-recommend",
+     "resourceId": "gid://shopify/Page/727425974617",
+     "items": []
+    }
+   ]
+  },
+  {
+   "id": "gid://shopify/MenuItem/930669855065",
+   "title": "Events",
+   "type": "COLLECTION",
+   "url": "/collections/events",
+   "resourceId": "gid://shopify/Collection/724795064665",
+   "items": []
+  }
+ ]
+}

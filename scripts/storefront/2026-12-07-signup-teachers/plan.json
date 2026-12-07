@@ -1,0 +1,42 @@
+{
+  "snapshot_dir": "themes/live-snapshots/2026-12-07",
+  "hero": {
+    "template": "templates/index.json",
+    "section": "slideshow_XCTb9P",
+    "slide_height": "small"
+  },
+  "signup": {
+    "code": "WELCOME10",
+    "anchor": "email-signup",
+    "liquid_file": "email-signup.liquid",
+    "footer_file": "sections/footer-group.json",
+    "footer_section": "footer",
+    "footer_group": "group_dxfQMA",
+    "block_id": "email_signup_offer",
+    "announcement": {
+      "file": "sections/header-group.json",
+      "section": "announcement_bar_modern",
+      "block_id": "announcement_signup",
+      "copy_settings_from": "announcement_delivery",
+      "text": "New here? 10% off your first order when you join our emails"
+    }
+  },
+  "teachers": {
+    "discount": {
+      "code": "TEACHER20",
+      "percent": 20,
+      "title": "Teachers & practitioners: 20% off every order",
+      "once_per_customer": false
+    },
+    "page": {
+      "handle": "teachers-practitioners",
+      "title": "Teachers & practitioners",
+      "body_file": "teachers-page.html"
+    },
+    "menu": {
+      "handle": "main-menu",
+      "title": "Teachers",
+      "before": "Guides"
+    }
+  }
+}

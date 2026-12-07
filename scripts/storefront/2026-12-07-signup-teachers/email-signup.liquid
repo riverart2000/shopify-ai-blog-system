@@ -1,0 +1,23 @@
+{%- comment -%} Footer email signup; the welcome code shows once someone has joined. __CODE__ and __ANCHOR__ come from plan.json. {%- endcomment -%}
+{%- form 'customer', id: '__ANCHOR__', style: 'scroll-margin-top:8rem;max-width:26rem' -%}
+  <input type="hidden" name="contact[tags]" value="newsletter">
+  <p class="h5" style="margin:0 0 .5rem">10% off your first order</p>
+  {%- if form.posted_successfully? -%}
+    <p role="status" style="margin:0">
+      <strong>You're in.</strong> Your code is <strong>__CODE__</strong>.
+      <a href="/discount/__CODE__?redirect={{ request.path | url_encode }}" style="text-decoration:underline">Apply it to my basket</a>
+    </p>
+  {%- else -%}
+    <p style="margin:0 0 .75rem">Join our emails for new arrivals and offers.</p>
+    {{ form.errors | default_errors }}
+    <div style="display:flex;gap:.5rem;flex-wrap:wrap">
+      <label class="visually-hidden" for="__ANCHOR__-email">Email address</label>
+      <input id="__ANCHOR__-email" type="email" name="contact[email]" autocomplete="email" placeholder="Email address" required
+        style="flex:1 1 12rem;padding:.65rem .8rem;border:1px solid currentColor;border-radius:4px;background:#fff;color:#111">
+      <button type="submit" class="button">Get my code</button>
+    </div>
+    <p style="margin:.6rem 0 0;font-size:.75rem;opacity:.8">
+      Unsubscribe at any time. <a href="{{ shop.privacy_policy.url }}" style="text-decoration:underline">Privacy policy</a>
+    </p>
+  {%- endif -%}
+{%- endform -%}
