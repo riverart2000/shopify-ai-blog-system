@@ -5,7 +5,7 @@ from typing import Any, Callable, Iterable
 
 from .connection import connect, dumps, loads, now, row_to_dict, rows_to_dicts
 
-_PRODUCT_JSON = {"tags": [], "images": [], "variants": [], "collections": []}
+_PRODUCT_JSON = {"tags": [], "images": [], "videos": [], "variants": [], "collections": []}
 
 _PRODUCT_COLUMNS = (
     "gid", "handle", "title", "description", "product_type", "vendor", "status", "url",
@@ -62,17 +62,17 @@ async def _write_product(conn: Any, store_id: str, product: dict) -> None:
     columns = list(values)
     await conn.execute(
         f"""INSERT INTO social_products
-            (store_id, product_id, {', '.join(columns)}, tags_json, images_json, variants_json,
+            (store_id, product_id, {', '.join(columns)}, tags_json, images_json, videos_json, variants_json,
              collections_json, first_seen_at, synced_at, deleted_at)
-            VALUES (?, ?, {', '.join('?' * len(columns))}, ?, ?, ?, ?, ?, ?, NULL)
+            VALUES (?, ?, {', '.join('?' * len(columns))}, ?, ?, ?, ?, ?, ?, ?, NULL)
             ON CONFLICT(store_id, product_id) DO UPDATE SET
             {', '.join(f'{c}=excluded.{c}' for c in columns)},
-            tags_json=excluded.tags_json, images_json=excluded.images_json,
+            tags_json=excluded.tags_json, images_json=excluded.images_json, videos_json=excluded.videos_json,
             variants_json=excluded.variants_json, collections_json=excluded.collections_json,
             synced_at=excluded.synced_at, deleted_at=NULL""",
         (
             store_id, str(product["product_id"]), *[values[c] for c in columns],
-            dumps(product.get("tags") or []), dumps(product.get("images") or []),
+            dumps(product.get("tags") or []), dumps(product.get("images") or []), dumps(product.get("videos") or []),
             dumps(product.get("variants") or []), dumps(product.get("collections") or []),
             timestamp, timestamp,
         ),

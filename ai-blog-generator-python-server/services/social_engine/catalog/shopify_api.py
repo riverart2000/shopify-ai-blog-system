@@ -35,6 +35,7 @@ SERVICE = "shopify"
 PAGE_SIZE = 50
 MAX_QUERY_COST = 1000             # Shopify's single-query requested-cost limit
 IMAGES_PER_PRODUCT = 10
+VIDEOS_PER_PRODUCT = 4
 VARIANTS_PER_PRODUCT = 50
 COLLECTIONS_PER_PRODUCT = 20
 COLLECTIONS_PAGE_SIZE = 50
@@ -108,6 +109,9 @@ fragment CatalogProduct on Product {{
   onlineStoreUrl publishedAt createdAt updatedAt {total}
   featuredMedia {{ ... on MediaImage {{ {_IMAGE} }} }}
   media(first: {IMAGES_PER_PRODUCT}) {{ nodes {{ ... on MediaImage {{ {_IMAGE} }} }} }}
+  videos: media(first: {VIDEOS_PER_PRODUCT}, query: "media_type:VIDEO") {{
+    nodes {{ ... on Video {{ duration sources {{ url format width height }} }} }}
+  }}
   variants(first: {VARIANTS_PER_PRODUCT}) {{
     nodes {{ id legacyResourceId title price compareAtPrice sku availableForSale {quantity} }}
   }}

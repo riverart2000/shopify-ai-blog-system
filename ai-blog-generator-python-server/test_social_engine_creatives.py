@@ -21,7 +21,7 @@ import db
 from db.social_engine import config_store
 from services.social_engine import http as se_http
 from services.social_engine.creatives import storage
-from services.social_engine.creatives.base import RenderProduct, RenderRequest
+from services.social_engine.creatives.base import RenderedMedia, RenderProduct, RenderRequest
 from services.social_engine.creatives.brand import (
     build_palette, contrast_ratio, hex_to_rgb, resolve_brand, resolve_color,
 )
@@ -636,6 +636,28 @@ async def test_classic_video_renders_with_thumbnail(cdn):
     with open(video.path, "rb") as handle:
         head = handle.read(4096)
     assert b"moov" in head, "+faststart puts the moov atom first"
+
+
+@requires_ffmpeg
+@pytest.mark.asyncio
+async def test_a_products_own_clip_opens_the_video_and_a_broken_clip_falls_back_to_pictures(cdn, tmp_path):
+    clip = tmp_path / "clip.mp4"   # 9:16, shorter than a clip slot, a different frame rate
+    await video_mod.run_tool([video_mod.find_binary("ffmpeg"), "-loglevel", "error", "-f", "lavfi", "-i",
+                              "testsrc=size=360x640:rate=24:duration=3", "-pix_fmt", "yuv420p", str(clip)], timeout=60)
+
+    async def render(videos: list[dict]) -> RenderedMedia:
+        item = product(0, images=3)
+        item.videos = videos
+        req = request_for("classic_video", ["portrait"], products=[item])
+        req.content_type = ContentType.PRODUCT_VIDEO
+        return next(m for m in await TemplateRenderer().render(req) if m.kind == "video")
+
+    video = await render([{"url": str(clip), "duration_ms": 3000}])
+    assert video.source == "ffmpeg:classic_video+clips" and (video.width, video.height) == FORMAT_SIZES["portrait"]
+    # clip 3.0 + two pictures 2.4 each + price 2.8 + end 2.6, less four half-second crossfades
+    assert abs(video.duration_ms - 11200) < 300
+    fallback = await render([{"url": str(tmp_path / "gone.mp4"), "duration_ms": 3000}])
+    assert fallback.source == "ffmpeg:classic_video" and fallback.duration_ms > 8000
 
 
 @requires_ffmpeg

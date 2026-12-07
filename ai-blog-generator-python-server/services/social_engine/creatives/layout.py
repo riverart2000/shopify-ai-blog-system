@@ -63,6 +63,7 @@ class ProductInfo:
     compare_at: str = ""
     discount_pct: float = 0.0
     image_urls: list[str] = field(default_factory=list)
+    videos: list[dict] = field(default_factory=list)
     description: str = ""
     collections: list[str] = field(default_factory=list)
     url: str = ""

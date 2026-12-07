@@ -497,12 +497,17 @@ CREATE TABLE IF NOT EXISTS social_listing_accounts (
 );
 """
 
+_V6_PRODUCT_VIDEOS = """
+ALTER TABLE social_products ADD COLUMN videos_json TEXT NOT NULL DEFAULT '[]';
+"""
+
 MIGRATIONS: tuple[Migration, ...] = (
     Migration(1, "core tables", _V1_CORE),
     Migration(2, "founder videos", _V2_FOUNDER_VIDEOS),
     Migration(3, "photo audits", _V3_PHOTO_AUDITS),
     Migration(4, "directory listings", _V4_LISTINGS),
     Migration(5, "listing worker steps and accounts", _V5_LISTING_WORKER),
+    Migration(6, "product video clips", _V6_PRODUCT_VIDEOS),
 )
 
 LATEST_VERSION = MIGRATIONS[-1].version

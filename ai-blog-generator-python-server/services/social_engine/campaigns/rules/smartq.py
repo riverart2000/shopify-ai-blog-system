@@ -187,14 +187,18 @@ class SmartQRule(CampaignRule):
                     choice["content_type"], choice["template_key"] = slot["content_type"], ""
                 content_type = choice.get("content_type") or slot["content_type"]
                 need = max(1, products_needed(content_type, config.max_products_per_post))
-                by_id = {str(p["product_id"]): p for p in candidates}
+                # A product video is cut from the product's own clips when it has any: those products go first.
+                pools = [_with_clips(candidates, busy), candidates] if content_type == ContentType.PRODUCT_VIDEO \
+                    else [candidates]
+                by_id = {str(p["product_id"]): p for p in (pools[0] or candidates)}
                 products = [by_id[pid] for pid in choice.get("product_ids") or [] if pid in by_id and pid not in busy][:need]
-                if len(products) < need:
-                    products += await pick_products(
-                        rctx, count=need - len(products), order=config.order, candidates=candidates,
-                        exclude_ids=busy | {str(p["product_id"]) for p in products},
-                        allow_reposting=config.allow_reposting,
-                    )
+                for pool in pools:
+                    if len(products) < need:
+                        products += await pick_products(
+                            rctx, count=need - len(products), order=config.order, candidates=pool,
+                            exclude_ids=busy | {str(p["product_id"]) for p in products},
+                            allow_reposting=config.allow_reposting,
+                        )
                 if len(products) < need and always_fill:
                     # Keep the slot filled: reuse the least-recently-posted products.
                     products += await pick_products(
@@ -225,6 +229,10 @@ class SmartQRule(CampaignRule):
         return items
 
 
+def _with_clips(candidates: list[dict], busy: set[str]) -> list[dict]:
+    return [p for p in candidates if p.get("videos") and str(p["product_id"]) not in busy]
+
+
 def _first(values: list[str] | None) -> str:
     return values[0] if values else ""
 
@@ -252,6 +260,8 @@ async def _ai_choices(
     from ...analytics.weekly import active_focus
 
     available = [p for p in candidates if str(p["product_id"]) not in busy] or list(candidates)
+    if all(s["content_type"] == ContentType.PRODUCT_VIDEO for s in slots):
+        available = _with_clips(available, busy) or available   # choose among the products with their own clips
     on_offer = {str(p["product_id"]) for p in available}
     performance: dict = {}   # most important first: the prompt shows a limited length of it
     try:   # the owner's choice from the weekly note, and what the videos did when run as ads

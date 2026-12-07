@@ -23,6 +23,7 @@ class RenderProduct:
     compare_at: str = ""            # display string or "" when not on sale
     discount_pct: float = 0.0
     image_urls: list[str] = field(default_factory=list)
+    videos: list[dict] = field(default_factory=list)   # the product's own clips: {url, duration_ms}
     description: str = ""
     tags: list[str] = field(default_factory=list)
     collections: list[str] = field(default_factory=list)

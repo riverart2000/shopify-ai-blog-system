@@ -75,6 +75,7 @@ def make_products(products: Iterable[RenderProduct], brand: ResolvedBrand) -> li
             index=index, product_id=str(product.product_id), title=(product.title or "").strip(), price=price,
             compare_at=compare, discount_pct=max(0.0, min(99.0, discount)),
             image_urls=[u for u in (product.image_urls or []) if u and u.strip()],
+            videos=[v for v in (product.videos or []) if v.get("url")],
             description=product.description or "", collections=list(product.collections or []),
             url=product.url or "",
         ))

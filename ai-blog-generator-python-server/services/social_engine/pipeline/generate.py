@@ -111,6 +111,7 @@ def _render_product(product: dict, sctx: StoreContext, *, image_offset: int):
         url=product.get("url") or sctx.product_url(product.get("handle", "")), price=price,
         price_value=float(product.get("price_min") or 0), compare_at=compare,
         discount_pct=float(product.get("discount_pct") or 0), image_urls=images,
+        videos=list(product.get("videos") or []),
         description=(product.get("description") or "")[:600], tags=list(product.get("tags") or []),
         collections=[c.get("title", "") for c in product.get("collections") or []],
     )

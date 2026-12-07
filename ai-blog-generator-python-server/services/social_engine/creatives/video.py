@@ -2,7 +2,8 @@
 
 Structure: intro slide (hero image + title) → 1–4 product shots with Ken Burns
 motion (zoompan) and a caption overlay → price/sticker slide → end card
-(CTA, logo, website), joined with crossfades (xfade). 30 fps H.264 yuv420p,
+(CTA, logo, website), joined with crossfades (xfade). A product with its own
+clips opens on those instead of the intro slide, and its pictures fill the rest. 30 fps H.264 yuv420p,
 `+faststart`, AAC audio (brand music trimmed and faded, else silence).
 The multi-product version shows a product grid intro and one shot per product.
 """
@@ -36,6 +37,9 @@ logger = logging.getLogger("ai_blog_server.social_engine.creatives")
 FPS = 30
 CROSSFADE = 0.5
 MIN_SECONDS, MAX_SECONDS = 8.0, 15.0
+MAX_CLIPS = 2             # of the product's own clips per video
+CLIP_SECONDS = 4.5        # how long each one plays
+SHOTS_WITH_CLIPS = 3      # clips plus pictures, so the video stays under MAX_SECONDS
 FFMPEG_TIMEOUT = 240.0
 FFPROBE_TIMEOUT = 30.0
 MOTION_SCALE = 2          # Ken Burns source is rendered at 2× to keep zoompan smooth
@@ -115,9 +119,9 @@ async def run_tool(args: list[str], *, timeout: float, tool: str = "ffmpeg") -> 
 
 @dataclass
 class VideoSlide:
-    kind: str                       # still | motion
+    kind: str                       # still | motion | clip
     duration: float
-    image: Path
+    image: Path | str               # a clip's file or URL when kind is "clip"
     overlay: Path | None = None
     motion: str = "zoom_in"         # zoom_in | zoom_out | pan_right | pan_left
 
@@ -190,6 +194,11 @@ def _render_motion(prepared: Prepared, fmt: str, img: Image.Image, workdir: Path
     canvas = _motion_canvas(img, big, prepared.brand.colors["background"])
     image_path = workdir / f"motion_{index}.jpg"
     image_path.write_bytes(encode_jpeg(canvas, quality=93))
+    return image_path, _render_overlay(prepared, fmt, workdir, index, texts, products)
+
+
+def _render_overlay(prepared: Prepared, fmt: str, workdir: Path, index: int,
+                    texts: dict[str, str], products: list[ProductInfo]) -> Path:
     ctx = prepared.context(fmt, texts=texts, products=products)
     ctx.background = prepared.brand.colors["secondary"]
     layers = [layer for layer in video_slide_spec("motion_overlay", fmt)["layers"]
@@ -197,7 +206,7 @@ def _render_motion(prepared: Prepared, fmt: str, img: Image.Image, workdir: Path
     overlay = render_layers(ctx, layers, transparent=True)
     overlay_path = workdir / f"overlay_{index}.png"
     overlay_path.write_bytes(encode_png(overlay))
-    return image_path, overlay_path
+    return overlay_path
 
 
 def _image_list(prepared: Prepared, multi: bool) -> list[tuple[ProductInfo, str]]:
@@ -212,7 +221,14 @@ def _image_list(prepared: Prepared, multi: bool) -> list[tuple[ProductInfo, str]
     return [(product, url) for i in range(count) if (url := image_url_for(product, i, offset))]
 
 
-def _plan_sync(prepared: Prepared, fmt: str, workdir: Path, shots: list[tuple[ProductInfo, str]], multi: bool) -> VideoPlan:
+def _clips(prepared: Prepared, multi: bool) -> list[dict]:
+    """The product's own clips to open with: moving footage beats a slideshow of stills."""
+    return [] if multi else prepared.products[0].videos[:MAX_CLIPS]
+
+
+def _plan_sync(prepared: Prepared, fmt: str, workdir: Path, shots: list[tuple[ProductInfo, str]], multi: bool,
+               clips: list[dict] | None = None) -> VideoPlan:
+    clips = clips or []
     frame = FRAMES[fmt]
     plan = VideoPlan(fmt, frame.W, frame.H)
     slides: list[VideoSlide] = []
@@ -221,9 +237,18 @@ def _plan_sync(prepared: Prepared, fmt: str, workdir: Path, shots: list[tuple[Pr
         plan.thumbnail = _render_still(prepared, "multi_intro", fmt, intro)
     else:
         plan.thumbnail = _render_still(prepared, "intro", fmt, intro)
-    slides.append(VideoSlide("still", 2.6, intro))
+    if clips:   # open on the footage; the first clip's caption carries the title
+        shots = shots[:max(1, SHOTS_WITH_CLIPS - len(clips))]
+        for index, clip in enumerate(clips):
+            kicker, caption = _captions(prepared, prepared.products[0], index)
+            texts = {"caption": caption, "caption_kicker": kicker if caption else ""}
+            overlay_path = _render_overlay(prepared, fmt, workdir, index, texts, prepared.products[:1])
+            seconds = min(CLIP_SECONDS, (clip.get("duration_ms") or 0) / 1000 or CLIP_SECONDS)
+            slides.append(VideoSlide("clip", seconds, clip["url"], overlay_path))
+    else:
+        slides.append(VideoSlide("still", 2.6, intro))
     motions = ("zoom_in", "pan_right", "zoom_out", "pan_left")
-    for index, (product, url) in enumerate(shots):
+    for index, (product, url) in enumerate(shots, start=len(clips)):
         img = prepared.images[url]
         if multi:
             kicker, caption = product.price if prepared.options.get("show_price", True) else "", product.title
@@ -274,7 +299,21 @@ def build_ffmpeg_args(ffmpeg: str, plan: VideoPlan, output: Path, music: str = "
     index = 0
     labels: list[str] = []
     for number, slide in enumerate(plan.slides):
-        if slide.kind == "motion":
+        if slide.kind == "clip":
+            w, h, d = plan.width, plan.height, slide.duration
+            args += ["-t", f"{d:.3f}", "-i", str(slide.image), "-i", str(slide.overlay)]
+            # Whatever its shape, the clip sits whole on a blurred copy of itself; a short one holds its last frame.
+            filters.append(
+                f"[{index}:v]fps={FPS},split[a{number}][b{number}];"
+                f"[a{number}]scale={w}:{h}:force_original_aspect_ratio=increase,crop={w}:{h},boxblur=24:2[bg{number}];"
+                f"[b{number}]scale={w}:{h}:force_original_aspect_ratio=decrease[fg{number}];"
+                f"[bg{number}][fg{number}]overlay=(W-w)/2:(H-h)/2,tpad=stop_mode=clone:stop_duration={d:.3f},"
+                f"setsar=1,format=yuv420p[m{number}];"
+                f"[m{number}][{index + 1}:v]overlay=0:0:format=auto:eof_action=repeat,"
+                f"trim=duration={d:.3f},fps={FPS},format=yuv420p,settb=AVTB,setpts=PTS-STARTPTS[s{number}]"
+            )
+            index += 2
+        elif slide.kind == "motion":
             args += ["-i", str(slide.image)]
             image_input = index
             index += 1
@@ -390,20 +429,30 @@ async def render_video(prepared: Prepared, formats: list[str], fetcher: ImageFet
     find_binary("ffprobe")
     music = _music_path(prepared)
     multi, shots = await _prepare_assets(prepared, formats, fetcher)
+    clips = _clips(prepared, multi)
     request = prepared.request
     source = f"ffmpeg:{prepared.template.key}"
     media: list[RenderedMedia] = []
     for fmt in formats:
         workdir = Path(tempfile.mkdtemp(prefix="se-video-"))
         try:
-            plan = await asyncio.to_thread(_plan_sync, prepared, fmt, workdir, shots, multi)
+            plan = await asyncio.to_thread(_plan_sync, prepared, fmt, workdir, shots, multi, clips)
             final = media_path(request.store_id, request.post_id, fmt, 0, "mp4")
             tmp = temp_path_for(final)
-            args = build_ffmpeg_args(ffmpeg, plan, tmp, music)
             timeout = float(prepared.options.get("ffmpeg_timeout") or FFMPEG_TIMEOUT)
             try:
-                async with _semaphore():
-                    await run_tool(args, timeout=timeout)
+                try:
+                    async with _semaphore():
+                        await run_tool(build_ffmpeg_args(ffmpeg, plan, tmp, music), timeout=timeout)
+                except SocialEngineError as exc:
+                    if not clips:
+                        raise
+                    # A clip that cannot be fetched or read must not cost the day's video: use the pictures.
+                    logger.warning("Post %s: product clips unusable (%s); rendering from pictures", request.post_id, exc)
+                    clips = []
+                    plan = await asyncio.to_thread(_plan_sync, prepared, fmt, workdir, shots, multi)
+                    async with _semaphore():
+                        await run_tool(build_ffmpeg_args(ffmpeg, plan, tmp, music), timeout=timeout)
                 info = await probe_video(tmp)
                 _validate_probe(info, plan)
                 stored = await asyncio.to_thread(finalize_file, tmp, final)
@@ -418,7 +467,7 @@ async def render_video(prepared: Prepared, formats: list[str], fetcher: ImageFet
         media.append(RenderedMedia(
             path=stored.path, kind="video", format=fmt, mime="video/mp4", width=plan.width, height=plan.height,
             bytes=stored.bytes, sha256=stored.sha256, duration_ms=int(round(info["duration"] * 1000)),
-            role="primary", position=0, source=source,
+            role="primary", position=0, source=source + ("+clips" if clips else ""),
         ))
         media.append(RenderedMedia(
             path=thumb.path, kind="image", format=fmt, mime="image/jpeg", width=plan.width, height=plan.height,

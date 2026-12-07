@@ -394,3 +394,19 @@ async def test_publish_now_moves_post_time_to_now(se_db, cdn):
     assert post["status"] in ("scheduled", "published"), post["error_message"]
     assert abs(post["scheduled_at"] - time.time()) < 120
     assert all(abs(t["scheduled_at"] - time.time()) < 120 for t in post["targets"])
+
+
+@pytest.mark.asyncio
+async def test_product_videos_go_first_to_products_with_their_own_clips(se_db, cdn):
+    await _setup(se_db)
+    clip_product = await product_store.get_product(se_db, "3")   # not on sale, so "on_sale_first" would pick "1"
+    await product_store.upsert_product(se_db, {**clip_product, "videos": [{"url": "https://cdn.test/3.mp4", "duration_ms": 8000}]})
+    campaign_id = await config_store.save_campaign(se_db, {
+        "name": "Videos", "rule_type": "smartq", "status": "active", "approval_mode": "manual",
+        "config": {"order": "on_sale_first", "posts_per_day": {"product_video": 1}},
+    })
+    result = await evaluate_campaign(se_db, campaign_id, seed=1)
+    assert result["planned"] >= 1, result
+    posts = await post_store.list_posts(se_db, campaign_id=campaign_id)
+    first = min(posts, key=lambda p: p["scheduled_at"])
+    assert first["product_ids"] == ["3"], [(p["scheduled_at"], p["product_ids"]) for p in posts]

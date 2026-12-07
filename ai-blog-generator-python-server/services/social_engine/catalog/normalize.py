@@ -121,6 +121,18 @@ def _image_from(raw: Any) -> dict | None:
     }
 
 
+def _videos_from(nodes: Iterable[dict]) -> list[dict]:
+    """The product's own Shopify-hosted clips: the largest MP4 of each."""
+    videos = []
+    for node in nodes:
+        mp4 = [s for s in node.get("sources") or [] if s.get("format") == "mp4" and s.get("url")]
+        if mp4:
+            best = max(mp4, key=lambda s: s.get("height") or 0)
+            videos.append({"url": str(best["url"]), "duration_ms": int(node.get("duration") or 0),
+                           "width": _int_or_none(best.get("width")), "height": _int_or_none(best.get("height"))})
+    return videos
+
+
 def _image_key(url: str) -> str:
     """Dedupe key: Shopify CDN URLs differ only by `?v=` cache busters for the same file."""
     return url.split("?", 1)[0].strip().lower()
@@ -267,6 +279,7 @@ def normalize_product(node: dict, *, storefront_url: str, default_currency: str 
         "published_at": str(node.get("publishedAt") or ""),
         "tags": _tags(node.get("tags")),
         "images": images,
+        "videos": _videos_from(connection_nodes(node.get("videos"))),
         "variants": variants,
         "collections": [c for c in collections if c["id"]],
     }
@@ -286,6 +299,8 @@ def content_hash(product: dict) -> str:
     payload = {field: product.get(field) for field in _HASH_FIELDS}
     payload["tags"] = sorted(tag.lower() for tag in product.get("tags") or [])
     payload["images"] = image_urls(product)
+    if product.get("videos"):   # only when there are clips, so products without any keep their hash
+        payload["videos"] = [video["url"] for video in product["videos"]]
     payload["variants"] = [
         [v.get("title"), v.get("price"), v.get("compare_at_price"), bool(v.get("available"))]
         for v in product.get("variants") or []

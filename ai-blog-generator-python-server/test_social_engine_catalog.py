@@ -734,3 +734,20 @@ async def test_eligible_products_applies_outfy_rules(se_db):
     assert ids(await eligible_products(se_db, exclude_tags=["calm"])) == [7, 9]
     assert ids(await eligible_products(se_db, exclude_product_ids=["7", 9])) == [1]
     assert ids(await eligible_products(se_db, collection_ids=[])) == [1, 7, 9]
+
+
+@pytest.mark.asyncio
+async def test_a_products_own_clips_are_synced_and_stored(se_db):
+    node = make_node(7)
+    node["videos"] = {"nodes": [{}, {"duration": 8000, "sources": [
+        {"url": "https://cdn.shopify.com/v/7-480.mp4", "format": "mp4", "width": 270, "height": 480},
+        {"url": "https://cdn.shopify.com/v/7-1080.mp4", "format": "mp4", "width": 606, "height": 1080},
+        {"url": "https://cdn.shopify.com/v/7.m3u8", "format": "m3u8", "width": 606, "height": 1080},
+    ]}]}
+    product = normalize_product(node, storefront_url=STOREFRONT)
+    assert product["videos"] == [{"url": "https://cdn.shopify.com/v/7-1080.mp4", "duration_ms": 8000,
+                                  "width": 606, "height": 1080}]
+    plain = normalize_product(make_node(7), storefront_url=STOREFRONT)
+    assert plain["videos"] == [] and plain["content_hash"] != product["content_hash"]
+    await store_product(se_db, product, initial_import=True)
+    assert (await product_store.get_product(se_db, "7"))["videos"] == product["videos"]
