@@ -532,6 +532,20 @@ CREATE INDEX IF NOT EXISTS idx_social_founder_scripts_store
 ALTER TABLE social_founder_videos ADD COLUMN script_id TEXT NOT NULL DEFAULT '';
 """
 
+# Founder notes: long thoughts saved as Joe types, to carry on later (and, later, the PDF book's source).
+# Scripts remember their chosen length (0 = founder_videos.script_minutes).
+_V9_FOUNDER_NOTES = """
+CREATE TABLE IF NOT EXISTS social_founder_notes (
+    id          TEXT PRIMARY KEY,
+    store_id    TEXT NOT NULL,
+    body        TEXT NOT NULL DEFAULT '',
+    created_at  INTEGER NOT NULL,
+    updated_at  INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_social_founder_notes_store ON social_founder_notes(store_id, updated_at);
+ALTER TABLE social_founder_scripts ADD COLUMN minutes INTEGER NOT NULL DEFAULT 0;
+"""
+
 MIGRATIONS: tuple[Migration, ...] = (
     Migration(1, "core tables", _V1_CORE),
     Migration(2, "founder videos", _V2_FOUNDER_VIDEOS),
@@ -541,6 +555,7 @@ MIGRATIONS: tuple[Migration, ...] = (
     Migration(6, "product video clips", _V6_PRODUCT_VIDEOS),
     Migration(7, "product markets", _V7_PRODUCT_MARKETS),
     Migration(8, "founder video scripts", _V8_FOUNDER_SCRIPTS),
+    Migration(9, "founder notes and script length", _V9_FOUNDER_NOTES),
 )
 
 LATEST_VERSION = MIGRATIONS[-1].version

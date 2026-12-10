@@ -3,7 +3,7 @@ import type { ActionFunctionArgs, LoaderFunctionArgs } from "react-router";
 import { Form, Link, useActionData, useLoaderData, useNavigation, useRevalidator } from "react-router";
 
 import { useSocial } from "../components/social/context";
-import { FounderScriptsSection, ScriptSelect, scriptsBusy, type ScriptsResponse } from "../components/social/FounderScripts";
+import { FounderScriptsSection, ScriptSelect, scriptsBusy, type FounderNote, type ScriptsResponse } from "../components/social/FounderScripts";
 import { providerLabel } from "../components/social/vocab";
 import { ActionBanner, Badge, Banner, Card, EmptyState, Field, Hidden, LoadError, SectionHeader, TimeText, useBusy } from "../components/social/ui";
 import {
@@ -33,17 +33,18 @@ const UPLOAD_LIMIT_MB = 95;
 export const loader = async ({ request }: LoaderFunctionArgs) => {
   await authenticate.admin(request);
   try {
-    const [data, products, scripts] = await Promise.all([
+    const [data, products, scripts, notes] = await Promise.all([
       seFetch<FounderResponse>("/founder-videos"),
       seFetch<{ products: Product[] }>("/products", { query: { available_only: true, page_size: 200 } }).catch(() => ({ products: [] as Product[] })),
       seFetch<ScriptsResponse>("/founder-scripts"),
+      seFetch<{ notes: FounderNote[] }>("/founder-notes"),
     ]);
-    return { ...data, products: products.products, scripts, error: "" };
+    return { ...data, products: products.products, scripts, notes: notes.notes, error: "" };
   } catch (error) {
     return {
       videos: [] as FounderVideo[], drop_folder: "", processed_folder: "", waiting_files: [] as string[],
       settings: null as FounderResponse["settings"] | null, extensions: [] as string[], products: [] as Product[],
-      scripts: null as ScriptsResponse | null, error: errorMessage(error),
+      scripts: null as ScriptsResponse | null, notes: [] as FounderNote[], error: errorMessage(error),
     };
   }
 };
@@ -74,9 +75,21 @@ export const action = async ({ request }: ActionFunctionArgs) => {
       }
       case "write": {
         await seFetch(`/founder-scripts/${seg(safeId(formString(form, "script_id")))}/write`, {
-          body: { style: formString(form, "style"), model: formString(form, "model"), notes: formString(form, "notes") },
+          body: {
+            style: formString(form, "style"), model: formString(form, "model"), notes: formString(form, "notes"),
+            minutes: Number(formString(form, "minutes")) || 0,
+          },
         });
         return { message: "Writing the script. It takes a few minutes; this page updates by itself." };
+      }
+      case "save_note": {
+        const body = String(form.get("body") ?? "");
+        const result = await seFetch<{ note: unknown }>("/founder-notes", { body: { id: formString(form, "note_id"), body } });
+        return { message: "", data: { note: result.note } };
+      }
+      case "delete_note": {
+        await seFetch(`/founder-notes/${seg(safeId(formString(form, "note_id")))}/delete`, { method: "POST" });
+        return { message: "Note deleted." };
       }
       case "delete_script": {
         await seFetch(`/founder-scripts/${seg(safeId(formString(form, "script_id")))}/delete`, { method: "POST" });
@@ -158,7 +171,7 @@ export default function FounderVideos() {
     <div className="sa-stack">
       <ActionBanner result={result} />
 
-      {data.scripts ? <FounderScriptsSection data={data.scripts} products={data.products} busy={busy} /> : null}
+      {data.scripts ? <FounderScriptsSection data={data.scripts} notes={data.notes} products={data.products} busy={busy} /> : null}
 
       <Card>
         <SectionHeader

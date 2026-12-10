@@ -375,3 +375,44 @@ async def test_registry_timeout_message_is_readable(sctx, monkeypatch):
         await founder_scripts.write_script(sctx, script_id)
     error = (await scripts_db.get_script(sctx.store_id, script_id))["error"]
     assert "fallback model" not in error and "no reply within" in error
+
+
+# ------------------------------------------------------------- notes + script length
+
+@pytest.mark.asyncio
+async def test_notes_save_carry_on_and_delete(sctx):
+    first = (await script_routes.save_founder_note(script_routes.NoteRequest(body="Mornings on the mat")))["note"]
+    again = (await script_routes.save_founder_note(script_routes.NoteRequest(id=first["id"], body="Mornings on the mat\nand more")))["note"]
+    assert again["id"] == first["id"] and again["body"].endswith("and more")
+    second = (await script_routes.save_founder_note(script_routes.NoteRequest(body="Travel bag")))["note"]
+    assert [n["id"] for n in (await script_routes.list_founder_notes())["notes"]] == [second["id"], first["id"]]
+    with pytest.raises(ValidationError):
+        await script_routes.save_founder_note(script_routes.NoteRequest(body="   "))
+    await save_settings(sctx.store_id, {"founder_videos": {"note_max_chars": 1000}})
+    with pytest.raises(ValidationError):
+        await script_routes.save_founder_note(script_routes.NoteRequest(id=first["id"], body="x" * 1001))
+    await script_routes.delete_founder_note(first["id"])
+    assert [n["id"] for n in (await script_routes.list_founder_notes())["notes"]] == [second["id"]]
+
+
+@pytest.mark.asyncio
+async def test_long_thoughts_go_to_ideas(sctx):
+    out = await script_routes.request_ideas(script_routes.IdeasRequest(thoughts="x" * 10000, count=2))
+    assert out["ok"]
+    await save_settings(sctx.store_id, {"founder_videos": {"note_max_chars": 5000}})
+    with pytest.raises(ValidationError):
+        await script_routes.request_ideas(script_routes.IdeasRequest(thoughts="x" * 6000, count=2))
+
+
+@pytest.mark.asyncio
+async def test_chosen_length_is_kept_and_used(sctx):
+    script_id = await _idea(sctx)
+    await script_routes.write_founder_script(script_id, script_routes.WriteRequest(minutes=3))
+    assert (await scripts_db.get_script(sctx.store_id, script_id))["minutes"] == 3
+    fake = FakeLLM(_script()).install()
+    await founder_scripts.write_script(sctx, script_id)
+    assert "3-minute video" in fake.prompt()
+    with pytest.raises(ValidationError):
+        await script_routes.write_founder_script(script_id, script_routes.WriteRequest(minutes=999))
+    listed = await script_routes.list_founder_scripts()
+    assert {"script_minutes_min", "script_minutes_max", "note_max_chars", "note_autosave_seconds"} <= set(listed["settings"])

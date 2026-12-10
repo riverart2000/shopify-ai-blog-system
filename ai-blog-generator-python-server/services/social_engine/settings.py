@@ -415,7 +415,11 @@ class FounderVideoSettings(_Model):
     clip_days_apart: int = Field(1, ge=0, le=7)           # clip N goes out N*days_apart days after the first
     max_source_minutes: int = Field(40, ge=1, le=120)     # refuse recordings that would burn the month's minutes
     # Script studio: ideas and clip-shaped scripts from the owner's thoughts.
-    script_minutes: int = Field(8, ge=2, le=30)           # target length of a full video
+    script_minutes: int = Field(8, ge=2, le=30)           # target length of a full video (the page's default)
+    script_minutes_min: int = Field(2, ge=1, le=30)       # shortest length the page offers
+    script_minutes_max: int = Field(20, ge=2, le=60)      # longest length the page offers
+    note_max_chars: int = Field(20000, ge=1000, le=100000)  # longest saved note / thoughts sent for ideas
+    note_autosave_seconds: int = Field(2, ge=1, le=30)    # a note saves itself this long after typing stops
     script_max_tokens: int = Field(8192, ge=1024, le=32768)
     model_timeout_seconds: int = Field(600, ge=30, le=1800)  # how long ideas/scripts wait for the chosen model (Grok took 274 s for one script)
     script_intro_seconds: int = Field(20, ge=5, le=120)    # the full video's spoken intro (and outro)

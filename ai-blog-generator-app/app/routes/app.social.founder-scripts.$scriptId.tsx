@@ -3,7 +3,7 @@ import type { ActionFunctionArgs, LoaderFunctionArgs } from "react-router";
 import { Form, Link, redirect, useActionData, useLoaderData } from "react-router";
 
 import {
-  ModelSelect, SCRIPT_STATUS, StyleSelect, type FounderScript, type ScriptBody, type ScriptsResponse,
+  LengthField, ModelSelect, SCRIPT_STATUS, StyleSelect, type FounderScript, type ScriptBody, type ScriptsResponse,
 } from "../components/social/FounderScripts";
 import { ActionBanner, Badge, Banner, Card, Field, Hidden, LoadError, usePolling, useBusy } from "../components/social/ui";
 import { SocialEngineError, errorMessage, formString, runIntent, safeId, seFetch, seg } from "../lib/social-engine.server";
@@ -19,9 +19,9 @@ export const loader = async ({ request, params }: LoaderFunctionArgs) => {
       seFetch<{ script: FounderScript }>(`/founder-scripts/${seg(scriptId)}`),
       seFetch<ScriptsResponse>("/founder-scripts"),
     ]);
-    return { script: detail.script, model_choices: list.model_choices, styles: list.styles, error: "" };
+    return { script: detail.script, model_choices: list.model_choices, styles: list.styles, settings: list.settings, error: "" };
   } catch (error) {
-    return { script: null, model_choices: [], styles: [], error: errorMessage(error) };
+    return { script: null, model_choices: [], styles: [], settings: null, error: errorMessage(error) };
   }
 };
 
@@ -55,7 +55,10 @@ export const action = async ({ request, params }: ActionFunctionArgs) => {
     switch (intent) {
       case "write": {
         await seFetch(`${path}/write`, {
-          body: { style: formString(form, "style"), model: formString(form, "model"), notes: formString(form, "notes") },
+          body: {
+            style: formString(form, "style"), model: formString(form, "model"), notes: formString(form, "notes"),
+            minutes: Number(formString(form, "minutes")) || 0,
+          },
         });
         return { message: "Rewriting the script with your notes. This page updates by itself when it's ready." };
       }
@@ -80,7 +83,7 @@ function CopyButton({ text, label }: { text: string; label: string }) {
 }
 
 export default function FounderScriptPage() {
-  const { script, model_choices: modelChoices, styles, error } = useLoaderData<typeof loader>();
+  const { script, model_choices: modelChoices, styles, settings, error } = useLoaderData<typeof loader>();
   const result = useActionData<typeof action>();
   const { busy } = useBusy();
   const [editing, setEditing] = useState(false);
@@ -159,11 +162,12 @@ export default function FounderScriptPage() {
         <Form method="post" className="sa-stack">
           <Hidden values={{ intent: "write" }} />
           <Field label={written ? "What to change" : "Anything to add (optional)"} help="Your own story, a point to add, what to cut. It's added to your thoughts for this script.">
-            <textarea name="notes" rows={4} maxLength={4000} className="sa-input" required={written} />
+            <textarea name="notes" rows={4} maxLength={settings?.note_max_chars} className="sa-input" required={written} />
           </Field>
           <div className="sa-grid sa-grid-2">
             <StyleSelect styles={styles} value={script.style} />
             <ModelSelect choices={modelChoices} value={script.model_choice} />
+            {settings ? <LengthField settings={settings} value={script.minutes} /> : null}
           </div>
           <div className="sa-row">
             <button type="submit" className="sa-btn sa-btn-primary" disabled={busy || script.status === "writing"}>{written ? "Rewrite" : "Write script"}</button>

@@ -55,6 +55,10 @@ Both go through the normal generate → guard → AI review → approval → pub
 
 The top of the Founder videos page is a script studio for recording days.
 
+0. **Notes.** "Your thoughts" is a saved note (`social_founder_notes`, migration v9). It saves itself
+   `note_autosave_seconds` after typing stops. The list above it opens older notes to carry on writing,
+   on any device. Notes can be up to `note_max_chars` long. They are also the planned source for the
+   PDF book.
 1. **Ideas.** Write your thoughts (a theme, a story, an opinion, what customers ask), optionally pick
    products, choose the model and how many ideas, then press "Get ideas". With no products picked, the
    model is offered products sold in both the UK and the US, because posts go to every account. Ideas
@@ -85,7 +89,10 @@ try again or pick the other model.
 
 | Setting | Default | What it controls |
 | --- | --- | --- |
-| `script_minutes` | 8 | Length of the full video |
+| `script_minutes` | 8 | Default length of a script; each script can choose its own (kept on the script) |
+| `script_minutes_min` / `script_minutes_max` | 2 / 20 | Lengths the page offers |
+| `note_max_chars` | 20000 | Longest note, and longest thoughts sent for ideas |
+| `note_autosave_seconds` | 2 | A note saves itself this long after typing stops |
 | `script_intro_seconds` | 20 | Length of the spoken intro and outro |
 | `words_per_minute` | 150 | Speaking pace the length targets assume |
 | `script_max_tokens` | 8192 | Room for a long word-for-word script |

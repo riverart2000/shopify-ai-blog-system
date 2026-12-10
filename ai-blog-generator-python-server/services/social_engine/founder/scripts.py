@@ -108,9 +108,9 @@ def _thoughts_block(thoughts: str) -> str:
     return f"THE FOUNDER'S OWN THOUGHTS (build on these first)\n{thoughts.strip() or '(none given)'}"
 
 
-def _timing(sctx: StoreContext) -> tuple[int, int]:
+def _timing(sctx: StoreContext, minutes: int = 0) -> tuple[int, int]:
     fv = sctx.settings.founder_videos
-    seconds = max(1, (fv.script_minutes * 60 - 2 * fv.script_intro_seconds) // fv.clips_per_video)
+    seconds = max(1, ((minutes or fv.script_minutes) * 60 - 2 * fv.script_intro_seconds) // fv.clips_per_video)
     return fv.clips_per_video, seconds
 
 
@@ -210,13 +210,14 @@ async def write_script(sctx: StoreContext, script_id: str) -> dict:
     try:
         await _check_choice(sctx, row["model_choice"])
         fv = sctx.settings.founder_videos
-        segments, seconds = _timing(sctx)
+        minutes = row.get("minutes") or fv.script_minutes
+        segments, seconds = _timing(sctx, minutes)
         products = await product_store.get_products(sctx.store_id, row["product_ids"]) if row["product_ids"] else []
         prompt = "\n\n".join([
             _thoughts_block(row["thoughts"]),
             f"THE VIDEO\nTitle: {row['title']}\nAngle: {row['angle']}\nFormat: {row['format'] or 'any'}",
             products_block(products, sctx.settings.brand, include_price=False),
-            (f"TASK\nWrite the script for a {fv.script_minutes}-minute video, about {fv.words_per_minute} spoken words a "
+            (f"TASK\nWrite the script for a {minutes}-minute video, about {fv.words_per_minute} spoken words a "
              f"minute. Intro: at most {fv.script_intro_seconds} seconds, word for word. Then exactly {segments} segments; each is "
              f"about {seconds} seconds and must stand alone as a short clip: its hook grabs a scroller who has not "
              "seen the rest, and its close lands without needing the next segment. Outro: one or two lines, word for "
