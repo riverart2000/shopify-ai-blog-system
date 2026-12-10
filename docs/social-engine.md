@@ -117,7 +117,9 @@ or both (each ships from a warehouse in its own country).
   where each product is sold.
 - **Wrong-country clicks.** A shopper who opens a product their country can't buy gets the theme's 404 page,
   which for `/products/` links says "This product isn't available in <country>" above the bestsellers list
-  (Shopify filters it by market).
+  (Shopify filters it by market). Shopify's 404 page has no `request.path`, so a small script picks the
+  message in the browser (`sections/main-404.liquid` on the live theme). A browser arriving with no cookies
+  may instead be redirected to the homepage by Shopify.
 
 Every post's `market` (`services/social_engine/markets.py`):
 

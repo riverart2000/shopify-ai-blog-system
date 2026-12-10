@@ -1,7 +1,14 @@
-{%- comment -%} A product link from another country (or a removed product): say so; the product list below only shows what ships here. {%- endcomment -%}
-{%- if request.path contains '/products/' -%}
+{%- comment -%} A product link from another country (or a removed product): say so; the product list below only shows what ships here. Shopify's 404 has no request path, so the browser picks the message. {%- endcomment -%}
+<div data-wrong-country style="display: none">
   <h1 class="h2">__HEADING__</h1>
   <p>__TEXT__</p>
-{%- else -%}
+</div>
+<div data-not-found style="display: contents">
   __BLOCKS__
-{%- endif -%}
+</div>
+<script>
+  if (/\/products\//.test(location.pathname)) {
+    document.querySelector('[data-wrong-country]').style.display = 'contents';
+    document.querySelector('[data-not-found]').style.display = 'none';
+  }
+</script>

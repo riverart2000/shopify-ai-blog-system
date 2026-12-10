@@ -63,9 +63,10 @@ def not_found_page():
       nodes{ filename body{ ... on OnlineStoreThemeFileBodyText{content} } } } } }""", {"t": theme_id, "f": [nf["file"]]})["theme"]["files"]["nodes"]
     live = nodes[0]["body"]["content"]
     snapshot("before", nf["file"], live)
-    if "request.path contains '/products/'" in live:
+    if "data-wrong-country" in live:
         print(f"{nf['file']}: already changed")
         return
+    live = (ROOT / f"{PLAN['snapshot_dir']}-before" / nf["file"]).read_text()   # build on the true original
     if live.count(nf["replaces"]) != 1:
         raise SystemExit(f"{nf['file']} no longer has exactly one {nf['replaces']}: check the live theme by hand.")
     liquid = ((HERE / nf["liquid_file"]).read_text().replace("__HEADING__", nf["heading"])
