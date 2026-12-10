@@ -35,7 +35,7 @@ This file is written for coding agents. It is intended to answer three questions
 - Production deploy, snapshot and launch-agent helpers for the M5. `SERVER_README.md` explains production.
 
 `docs/`
-- Feature guides. Social Autopilot: `docs/social-engine.md` and `docs/social-engine/` (brands, Postiz, listings). Store work: `docs/store/`.
+- Feature guides. Social Autopilot: `docs/social-engine.md` and `docs/social-engine/` (brands, Postiz, listings, founder videos, free books). Store work: `docs/store/`.
 
 `themes/`
 - Downloaded copies of the shop's Shopify themes (see `themes/README.md`).
@@ -260,7 +260,7 @@ Start here:
 - Blog Generator: loads Shopify shop context, asks the Python backend for a draft, lets the merchant edit it, then publishes through the backend.
 - Optionally links the post to a selected product.
 
-Other route groups: `app.social.*` (Social Autopilot), `app.agent.*` (Task Agent), `app.landing-pages*`, `app.seo-growth`, `app.intelligence`, `app.product-blogs`, `app.schedule`, `app.models`, `app.prompts`, `app.settings`, `app.reviews`, `app.wellness-quiz`. Storefront-facing routes without admin auth: `reviews-public`, `wellness-quiz-public`, `wellness-quiz` (app proxy), and `webhooks.*`.
+Other route groups: `app.social.*` (Social Autopilot), `app.agent.*` (Task Agent), `app.landing-pages*`, `app.seo-growth`, `app.intelligence`, `app.product-blogs`, `app.schedule`, `app.models`, `app.prompts`, `app.settings`, `app.reviews`, `app.wellness-quiz`. Storefront-facing routes without admin auth: `reviews-public`, `wellness-quiz-public`, `wellness-quiz` (app proxy), `wellness-quiz_.free-book` (free book signup, same proxy), and `webhooks.*`.
 
 ### Server Helpers
 

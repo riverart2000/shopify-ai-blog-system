@@ -1,0 +1,92 @@
+{%- comment -%}
+  Free guides: one card per published book, in the order set in Social Autopilot → Free books.
+  The list is the shop metafield __NS__.__KEY__ (list of free_book metaobjects). The email box posts to the
+  app proxy (__SIGNUP__), which tags the customer with the book and returns the PDF link.
+{%- endcomment -%}
+{%- assign books = shop.metafields.__NS__.__KEY__.value -%}
+<div class="page-width free-guides">
+  <style>
+    .free-guides__grid{display:grid;gap:2.5rem;grid-template-columns:repeat(auto-fill,minmax(16rem,1fr));padding-block:1rem 4rem}
+    .free-guides__book{display:flex;flex-direction:column;gap:.75rem;scroll-margin-top:8rem}
+    .free-guides__cover{width:100%;height:auto;aspect-ratio:1/1.414;object-fit:cover;border-radius:6px;box-shadow:0 6px 20px rgba(0,0,0,.12)}
+    .free-guides__title{margin:.25rem 0 0}
+    .free-guides__subtitle{margin:0;opacity:.8}
+    .free-guides__form{display:flex;gap:.5rem;flex-wrap:wrap;margin-top:auto}
+    .free-guides__form input[type=email]{flex:1 1 11rem;padding:.65rem .8rem;border:1px solid currentColor;border-radius:4px;background:#fff;color:#111}
+    .free-guides__trap{position:absolute!important;left:-9999px!important;width:1px;height:1px;overflow:hidden}
+    .free-guides__note{margin:0;font-size:.75rem;opacity:.8}
+    .free-guides__status:empty{display:none}
+  </style>
+  {%- if books and books.size > 0 -%}
+    <div class="free-guides__grid">
+      {%- for book in books -%}
+        {%- assign handle = book.system.handle -%}
+        <article class="free-guides__book" id="book-{{ handle }}">
+          {%- assign cover = book.cover.value -%}
+          {%- if cover -%}
+            {{ cover | image_url: width: 800 | image_tag: class: 'free-guides__cover', loading: 'lazy', alt: book.title.value, sizes: '(min-width: 750px) 33vw, 100vw' }}
+          {%- endif -%}
+          <h2 class="h3 free-guides__title">{{ book.title.value | escape }}</h2>
+          {%- if book.subtitle.value != blank -%}<p class="free-guides__subtitle">{{ book.subtitle.value | escape }}</p>{%- endif -%}
+          {%- if book.blurb.value != blank -%}<p>{{ book.blurb.value | escape | newline_to_br }}</p>{%- endif -%}
+          <form class="free-guides__form" data-free-book="{{ handle }}" novalidate>
+            <label class="visually-hidden" for="free-book-{{ handle }}-email">Email address</label>
+            <input id="free-book-{{ handle }}-email" type="email" name="email" autocomplete="email" placeholder="Email address" required>
+            <span class="free-guides__trap" aria-hidden="true">
+              <label for="free-book-{{ handle }}-website">Leave this empty</label>
+              <input id="free-book-{{ handle }}-website" type="text" name="website" tabindex="-1" autocomplete="off">
+            </span>
+            <button type="submit" class="button">Get the free guide</button>
+            <p class="free-guides__note" style="flex-basis:100%">
+              You'll get the download straight away, plus occasional Bio Luxe Lab emails. Unsubscribe any time.
+              <a href="{{ shop.privacy_policy.url }}" style="text-decoration:underline">Privacy policy</a>
+            </p>
+            <p class="free-guides__status" role="status" aria-live="polite" style="flex-basis:100%;margin:0"></p>
+          </form>
+        </article>
+      {%- endfor -%}
+    </div>
+  {%- else -%}
+    <p>New guides are on their way. Please check back soon.</p>
+  {%- endif -%}
+</div>
+<script>
+  (function () {
+    document.querySelectorAll('form[data-free-book]').forEach(function (form) {
+      form.addEventListener('submit', function (event) {
+        event.preventDefault();
+        var status = form.querySelector('.free-guides__status');
+        var button = form.querySelector('button');
+        var email = form.elements.email.value.trim();
+        status.textContent = '';
+        if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) { status.textContent = 'Please enter a valid email address.'; return; }
+        button.disabled = true;
+        fetch('__SIGNUP__', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', 'Accept': 'application/json' },
+          body: JSON.stringify({ email: email, handle: form.dataset.freeBook, website: form.elements.website.value })
+        }).then(function (r) { return r.json(); }).then(function (data) {
+          if (!data || !data.ok) throw new Error((data && data.error) || 'Something went wrong. Please try again.');
+          status.textContent = '';
+          var thanks = document.createElement('strong');
+          thanks.textContent = "You're in. ";
+          status.appendChild(thanks);
+          if (data.url) {
+            var link = document.createElement('a');
+            link.href = data.url; link.target = '_blank'; link.rel = 'noopener'; link.className = 'button';
+            link.textContent = 'Download the guide (PDF)';
+            status.appendChild(link);
+          }
+          form.elements.email.disabled = true;
+          button.hidden = true;
+        }).catch(function (error) {
+          status.textContent = error.message || 'Something went wrong. Please try again.';
+          button.disabled = false;
+        });
+      });
+    });
+  })();
+</script>
+{% schema %}
+{ "name": "Free guides", "settings": [] }
+{% endschema %}

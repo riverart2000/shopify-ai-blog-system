@@ -1,0 +1,13 @@
+{
+  "snapshot_dir": "themes/live-snapshots/2026-12-10-free-guides",
+  "list": {"namespace": "custom", "key": "free_books"},
+  "section": {"file": "sections/free-guides.liquid", "liquid_file": "free-guides.liquid", "type": "free-guides"},
+  "template": {"base": "templates/page.json", "file": "templates/page.free-guides.json", "suffix": "free-guides"},
+  "page": {
+    "handle": "free-guides",
+    "title": "Free guides",
+    "body": "<p>Short, practical guides from Joe and the Bio Luxe Lab team. Pick one, enter your email and download it straight away.</p>"
+  },
+  "menu": {"handle": "footer-story", "title": "Free guides", "after": "Build your wellness routine"},
+  "signup_path": "/apps/wellness-quiz/free-book"
+}
