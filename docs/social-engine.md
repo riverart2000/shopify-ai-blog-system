@@ -96,10 +96,30 @@ Useful SQL tables: `social_jobs`, `social_activity`, `social_api_calls`,
 `social_decisions`, `social_webhook_events`, `social_planned_posts`,
 `social_post_targets`.
 
-## UK and US promotions
+## UK and US markets
 
 The store sells to the UK and the US from one web address (Shopify shows US visitors dollar prices).
-Every promotion has a `market` (`services/social_engine/markets.py`):
+Since December 2026 the store has two Shopify markets, and a product can be sold in the UK only, the US only,
+or both (each ships from a warehouse in its own country).
+
+- **Where each product is sold.** The full catalog sync (nightly) reads each market's catalog publication and
+  stores the country codes in `social_products.markets_json`: `NULL` = not looked up yet (behaves as before),
+  `[]` = in no market (never posted). Incremental sync and webhooks leave it alone, so a brand-new product posts
+  as UK until the next full sync. If the markets lookup fails, the last known values stay
+  (`summary["markets_error"]` in the activity log).
+- **Every product post has a market** (`post_market_for` in `markets.py`): the countries all its products are
+  sold in. `make_item` stamps it on the planned post for every rule, so it sets the posting window, the price
+  and the spelling (table below). Products that share no country are never picked together.
+- **"Ships from" line.** `captions.ship_lines` (settings, set by
+  `scripts/storefront/2026-12-10-two-markets/apply.py`) adds one fixed line per market before the signature,
+  for example "🇺🇸 Ships from within the US". Posts without products get none.
+- **Promotions** only use products sold in their market (`sold_in_market`). The weekly ad shortlist says
+  where each product is sold.
+- **Wrong-country clicks.** A shopper who opens a product their country can't buy gets the theme's 404 page,
+  which for `/products/` links says "This product isn't available in <country>" above the bestsellers list
+  (Shopify filters it by market).
+
+Every post's `market` (`services/social_engine/markets.py`):
 
 | Market | Posts | Prices | Captions |
 |---|---|---|---|
