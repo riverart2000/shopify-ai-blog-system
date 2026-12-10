@@ -339,3 +339,12 @@ async def test_lengths_come_from_settings(sctx):
     assert "under 55 characters" in fake.prompt()
     long_row = {**row, "angle": "x" * 300}
     assert len(founder_scripts.script_summary(sctx, long_row)) == 100
+
+
+def test_every_social_router_is_prefixed_and_needs_the_api_key():
+    from routes.social_engine import ROUTERS
+    from routes.social_engine.common import require_api_key
+    for router in ROUTERS:
+        assert router.prefix.startswith("/api/social-engine")
+        if router.prefix != "/api/social-engine/webhooks":   # Postiz webhooks carry their own token in the URL
+            assert any(dep.dependency is require_api_key for dep in router.dependencies), router.prefix

@@ -3,7 +3,7 @@ from __future__ import annotations
 
 from typing import Any, Literal
 
-from fastapi import APIRouter
+from fastapi import APIRouter, Depends
 from pydantic import BaseModel, Field
 
 from db.social_engine import founder as videos_store
@@ -14,9 +14,9 @@ from services.social_engine.errors import NotFoundError, ValidationError
 from services.social_engine.founder.scripts import LOCAL, ScriptOut, model_choices, warnings_for
 from services.social_engine.jobs.queue import enqueue
 
-from .common import resolve_store_id
+from .common import require_api_key, resolve_store_id
 
-router = APIRouter()
+router = APIRouter(prefix="/api/social-engine", dependencies=[Depends(require_api_key)])
 
 STYLE_LABELS = {"mix": "Mix: hooks word for word, talking points between",
                 "word_for_word": "Word for word", "bullets": "Bullet points only"}
