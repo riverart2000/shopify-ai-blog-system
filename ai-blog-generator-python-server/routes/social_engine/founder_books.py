@@ -212,7 +212,7 @@ async def create_ready_book(title: str = Form(..., min_length=1, max_length=200)
     sid = await resolve_store_id(store_id)
     sctx = await load_store_context(sid)
     book_id = new_id("fb")
-    pdf_path = await _save_upload(sctx, book_id, pdf, "book.pdf", pdf=True)
+    pdf_path = await _save_upload(sctx, book_id, pdf, f"{store.slugify(title)}.pdf", pdf=True)   # the visitor's file name
     cover_path = await _save_upload(sctx, book_id, cover, "cover", pdf=False) if cover and cover.filename else ""
     await store.create_book(sid, {"id": book_id, "kind": "ready", "status": "ready", "title": title.strip(),
                                   "subtitle": subtitle.strip(), "blurb": blurb.strip(), "pdf_path": pdf_path,

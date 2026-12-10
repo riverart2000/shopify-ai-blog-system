@@ -219,13 +219,13 @@ async def rewrite_chapter(sctx: StoreContext, book_id: str, index: int, notes: s
     chapters = _padded(book)
     if not 0 <= index < len(chapters):
         raise ValidationError("That chapter does not exist.")
-    previous = book["status"]
     await books_db.update_book(sctx.store_id, book_id, status="writing", error="")
     try:
         await check_choice(sctx, book["model_choice"])
         chapters[index]["body"] = await _write_one(sctx, {**book, "chapters": chapters}, index, notes)
         done = {**book, "chapters": chapters}
-        status = "written" if all(c["body"].strip() for c in chapters) else ("planned" if previous == "planned" else "failed")
+        # An unfinished book stays 'planned': Write chapters carries on from the first empty one.
+        status = "written" if all(c["body"].strip() for c in chapters) else "planned"
         await books_db.update_book(sctx.store_id, book_id, status=status, chapters=chapters,
                                    warnings=book_warnings(sctx, done), error="")
     except BaseException as exc:

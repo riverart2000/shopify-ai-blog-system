@@ -202,13 +202,14 @@ async def signup(sctx: StoreContext, *, email: str, handle: str) -> str:
     tags = [*fb.tags, f"{fb.tag_prefix}{book['handle']}"]
     consent = {"marketingState": "SUBSCRIBED", "marketingOptInLevel": "SINGLE_OPT_IN",
                "consentUpdatedAt": datetime.now(timezone.utc).isoformat()}
+    # A direct lookup, not a customers(query:) search: the search index lags new customers by seconds,
+    # so a second book right after the first would try to create the customer again and fail.
     found = await _gql(sctx, """
-        query BookCustomer($query: String!) {
-          customers(first: 1, query: $query) { nodes { id emailMarketingConsent { marketingState } } }
-        }""", {"query": f'email:"{email}"'})
-    nodes = (found.get("customers") or {}).get("nodes") or []
-    if nodes:
-        customer = nodes[0]
+        query BookCustomer($identifier: CustomerIdentifierInput!) {
+          customerByIdentifier(identifier: $identifier) { id emailMarketingConsent { marketingState } }
+        }""", {"identifier": {"emailAddress": email}})
+    customer = found.get("customerByIdentifier")
+    if customer:
         result = await _gql(sctx, """
             mutation BookCustomerTags($id: ID!, $tags: [String!]!) { tagsAdd(id: $id, tags: $tags) { userErrors { field message } } }
             """, {"id": customer["id"], "tags": tags})

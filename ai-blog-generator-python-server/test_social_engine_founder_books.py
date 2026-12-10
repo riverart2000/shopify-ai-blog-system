@@ -262,13 +262,17 @@ class FakeShopify:
             self.list_ids = []
             return {"metafieldsDelete": {"deletedMetafields": [], "userErrors": []}}
         if op == "BookCustomer":
-            email = variables["query"].split('"')[1]
-            state = self.customers.get(email)
-            return {"customers": {"nodes": [{"id": "gid://shopify/Customer/9", "emailMarketingConsent": {"marketingState": state}}]
-                                  if state else []}}
-        if op in ("BookCustomerTags", "BookCustomerConsent", "BookCustomerCreate"):
-            key = {"BookCustomerTags": "tagsAdd", "BookCustomerConsent": "customerEmailMarketingConsentUpdate",
-                   "BookCustomerCreate": "customerCreate"}[op]
+            state = self.customers.get(variables["identifier"]["emailAddress"])
+            return {"customerByIdentifier": {"id": "gid://shopify/Customer/9", "emailMarketingConsent": {"marketingState": state}}
+                    if state else None}
+        if op == "BookCustomerCreate":
+            email = variables["input"]["email"]
+            if email in self.customers:
+                return {"customerCreate": {"customer": None, "userErrors": [{"field": ["email"], "message": "Email has already been taken"}]}}
+            self.customers[email] = variables["input"]["emailMarketingConsent"]["marketingState"]
+            return {"customerCreate": {"customer": {"id": "gid://shopify/Customer/10"}, "userErrors": []}}
+        if op in ("BookCustomerTags", "BookCustomerConsent"):
+            key = {"BookCustomerTags": "tagsAdd", "BookCustomerConsent": "customerEmailMarketingConsentUpdate"}[op]
             return {key: {"userErrors": []}}
         raise AssertionError(f"unexpected operation {op}")
 
@@ -520,3 +524,30 @@ async def test_publish_rebuilds_written_pdf_first(sctx, monkeypatch):
     await book_routes.publish_free_book(written)
     await book_routes.publish_free_book(ready)
     assert order == ["pdf", "publish", "publish"]
+
+
+@pytest.mark.asyncio
+async def test_second_book_right_after_the_first(sctx, shopify, tmp_path):
+    """A new customer is found again at once (Shopify's search index lags; the direct lookup doesn't)."""
+    first = await book_shopify.publish_book(sctx, await _ready_to_publish(sctx, tmp_path, "evening"))
+    second = await book_shopify.publish_book(sctx, await _ready_to_publish(sctx, tmp_path, "morning"))
+    assert await book_shopify.signup(sctx, email="new@test.com", handle="evening") == first["pdf_url"]
+    assert await book_shopify.signup(sctx, email="new@test.com", handle="morning") == second["pdf_url"]
+    assert len(shopify.ops("BookCustomerCreate")) == 1
+    assert shopify.ops("BookCustomerTags")[0]["tags"] == ["newsletter", "free-book", "book-morning"]
+
+
+@pytest.mark.asyncio
+async def test_rewrite_in_unfinished_book_stays_planned(sctx):
+    """The API marks the book 'writing' before the job runs; a one-chapter rewrite must not leave it 'failed'."""
+    book_id = await _book(sctx, status="writing", outline=_plan()["outline"])
+    FakeLLM({"body": "Only the first."}).install()
+    book = await books.rewrite_chapter(sctx, book_id, 0, "")
+    assert book["status"] == "planned" and [c["body"] for c in book["chapters"]] == ["Only the first.", ""]
+
+
+@pytest.mark.asyncio
+async def test_ready_made_pdf_named_after_the_book(sctx):
+    out = await book_routes.create_ready_book(title="The 7-Night Wind-Down Plan", subtitle="", blurb="b",
+                                              pdf=_upload("upload.pdf", b"%PDF-1.4 x"), cover=None, store_id="")
+    assert Path(out["book"]["pdf_path"]).name == "the-7-night-wind-down-plan.pdf"
