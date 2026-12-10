@@ -38,6 +38,8 @@ async def test_book_crud_and_unique_handles(se_db):
 
 # ------------------------------------------------------------------ planning and writing
 
+import json  # noqa: E402
+
 import httpx  # noqa: E402
 from pathlib import Path  # noqa: E402
 
@@ -195,3 +197,162 @@ async def test_cover_needs_an_image_model(sctx):
     book_id = await _book(sctx, **_written())
     with pytest.raises(ConfigurationError):
         await book_render.make_cover_art(sctx, book_id, "anything")
+
+
+# ------------------------------------------------------------------ Shopify publish and signup
+
+import re  # noqa: E402
+
+from services.social_engine.errors import NotFoundError  # noqa: E402
+from services.social_engine.founder import book_shopify  # noqa: E402
+
+
+class FakeShopify:
+    """Answers the book GraphQL operations by name and records every call."""
+
+    def __init__(self, customers: dict | None = None):
+        self.calls: list[tuple[str, dict]] = []
+        self.definition = ""
+        self.list_definition = False
+        self.customers = customers or {}      # email -> marketing state
+        self.list_ids: list[str] | None = None
+        self.files = 0
+        self.kinds: dict[str, str] = {}     # file id -> FILE | IMAGE
+
+    def ops(self, name: str) -> list[dict]:
+        return [v for op, v in self.calls if op == name]
+
+    async def __call__(self, sctx, query: str, variables: dict) -> dict:
+        op = re.search(r"(?:query|mutation)\s+(\w+)", query).group(1)
+        self.calls.append((op, variables))
+        if op == "BookDefinition":
+            return {"shop": {"id": "gid://shopify/Shop/1"},
+                    "metaobjectDefinitionByType": {"id": self.definition} if self.definition else None,
+                    "metafieldDefinitions": {"nodes": [{"id": "md"}] if self.list_definition else []}}
+        if op == "BookDefinitionCreate":
+            self.definition = "gid://shopify/MetaobjectDefinition/1"
+            return {"metaobjectDefinitionCreate": {"metaobjectDefinition": {"id": self.definition}, "userErrors": []}}
+        if op == "BookListDefinitionCreate":
+            self.list_definition = True
+            return {"metafieldDefinitionCreate": {"createdDefinition": {"id": "md"}, "userErrors": []}}
+        if op == "BookStagedUpload":
+            return {"stagedUploadsCreate": {"stagedTargets": [{"url": "https://up.test", "resourceUrl": "https://res.test/f",
+                                                               "parameters": []}], "userErrors": []}}
+        if op == "BookFileCreate":
+            self.files += 1
+            file_id = f"gid://shopify/File/{self.files}"
+            self.kinds[file_id] = variables["files"][0]["contentType"]
+            return {"fileCreate": {"files": [{"id": file_id}], "userErrors": []}}
+        if op == "BookFileStatus":
+            n = variables["id"].rsplit("/", 1)[1]
+            if self.kinds[variables["id"]] == "IMAGE":       # MediaImage: only image { url }
+                return {"node": {"fileStatus": "READY", "image": {"url": f"https://cdn.test/{n}.png"}}}
+            return {"node": {"fileStatus": "READY", "url": f"https://cdn.test/{n}.pdf"}}
+        if op == "BookUpsert":
+            return {"metaobjectUpsert": {"metaobject": {"id": f"gid://shopify/Metaobject/{variables['handle']['handle']}"},
+                                         "userErrors": []}}
+        if op == "BookListSet":
+            self.list_ids = json.loads(variables["metafields"][0]["value"])
+            return {"metafieldsSet": {"metafields": [{"id": "m"}], "userErrors": []}}
+        if op == "BookListDelete":
+            self.list_ids = []
+            return {"metafieldsDelete": {"deletedMetafields": [], "userErrors": []}}
+        if op == "BookCustomer":
+            email = variables["query"].split('"')[1]
+            state = self.customers.get(email)
+            return {"customers": {"nodes": [{"id": "gid://shopify/Customer/9", "emailMarketingConsent": {"marketingState": state}}]
+                                  if state else []}}
+        if op in ("BookCustomerTags", "BookCustomerConsent", "BookCustomerCreate"):
+            key = {"BookCustomerTags": "tagsAdd", "BookCustomerConsent": "customerEmailMarketingConsentUpdate",
+                   "BookCustomerCreate": "customerCreate"}[op]
+            return {key: {"userErrors": []}}
+        raise AssertionError(f"unexpected operation {op}")
+
+
+@pytest.fixture
+def shopify(monkeypatch):
+    fake = FakeShopify()
+    monkeypatch.setattr(book_shopify, "_gql", fake)
+
+    async def _post(url, parameters, path, mime):
+        fake.calls.append(("POST", {"url": url, "file": path.name}))
+
+    monkeypatch.setattr(book_shopify, "_post_staged", _post)
+    return fake
+
+
+async def _ready_to_publish(sctx, tmp_path, name="evening", **extra) -> str:
+    pdf, cover = tmp_path / f"{name}.pdf", tmp_path / f"{name}.png"
+    pdf.write_bytes(b"%PDF-1.4"); cover.write_bytes(b"\x89PNG")
+    return await books_db.create_book(sctx.store_id, {**_written(), "title": name.title(), "handle": name,
+                                                      "pdf_path": str(pdf), "cover_path": str(cover), **extra})
+
+
+@pytest.mark.asyncio
+async def test_publish_creates_definitions_once_and_upserts(sctx, shopify, tmp_path):
+    book_id = await _ready_to_publish(sctx, tmp_path)
+    book = await book_shopify.publish_book(sctx, book_id)
+    assert book["published"] == 1 and book["pdf_url"].endswith(".pdf") and book["cover_url"].endswith(".png")
+    assert book["metaobject_id"] == "gid://shopify/Metaobject/evening" and shopify.list_ids == [book["metaobject_id"]]
+    await book_shopify.publish_book(sctx, book_id)
+    assert len(shopify.ops("BookDefinitionCreate")) == 1 and len(shopify.ops("BookListDefinitionCreate")) == 1
+    assert len(shopify.ops("BookUpsert")) == 2 and shopify.list_ids == [book["metaobject_id"]]
+
+
+@pytest.mark.asyncio
+async def test_republish_updates_same_entry_and_keeps_order(sctx, shopify, tmp_path):
+    first = await _ready_to_publish(sctx, tmp_path, "first", sort=1)
+    second = await _ready_to_publish(sctx, tmp_path, "second", sort=0)
+    await book_shopify.publish_book(sctx, first)
+    await book_shopify.publish_book(sctx, second)
+    assert shopify.list_ids == ["gid://shopify/Metaobject/second", "gid://shopify/Metaobject/first"]
+    await book_shopify.publish_book(sctx, first)
+    assert shopify.list_ids == ["gid://shopify/Metaobject/second", "gid://shopify/Metaobject/first"]
+    assert {v["handle"]["handle"] for v in shopify.ops("BookUpsert")} == {"first", "second"}
+    await book_shopify.unpublish_book(sctx, second)
+    assert shopify.list_ids == ["gid://shopify/Metaobject/first"]
+    await book_shopify.unpublish_book(sctx, first)
+    assert shopify.list_ids == []
+
+
+@pytest.mark.asyncio
+async def test_publish_refused_with_warnings(sctx, shopify, tmp_path):
+    book_id = await _ready_to_publish(sctx, tmp_path, warnings=["claim"])
+    with pytest.raises(ValidationError):
+        await book_shopify.publish_book(sctx, book_id)
+    assert shopify.calls == []
+
+
+@pytest.mark.asyncio
+async def test_pdf_link_never_sent_to_shopify(sctx, shopify, tmp_path):
+    book_id = await _ready_to_publish(sctx, tmp_path)
+    book = await book_shopify.publish_book(sctx, book_id)
+    await book_shopify.publish_book(sctx, book_id)
+    sent = [json.dumps(v) for op, v in shopify.calls if op not in ("BookFileStatus", "POST")]
+    assert not any(book["pdf_url"] in s for s in sent)
+
+
+@pytest.mark.asyncio
+async def test_signup_new_and_existing_customers(sctx, shopify, tmp_path):
+    book_id = await _ready_to_publish(sctx, tmp_path)
+    book = await book_shopify.publish_book(sctx, book_id)
+    shopify.customers = {"sub@test.com": "SUBSCRIBED", "old@test.com": "UNSUBSCRIBED"}
+    assert await book_shopify.signup(sctx, email=" New@Test.com ", handle="evening") == book["pdf_url"]
+    made = shopify.ops("BookCustomerCreate")[0]["input"]
+    assert made["email"] == "new@test.com" and made["tags"] == ["newsletter", "free-book", "book-evening"]
+    assert made["emailMarketingConsent"]["marketingState"] == "SUBSCRIBED"
+    await book_shopify.signup(sctx, email="sub@test.com", handle="evening")
+    assert len(shopify.ops("BookCustomerTags")) == 1 and shopify.ops("BookCustomerConsent") == []
+    await book_shopify.signup(sctx, email="old@test.com", handle="evening")
+    assert len(shopify.ops("BookCustomerTags")) == 2 and len(shopify.ops("BookCustomerConsent")) == 1
+
+
+@pytest.mark.asyncio
+async def test_signup_refusals(sctx, shopify, tmp_path):
+    await _ready_to_publish(sctx, tmp_path)          # not published
+    for email in ("nope", 'a"b@test.com', "x" * 250 + "@t.co"):
+        with pytest.raises(ValidationError):
+            await book_shopify.signup(sctx, email=email, handle="evening")
+    with pytest.raises(NotFoundError):
+        await book_shopify.signup(sctx, email="a@test.com", handle="evening")
+    assert not [op for op, _ in shopify.calls if op.startswith("BookCustomer")]
