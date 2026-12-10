@@ -89,7 +89,7 @@ try again or pick the other model.
 | `script_intro_seconds` | 20 | Length of the spoken intro and outro |
 | `words_per_minute` | 150 | Speaking pace the length targets assume |
 | `script_max_tokens` | 8192 | Room for a long word-for-word script |
-| `model_timeout_seconds` | 300 | How long ideas and scripts wait for the chosen model (Grok's own Models-page timeout is left alone) |
+| `model_timeout_seconds` | 600 | How long ideas and scripts wait for the chosen model (Grok's own Models-page timeout is left alone) |
 | `ideas_max` / `ideas_default` | 12 / 6 | Most ideas per request / the page's starting number |
 | `idea_products` | 30 | Products offered to the model when none are picked |
 | `idea_market` | both | Where those products must be sold (a market code, or `both`) |

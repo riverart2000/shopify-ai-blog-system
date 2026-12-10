@@ -137,7 +137,7 @@ async def founder_scan(ctx: JobContext) -> dict:
     return await run_cycle(ctx.store_id, force=bool(ctx.payload.get("force")))
 
 
-@job("founder.ideas", lane="llm", max_attempts=1, timeout_seconds=900)
+@job("founder.ideas", lane="llm", max_attempts=1, timeout_seconds=1500)
 async def founder_ideas(ctx: JobContext) -> dict:
     """Video ideas from the owner's thoughts, written by the model they picked."""
     from ..context import load_store_context
