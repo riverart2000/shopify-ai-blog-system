@@ -1,0 +1,31 @@
+{
+ "id": "gid://shopify/Menu/361144549721",
+ "handle": "footer-story",
+ "title": "Footer \u00b7 Our story",
+ "items": [
+  {
+   "id": "gid://shopify/MenuItem/915752845657",
+   "title": "About Bio Luxe Lab",
+   "type": "HTTP",
+   "url": "/pages/about-bio-luxe-lab",
+   "resourceId": null,
+   "items": []
+  },
+  {
+   "id": "gid://shopify/MenuItem/915752878425",
+   "title": "The Ultimate Health Resource",
+   "type": "HTTP",
+   "url": "/blogs/the-ultimate-health-wellness-resource",
+   "resourceId": null,
+   "items": []
+  },
+  {
+   "id": "gid://shopify/MenuItem/915752911193",
+   "title": "Build your wellness routine",
+   "type": "HTTP",
+   "url": "/#wellness-quiz",
+   "resourceId": null,
+   "items": []
+  }
+ ]
+}

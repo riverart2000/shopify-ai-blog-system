@@ -4,7 +4,8 @@
   app proxy (__SIGNUP__), which tags the customer with the book and returns the PDF link.
 {%- endcomment -%}
 {%- assign books = shop.metafields.__NS__.__KEY__.value -%}
-<div class="page-width free-guides">
+<div class="section page-width-content">
+<div class="free-guides">
   <style>
     .free-guides__grid{display:grid;gap:2.5rem;grid-template-columns:repeat(auto-fill,minmax(16rem,1fr));padding-block:1rem 4rem}
     .free-guides__book{display:flex;flex-direction:column;gap:.75rem;scroll-margin-top:8rem}
@@ -49,6 +50,7 @@
   {%- else -%}
     <p>New guides are on their way. Please check back soon.</p>
   {%- endif -%}
+</div>
 </div>
 <script>
   (function () {
