@@ -190,6 +190,10 @@ async def test_cover_art_from_image_model(sctx, monkeypatch):
     book = await book_render.make_cover_art(sctx, book_id, "soft morning light on a linen bed")
     assert Path(book["cover_art_path"]).read_bytes() == b"\xff\xd8jpeg" and book["cover_model_id"] == model_id
     assert "soft morning light" in prompts[0] and "no text" in prompts[0].lower()
+    other = await models_db.upsert_model({"store_id": sctx.store_id, "name": "flux", "provider": "replicate",
+                                          "model_type": "image", "model_name": "flux", "api_key": "k",
+                                          "endpoint": "", "extra_json": "{}", "priority": 5, "is_active": 1})
+    assert (await book_render.make_cover_art(sctx, book_id, "again", model_id=other))["cover_model_id"] == other
 
 
 @pytest.mark.asyncio
@@ -356,3 +360,124 @@ async def test_signup_refusals(sctx, shopify, tmp_path):
     with pytest.raises(NotFoundError):
         await book_shopify.signup(sctx, email="a@test.com", handle="evening")
     assert not [op for op, _ in shopify.calls if op.startswith("BookCustomer")]
+
+
+# ------------------------------------------------------------------ API
+
+import io  # noqa: E402
+
+from fastapi import UploadFile  # noqa: E402
+
+from db.social_engine import jobs as jobs_db  # noqa: E402
+from routes.social_engine import founder_books as book_routes  # noqa: E402
+from services.social_engine.errors import RateLimited  # noqa: E402
+from services.social_engine.jobs.queue import enqueue  # noqa: E402
+from services.social_engine.settings import save_settings  # noqa: E402
+
+SHOP = "bioluxe-test.myshopify.com"
+
+
+def _upload(name: str, data: bytes) -> UploadFile:
+    return UploadFile(file=io.BytesIO(data), filename=name, size=len(data))
+
+
+@pytest.mark.asyncio
+async def test_create_plans_and_refuses_twice(sctx):
+    note = await scripts_db.save_note(sctx.store_id, "", NOTE)
+    out = await book_routes.create_free_book(book_routes.CreateRequest(
+        title_idea="Evening reset", direction="gentle evenings", note_ids=[note["id"]], chapters=4))
+    book = out["book"]
+    assert book["status"] == "planning" and book["chapters_count"] == 4 and book["note_ids"] == [note["id"]]
+    jobs = await jobs_db.list_jobs(store_id=sctx.store_id, job_type="founder.book_plan", correlation_id=book["id"])
+    assert len(jobs) == 1
+    with pytest.raises(ValidationError):
+        await book_routes.plan_free_book(book["id"], book_routes.StepRequest())
+    with pytest.raises(ValidationError):
+        await book_routes.create_free_book(book_routes.CreateRequest(title_idea="x", chapters=99))
+
+
+@pytest.mark.asyncio
+async def test_ready_made_upload_and_size_limit(sctx):
+    out = await book_routes.create_ready_book(title="7-Night Wind-Down Plan", subtitle="", blurb="Sleep better.",
+                                              pdf=_upload("plan.pdf", b"%PDF-1.4 x"), cover=_upload("c.png", b"\x89PNG x"), store_id="")
+    book = out["book"]
+    assert book["kind"] == "ready" and book["status"] == "ready" and book["handle"] == "7-night-wind-down-plan"
+    assert Path(book["pdf_path"]).read_bytes().startswith(b"%PDF") and Path(book["cover_path"]).is_file()
+    with pytest.raises(ValidationError):
+        await book_routes.create_ready_book(title="Not a pdf", subtitle="", blurb="b", pdf=_upload("x.pdf", b"hello"), cover=None, store_id="")
+    await save_settings(sctx.store_id, {"founder_books": {"upload_max_mb": 1}})
+    with pytest.raises(ValidationError):
+        await book_routes.create_ready_book(title="Big", subtitle="", blurb="b",
+                                            pdf=_upload("big.pdf", b"%PDF" + b"0" * (1024 * 1024 + 1)), cover=None, store_id="")
+    assert [b["title"] for b in (await book_routes.list_free_books())["books"]] == ["7-Night Wind-Down Plan"]
+
+
+@pytest.mark.asyncio
+async def test_edit_refused_while_writing(sctx):
+    book_id = await _book(sctx, status="writing", outline=_plan()["outline"])
+    await enqueue("founder.book_write", {"book_id": book_id}, store_id=sctx.store_id, correlation_id=book_id)
+    edit = book_routes.EditRequest(title="T", subtitle="", blurb="b", outline=_plan()["outline"],
+                                   chapters=[{"title": "Chapter 1", "body": "x"}, {"title": "Chapter 2", "body": "y"}])
+    with pytest.raises(ValidationError):
+        await book_routes.edit_free_book(book_id, edit)
+
+
+@pytest.mark.asyncio
+async def test_edit_recomputes_warnings(sctx):
+    book_id = await _book(sctx, **_written(warnings=["old"]))
+    edit = book_routes.EditRequest(title="T", subtitle="", blurb="b", outline=_plan()["outline"],
+                                   chapters=[{"title": "Chapter 1", "body": "This mat cures insomnia."},
+                                             {"title": "Chapter 2", "body": "fine"}])
+    assert (await book_routes.edit_free_book(book_id, edit))["book"]["warnings"]
+    edit.chapters[0].body = "I like lying on it."
+    book = (await book_routes.edit_free_book(book_id, edit))["book"]
+    assert book["warnings"] == [] and book["status"] == "written"
+
+
+@pytest.mark.asyncio
+async def test_signup_route_honeypot_and_rate_limit(sctx, monkeypatch):
+    calls = []
+
+    async def _signup(sctx, *, email, handle):
+        calls.append(email)
+        return "https://cdn.test/book.pdf"
+
+    monkeypatch.setattr(book_routes.book_shopify, "signup", _signup)
+    book_routes._SIGNUPS.clear()
+    bot = await book_routes.free_book_signup(book_routes.SignupRequest(shop=SHOP, email="a@b.co", handle="x", website="spam"),
+                                             x_client_ip="1.1.1.1")
+    assert bot == {"ok": True, "url": ""} and calls == []
+    await save_settings(sctx.store_id, {"founder_books": {"signup_per_ip_per_hour": 2}})
+    for _ in range(2):
+        out = await book_routes.free_book_signup(book_routes.SignupRequest(shop=SHOP, email="a@b.co", handle="x"),
+                                                 x_client_ip="1.1.1.1")
+        assert out == {"ok": True, "url": "https://cdn.test/book.pdf"}
+    with pytest.raises(RateLimited):
+        await book_routes.free_book_signup(book_routes.SignupRequest(shop=SHOP, email="c@b.co", handle="x"), x_client_ip="1.1.1.1")
+    await book_routes.free_book_signup(book_routes.SignupRequest(shop=SHOP, email="c@b.co", handle="x"), x_client_ip="2.2.2.2")
+    with pytest.raises(NotFoundError):
+        await book_routes.free_book_signup(book_routes.SignupRequest(shop="other.myshopify.com", email="c@b.co", handle="x"),
+                                           x_client_ip="3.3.3.3")
+    assert len(calls) == 3
+
+
+@pytest.mark.asyncio
+async def test_stuck_writing_shows_failed(sctx):
+    book_id = await _book(sctx, status="writing", outline=_plan()["outline"])
+    book = (await book_routes.get_free_book(book_id))["book"]
+    assert book["status"] == "failed" and book["error"] == books.STOPPED
+    assert (await books_db.get_book(sctx.store_id, book_id))["status"] == "failed"
+
+
+@pytest.mark.asyncio
+async def test_cover_uses_chosen_image_model(sctx, monkeypatch):
+    seen = []
+
+    async def _art(sctx, book_id, extra="", model_id=""):
+        seen.append(model_id)
+        return await books_db.get_book(sctx.store_id, book_id)
+
+    monkeypatch.setattr(book_routes.book_render, "make_cover_art", _art)
+    book_id = await _book(sctx, **_written())
+    await book_routes.cover_free_book(book_id, book_routes.CoverRequest(prompt="linen", model_id="m1"))
+    assert seen == ["m1"]

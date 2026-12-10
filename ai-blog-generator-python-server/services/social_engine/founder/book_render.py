@@ -63,10 +63,10 @@ def cover_prompt(book: dict, extra: str) -> str:
     )
 
 
-async def make_cover_art(sctx: StoreContext, book_id: str, extra: str = "") -> dict:
+async def make_cover_art(sctx: StoreContext, book_id: str, extra: str = "", model_id: str = "") -> dict:
     """Ask the Models-page image model (e.g. Grok) for cover art; saves it to the book's folder."""
     book = await _book_or_404(sctx, book_id)
-    row = await _image_model(sctx, sctx.settings.founder_books.cover_model_id.strip())
+    row = await _image_model(sctx, model_id.strip() or sctx.settings.founder_books.cover_model_id.strip())
     record = ModelRecord.from_dict(row)
     prompt = cover_prompt(book, extra or book.get("cover_prompt") or "")
     try:
