@@ -281,3 +281,17 @@ a.sa-btn-primary { color: #fff; }
 @media (max-width: 640px) { .sa-occasion { grid-template-columns: 32px minmax(0, 1fr); } .sa-occasion > :last-child { grid-column: 2; } }
 .sa-split { display: grid; gap: 14px; grid-template-columns: minmax(0, 2.2fr) minmax(220px, 1fr); align-items: start; }
 @media (max-width: 760px) { .sa-split { grid-template-columns: minmax(0, 1fr); } }
+
+/* Founder video script: large print for reading in the recording room; Print shows only the script. */
+.sa-read { font-size: 20px; line-height: 1.5; }
+.sa-read h1 { font-size: 30px; margin: 0 0 6px; }
+.sa-read h2 { font-size: 18px; text-transform: uppercase; letter-spacing: 0.04em; color: var(--sa-subdued); margin: 24px 0 6px; }
+.sa-read ul { padding-left: 1.2em; }
+.sa-read li { margin: 4px 0; }
+@media print {
+  body * { visibility: hidden; }
+  .sa-read, .sa-read * { visibility: visible; }
+  .sa-read { position: absolute; inset: 0 auto auto 0; width: 100%; border: 0; box-shadow: none; font-size: 18pt; }
+  .sa-read-part { break-inside: avoid; }
+  .sa-no-print { display: none; }
+}

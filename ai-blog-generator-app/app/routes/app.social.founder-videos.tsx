@@ -3,10 +3,11 @@ import type { ActionFunctionArgs, LoaderFunctionArgs } from "react-router";
 import { Form, Link, useActionData, useLoaderData, useNavigation, useRevalidator } from "react-router";
 
 import { useSocial } from "../components/social/context";
+import { FounderScriptsSection, ScriptSelect, scriptsBusy, type ScriptsResponse } from "../components/social/FounderScripts";
 import { providerLabel } from "../components/social/vocab";
 import { ActionBanner, Badge, Banner, Card, EmptyState, Field, Hidden, LoadError, SectionHeader, TimeText, useBusy } from "../components/social/ui";
 import {
-  SocialEngineError, errorMessage, formString, runIntent, safeId, seFetch, seRequest, seg, type Product,
+  SocialEngineError, errorMessage, formList, formString, runIntent, safeId, seFetch, seRequest, seg, type Product,
 } from "../lib/social-engine.server";
 import { authenticate } from "../shopify.server";
 
@@ -18,6 +19,7 @@ type FounderVideo = {
   product_ids: string[]; status: string; status_label: string; error: string; duration_ms: number;
   clips: Array<{ id?: string; title?: string; content?: string; status?: string }>;
   clip_post_ids: string[]; full_post_id: string; posts: FounderPost[]; created_at: number; updated_at: number;
+  script_id: string; script_title: string;
 };
 type FounderResponse = {
   videos: FounderVideo[]; drop_folder: string; processed_folder: string; waiting_files: string[];
@@ -31,16 +33,17 @@ const UPLOAD_LIMIT_MB = 95;
 export const loader = async ({ request }: LoaderFunctionArgs) => {
   await authenticate.admin(request);
   try {
-    const [data, products] = await Promise.all([
+    const [data, products, scripts] = await Promise.all([
       seFetch<FounderResponse>("/founder-videos"),
       seFetch<{ products: Product[] }>("/products", { query: { available_only: true, page_size: 200 } }).catch(() => ({ products: [] as Product[] })),
+      seFetch<ScriptsResponse>("/founder-scripts"),
     ]);
-    return { ...data, products: products.products, error: "" };
+    return { ...data, products: products.products, scripts, error: "" };
   } catch (error) {
     return {
       videos: [] as FounderVideo[], drop_folder: "", processed_folder: "", waiting_files: [] as string[],
       settings: null as FounderResponse["settings"] | null, extensions: [] as string[], products: [] as Product[],
-      error: errorMessage(error),
+      scripts: null as ScriptsResponse | null, error: errorMessage(error),
     };
   }
 };
@@ -55,8 +58,35 @@ export const action = async ({ request }: ActionFunctionArgs) => {
         const url = formString(form, "url");
         if (!url) throw new SocialEngineError("Paste a YouTube link first.");
         const product = formString(form, "product_id");
-        await seFetch("/founder-videos/url", { body: { url, note: formString(form, "note"), product_ids: product ? [product] : [] } });
+        await seFetch("/founder-videos/url", {
+          body: { url, note: formString(form, "note"), product_ids: product ? [product] : [], script_id: formString(form, "script_id") },
+        });
         return { message: "YouTube video added. Postiz starts cutting clips within a few minutes; they appear in the approval queue." };
+      }
+      case "ideas": {
+        const result = await seFetch<{ already_queued: boolean }>("/founder-scripts/ideas", {
+          body: {
+            thoughts: formString(form, "thoughts"), product_ids: formList(form, "product_ids"),
+            count: Number(formString(form, "count")) || 1, model: formString(form, "model"),
+          },
+        });
+        return { message: result.already_queued ? "Ideas are already on their way." : "Coming up with ideas. They appear below in a minute or two." };
+      }
+      case "write": {
+        await seFetch(`/founder-scripts/${seg(safeId(formString(form, "script_id")))}/write`, {
+          body: { style: formString(form, "style"), model: formString(form, "model"), notes: formString(form, "notes") },
+        });
+        return { message: "Writing the script. It takes a few minutes; this page updates by itself." };
+      }
+      case "delete_script": {
+        await seFetch(`/founder-scripts/${seg(safeId(formString(form, "script_id")))}/delete`, { method: "POST" });
+        return { message: "Script deleted." };
+      }
+      case "link_script": {
+        const scriptId = formString(form, "script_id");
+        if (!scriptId) throw new SocialEngineError("Pick a script first.");
+        await seFetch(`/founder-videos/${seg(safeId(formString(form, "video_id")))}/script`, { body: { script_id: scriptId } });
+        return { message: "Linked. The clips' captions will use the script." };
       }
       case "upload": {
         const file = form.get("file");
@@ -111,7 +141,8 @@ export default function FounderVideos() {
   const navigation = useNavigation();
   const revalidator = useRevalidator();
   const [fileName, setFileName] = useState("");
-  const inProgress = data.videos.some((video) => video.status === "awaiting_youtube" || video.status === "clipping");
+  const inProgress = data.videos.some((video) => video.status === "awaiting_youtube" || video.status === "clipping")
+    || scriptsBusy(data.scripts);
 
   useEffect(() => {
     if (!inProgress) return;
@@ -126,6 +157,8 @@ export default function FounderVideos() {
   return (
     <div className="sa-stack">
       <ActionBanner result={result} />
+
+      {data.scripts ? <FounderScriptsSection data={data.scripts} products={data.products} busy={busy} /> : null}
 
       <Card>
         <SectionHeader
@@ -160,6 +193,7 @@ export default function FounderVideos() {
                 <input name="note" type="text" maxLength={200} className="sa-input" placeholder="massage gun after a run" />
               </Field>
               <ProductSelect products={data.products} />
+              <ScriptSelect scripts={data.scripts?.scripts || []} />
               <button type="submit" className="sa-btn sa-btn-primary" disabled={busy}>Cut clips from this video</button>
             </Form>
           </Card>
@@ -196,6 +230,14 @@ export default function FounderVideos() {
                 <Badge tone={STATUS_TONE[video.status] || "neutral"}>{video.status_label}</Badge>
               </div>
               {video.error ? <Banner tone={video.status === "failed" ? "critical" : "warning"}>{video.error}</Banner> : null}
+              {video.script_title ? <p>Recorded from script: <Link to={`/app/social/founder-scripts/${video.script_id}`}>{video.script_title}</Link></p> : null}
+              {!video.script_id && data.scripts?.scripts.some((script) => script.status === "scripted") ? (
+                <Form method="post" className="sa-row" style={{ alignItems: "flex-end" }}>
+                  <Hidden values={{ intent: "link_script", video_id: video.id }} />
+                  <ScriptSelect scripts={data.scripts.scripts} />
+                  <button type="submit" className="sa-btn" disabled={busy}>Link</button>
+                </Form>
+              ) : null}
               {video.youtube_url ? <p>On YouTube: <a href={video.youtube_url} target="_blank" rel="noreferrer">{video.youtube_url}</a></p> : null}
               {video.posts.length ? (
                 <ul>

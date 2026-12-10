@@ -420,6 +420,7 @@ class FounderVideoSettings(_Model):
     script_intro_seconds: int = Field(20, ge=5, le=120)    # the full video's spoken intro (and outro)
     words_per_minute: int = Field(150, ge=80, le=250)     # speaking pace the length targets assume
     ideas_max: int = Field(12, ge=1, le=30)               # most ideas one "Get ideas" makes
+    ideas_default: int = Field(6, ge=1, le=30)            # the page's starting number of ideas
     idea_products: int = Field(30, ge=5, le=100)          # products offered to the model when none are picked
 
 

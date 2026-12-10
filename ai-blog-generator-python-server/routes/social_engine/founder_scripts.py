@@ -70,7 +70,8 @@ async def list_founder_scripts(store_id: str = "") -> dict[str, Any]:
         "model_choices": await model_choices(sctx),
         "styles": [{"id": key, "label": label} for key, label in STYLE_LABELS.items()],
         "last_model": scripts[0]["model_choice"] if scripts else LOCAL,
-        "settings": {"script_minutes": fv.script_minutes, "clips_per_video": fv.clips_per_video, "ideas_max": fv.ideas_max},
+        "settings": {"script_minutes": fv.script_minutes, "clips_per_video": fv.clips_per_video, "ideas_max": fv.ideas_max,
+                     "ideas_default": min(fv.ideas_default, fv.ideas_max)},
     }
 
 
