@@ -167,10 +167,10 @@ def test_paths_and_points():
 
 
 async def _video(store_id: str, key: str, views: dict[str, int], *, content_type="product_video", link=True,
-                 product="", rule_type="smartq") -> str:
+                 product="", rule_type="smartq", product_ids=()) -> str:
     post_id, _ = await post_store.create_post(store_id, {
         "content_type": content_type, "title": key, "dedupe_key": key, "base_caption": f"<p>About {key}</p>",
-        "rule_type": rule_type,
+        "rule_type": rule_type, "product_ids": list(product_ids),
         "link_url": f"https://bioluxelab.com/products/{product or key}?utm_medium=autopilot" if link else ""})
     await post_store.add_asset(store_id, {"post_id": post_id, "kind": "video", "format": "story", "path": f"{key}.mp4"})
     await post_store.replace_targets(store_id, post_id, [
@@ -186,8 +186,12 @@ async def _video(store_id: str, key: str, views: dict[str, int], *, content_type
 async def test_ad_candidates_are_the_most_watched_videos_with_a_paid_link(se_db):
     from services.social_engine.analytics.reports import ad_candidates
 
-    quiet = await _video(se_db, "bowl", {"facebook": 3})
-    winner = await _video(se_db, "mat", {"facebook": 40, "youtube": 200})
+    for pid in ("7", "8"):
+        await product_store.upsert_product(se_db, {"product_id": pid, "title": f"P{pid}", "handle": f"p{pid}",
+                                                   "url": f"https://bioluxelab.com/products/p{pid}", "status": "ACTIVE"})
+    await product_store.set_product_markets(se_db, {"7": ["US"]})   # 8 not looked up yet
+    quiet = await _video(se_db, "bowl", {"facebook": 3}, product_ids=["8"])
+    winner = await _video(se_db, "mat", {"facebook": 40, "youtube": 200}, product_ids=["7"])
     await _video(se_db, "unwatched", {"facebook": 0})
     await _video(se_db, "founder", {"facebook": 900}, link=False)             # nothing to send people to
     await _video(se_db, "picture", {"facebook": 900}, content_type="collage")  # not a video
@@ -199,5 +203,6 @@ async def test_ad_candidates_are_the_most_watched_videos_with_a_paid_link(se_db)
     best = result["candidates"][0]
     assert best["watched"] == 240 and best["text"] == "About mat" and best["video_asset_id"]
     assert best["post_url"] == "https://facebook.example/mat"
+    assert best["sold_in"] == "US only" and result["candidates"][1]["sold_in"] == ""
     assert best["link"] == ("https://bioluxelab.com/products/mat?utm_source=facebook&utm_medium=paid"
                             f"&utm_campaign=autopilot-winners&utm_content={winner}")

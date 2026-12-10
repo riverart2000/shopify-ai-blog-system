@@ -331,6 +331,7 @@ class Notifier:
         for number, pick in enumerate(picks, 1):
             text = (
                 f"🎯 Ad {number} of {len(picks)}: {pick['title']}\n{pick['watched']} views"
+                + (f" · Sold in: {pick['sold_in']}" if pick.get("sold_in") else "")
                 + (f" · {pick['post_url']}" if pick.get("post_url") else "")
                 + f"\n\nAd link:\n{pick['link']}\n\nAd text:\n{pick['text']}"  # the link first: a long text is cut
             )

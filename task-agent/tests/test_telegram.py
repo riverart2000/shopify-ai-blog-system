@@ -236,6 +236,20 @@ async def test_ad_shortlist_goes_out_once_a_week_and_never_repeats_a_video(bot, 
     assert len(sent(tg, "sendVideo")) == 2
 
 
+async def test_ad_shortlist_says_where_each_product_is_sold(bot, tg, monkeypatch):
+    await link(bot)
+    pick = {"post_id": "p_us", "title": "Bracelet", "watched": 50, "video_asset_id": "media_v1", "text": "Calm.",
+            "post_url": "", "link": "https://bioluxelab.com/products/b", "sold_in": "US only"}
+    tg.get(f"{SE}/analytics/ad-candidates").mock(return_value=httpx.Response(200, json={
+        "size": 2, "candidates": [pick, {**pick, "post_id": "p_any", "title": "Mat", "sold_in": ""}]}))
+    tg.get(url__startswith=f"{SE}/media/").mock(return_value=httpx.Response(404, json={"detail": "gone"}))
+    assert await bot.notifier.ad_shortlist(bot.api(), 4242, force=True) is True
+    texts = [m["text"] for m in sent(tg, "sendMessage")]
+    bracelet = next(t for t in texts if "Bracelet" in t)
+    mat = next(t for t in texts if ": Mat" in t)
+    assert "Sold in: US only" in bracelet and "Sold in" not in mat
+
+
 async def test_weekly_review_goes_out_once_and_only_the_autopilots_action_gets_confirm(bot, tg, monkeypatch):
     await link(bot)
     monkeypatch.setattr(bot.ctx.settings, "telegram_summary_hour", 0)

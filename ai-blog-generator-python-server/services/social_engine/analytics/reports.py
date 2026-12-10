@@ -65,6 +65,15 @@ async def performance_report(store_id: str, *, days: int = 30) -> dict[str, Any]
     return report
 
 
+def _sold_in(products: list[dict]) -> str:
+    """Where the advertised product can be bought, so the ad targets the right country ("" = not known)."""
+    from ..markets import post_market_for
+
+    if not products or all(p.get("markets") is None for p in products):
+        return ""
+    return {"GB": "UK only", "US": "US only", "both": "UK & US"}.get(post_market_for(products) or "", "")
+
+
 async def ad_candidates(store_id: str) -> dict[str, Any]:
     """The most-watched recent videos, each with what a paid ad needs: the file, the text and a link whose
     visits and sales Shopify reports under the ad medium and this post's id."""
@@ -90,8 +99,10 @@ async def ad_candidates(store_id: str) -> dict[str, Any]:
             continue
         advertised.add(page)
         published = next((t for t in post["targets"] if t["provider"] == ads.network and t.get("release_url")), {})
+        products = await product_store.get_products(store_id, post.get("product_ids") or [])
         candidates.append({
             "post_id": post["id"], "title": post["title"], "watched": int(row["watched"]),
+            "sold_in": _sold_in(products),
             "video_asset_id": video["id"], "text": plain_from_markup(post["base_caption"]), "post_url": published.get("release_url", ""),
             "link": tracked_url(post["link_url"], provider=ads.network, campaign=ads.utm_campaign,
                                 content=post["id"], settings=paid),
