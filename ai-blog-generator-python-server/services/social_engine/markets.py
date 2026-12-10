@@ -64,6 +64,15 @@ def post_market_for(products: list[dict]) -> str | None:
     return "both" if shared == {"GB", "US"} else next(iter(shared), None)
 
 
+def sold_in_market(product: dict, market: str) -> bool:
+    """Can shoppers in this market buy the product? Not looked up yet counts as yes (as before)."""
+    known = product.get("markets")
+    if known is None:
+        return True
+    wanted = {"GB", "US"} if market == "both" else {market}
+    return wanted <= set(known)
+
+
 def get_market(key: str | None) -> Market:
     return MARKETS.get(key or "GB", MARKETS["GB"])
 

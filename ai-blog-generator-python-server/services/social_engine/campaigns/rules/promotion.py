@@ -22,6 +22,7 @@ from typing import Literal
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 from ...models import ContentType
+from ...markets import sold_in_market
 from ..base import CampaignRule, PlanItem, ProductFilter, RuleContext, register_rule
 from ..selection import candidate_products, pick_products
 from ..themes import THEMES, get_theme
@@ -146,7 +147,7 @@ class PromotionRule(CampaignRule):
             pf.collection_ids = config.collection_ids
         elif config.scope == "products":
             pf.product_ids = config.product_ids
-        candidates = await candidate_products(rctx, pf)
+        candidates = [p for p in await candidate_products(rctx, pf) if sold_in_market(p, config.market)]
         types = config.effective_content_types()
         needs_products = any(t not in (ContentType.QUOTE, ContentType.HOLIDAY) for t in types)
         if needs_products and not candidates:

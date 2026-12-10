@@ -410,3 +410,42 @@ async def test_product_videos_go_first_to_products_with_their_own_clips(se_db, c
     posts = await post_store.list_posts(se_db, campaign_id=campaign_id)
     first = min(posts, key=lambda p: p["scheduled_at"])
     assert first["product_ids"] == ["3"], [(p["scheduled_at"], p["product_ids"]) for p in posts]
+
+
+async def _promotion_posts(store_id: str, market: str, content_type: str = "single_product", per_day: int = 3) -> list[dict]:
+    tomorrow = (datetime.now(timezone.utc) + timedelta(days=1)).date()
+    promo = await config_store.save_campaign(store_id, {
+        "name": f"Sale {market}", "rule_type": "promotion", "status": "active", "approval_mode": "manual",
+        "config": {"theme_key": "black_friday", "start_date": tomorrow.isoformat(), "duration_days": 1,
+                   "posts_per_day": per_day, "coupon_code": "SALE20", "promo_texts": ["20% off everything"],
+                   "market": market, "content_types": [content_type]},
+    })
+    await evaluate_campaign(store_id, promo, seed=1)
+    return await post_store.list_posts(store_id, campaign_id=promo)
+
+
+@pytest.mark.asyncio
+async def test_promotion_candidates_match_its_market(se_db, cdn):
+    await _setup(se_db)
+    await product_store.upsert_product(se_db, {
+        "product_id": "4", "title": "Foam Roller", "handle": "p4", "url": "https://bioluxelab.com/products/p4",
+        "price_min": 30.0, "price_max": 30.0, "available": True, "status": "ACTIVE",
+        "published_at": "2026-01-01T00:00:00Z", "shopify_created_at": "2026-01-01T00:00:00Z",
+        "images": [{"url": "https://cdn.test/4.jpg"}], "featured_image_url": "https://cdn.test/4.jpg",
+    })
+    await product_store.set_product_markets(se_db, {"1": ["US"], "2": ["GB"], "3": ["GB", "US"]})   # 4 unknown
+    await save_settings(se_db, {"schedule": {"posts_per_channel_per_day": 12}})   # room for all three promotions
+    allowed = {"GB": {"2", "3", "4"}, "US": {"1", "3", "4"}, "both": {"3", "4"}}
+    for market, ids in allowed.items():
+        posts = await _promotion_posts(se_db, market)
+        used = {pid for post in posts for pid in post["product_ids"]}
+        assert posts and used <= ids, (market, used)
+
+
+@pytest.mark.asyncio
+async def test_both_promotion_with_one_shared_product_never_mixes(se_db, cdn):
+    await _setup(se_db)
+    await product_store.set_product_markets(se_db, {"1": ["US"], "2": ["GB"], "3": ["GB", "US"]})
+    posts = await _promotion_posts(se_db, "both", content_type="collage", per_day=1)
+    for post in posts:
+        assert set(post["product_ids"]) <= {"3"}, post["product_ids"]
