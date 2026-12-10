@@ -10,12 +10,14 @@ from fastapi import APIRouter, Depends, File, Form, UploadFile
 from pydantic import BaseModel, Field
 
 from db.social_engine import founder as store
+from db.social_engine import founder_scripts as script_store
 from db.social_engine import posts as post_store
 from services.social_engine.context import load_store_context
 from services.social_engine.errors import NotFoundError, ValidationError
 from services.social_engine.founder.ingest import (
     PROCESSED_DIR, VIDEO_EXTENSIONS, canonical_youtube_url, drop_folder, ingest_file, ingest_url,
 )
+from services.social_engine.founder.scripts import link_script
 from services.social_engine.jobs.queue import enqueue
 from services.social_engine.models import CONTENT_TYPE_LABELS
 
@@ -42,6 +44,8 @@ async def _decorate(store_id: str, video: dict) -> dict:
                 "scheduled_at": post.get("scheduled_at"),
             })
     out.pop("original_path", None)
+    script = await script_store.get_script(store_id, video["script_id"]) if video.get("script_id") else None
+    out["script_title"] = script["title"] if script else ""
     return out
 
 
@@ -69,6 +73,12 @@ class UrlRequest(BaseModel):
     url: str = Field(..., min_length=8, max_length=300)
     note: str = Field("", max_length=500)
     product_ids: list[str] = Field(default_factory=list)
+    script_id: str = Field("", max_length=64)
+
+
+class LinkRequest(BaseModel):
+    store_id: str = ""
+    script_id: str = Field(..., min_length=1, max_length=64)
 
 
 @router.post("/founder-videos/url")
@@ -77,7 +87,18 @@ async def add_youtube_url(payload: UrlRequest) -> dict[str, Any]:
     sctx = await load_store_context(sid)
     if not canonical_youtube_url(payload.url):
         raise ValidationError("That is not a YouTube link.")
+    if payload.script_id and not await script_store.get_script(sid, payload.script_id):
+        raise NotFoundError("Script not found.")
     video = await ingest_url(sctx, payload.url, note=payload.note, product_ids=payload.product_ids)
+    if payload.script_id:
+        video = await link_script(sctx, video["id"], payload.script_id)
+    return {"ok": True, "video": await _decorate(sid, video)}
+
+
+@router.post("/founder-videos/{video_id}/script")
+async def link_video_script(video_id: str, payload: LinkRequest) -> dict[str, Any]:
+    sid = await resolve_store_id(payload.store_id)
+    video = await link_script(await load_store_context(sid), video_id, payload.script_id)
     return {"ok": True, "video": await _decorate(sid, video)}
 
 

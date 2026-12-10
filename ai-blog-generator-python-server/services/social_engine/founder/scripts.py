@@ -27,8 +27,6 @@ from ..markets import sold_in_market
 log = logging.getLogger(__name__)
 
 LOCAL = "local"
-WORDS_PER_MINUTE = 150      # normal speaking pace, for the length targets
-INTRO_SECONDS = 20
 
 STYLES: dict[str, str] = {
     "mix": ("Hook and close are the exact words to say. Body is 3-5 short talking points, not full sentences, "
@@ -110,7 +108,7 @@ def _thoughts_block(thoughts: str) -> str:
 
 def _timing(sctx: StoreContext) -> tuple[int, int]:
     fv = sctx.settings.founder_videos
-    seconds = max(30, (fv.script_minutes * 60 - 2 * INTRO_SECONDS) // fv.clips_per_video)
+    seconds = max(1, (fv.script_minutes * 60 - 2 * fv.script_intro_seconds) // fv.clips_per_video)
     return fv.clips_per_video, seconds
 
 
@@ -196,7 +194,7 @@ def script_summary(row: dict, limit: int = 1200) -> str:
     return text[:limit]
 
 
-def _warnings(sctx: StoreContext, script: dict) -> list[str]:
+def warnings_for(sctx: StoreContext, script: dict) -> list[str]:
     health = sctx.settings.guards.health_claim_checks
     return [issue.message for issue in claim_issues(script_text(script), "", "the script", health=health)]
 
@@ -216,8 +214,8 @@ async def write_script(sctx: StoreContext, script_id: str) -> dict:
             _thoughts_block(row["thoughts"]),
             f"THE VIDEO\nTitle: {row['title']}\nAngle: {row['angle']}\nFormat: {row['format'] or 'any'}",
             products_block(products, sctx.settings.brand, include_price=False),
-            (f"TASK\nWrite the script for a {fv.script_minutes}-minute video, about {WORDS_PER_MINUTE} spoken words a "
-             f"minute. Intro: at most {INTRO_SECONDS} seconds, word for word. Then exactly {segments} segments; each is "
+            (f"TASK\nWrite the script for a {fv.script_minutes}-minute video, about {fv.words_per_minute} spoken words a "
+             f"minute. Intro: at most {fv.script_intro_seconds} seconds, word for word. Then exactly {segments} segments; each is "
              f"about {seconds} seconds and must stand alone as a short clip: its hook grabs a scroller who has not "
              "seen the rest, and its close lands without needing the next segment. Outro: one or two lines, word for "
              "word. Add a YouTube title (under 70 characters) and a two-line YouTube description."),
@@ -239,7 +237,7 @@ async def write_script(sctx: StoreContext, script_id: str) -> dict:
         )
         script = out.model_dump()
         await scripts_db.update_script(sctx.store_id, script_id, status="scripted", script=script,
-                                       warnings=_warnings(sctx, script), error="")
+                                       warnings=warnings_for(sctx, script), error="")
     except asyncio.CancelledError:
         await scripts_db.update_script(sctx.store_id, script_id, status="failed",
                                        error="Stopped before the script was finished. Try again.")
@@ -248,6 +246,28 @@ async def write_script(sctx: StoreContext, script_id: str) -> dict:
         await scripts_db.update_script(sctx.store_id, script_id, status="failed", error=str(exc) or type(exc).__name__)
         raise
     return await scripts_db.get_script(sctx.store_id, script_id) or {}
+
+
+async def link_script(sctx: StoreContext, video_id: str, script_id: str) -> dict:
+    """Mark a video as recorded from a script: its title, products and topics carry into its posts."""
+    video = await videos_db.get_video(sctx.store_id, video_id)
+    if not video:
+        raise NotFoundError("Founder video not found.")
+    row = await scripts_db.get_script(sctx.store_id, script_id)
+    if not row:
+        raise NotFoundError("Script not found.")
+    summary = script_summary(row)
+    note = f"{video['note']}\n{summary}" if video.get("note") and summary not in video["note"] else summary
+    await videos_db.update_video(
+        sctx.store_id, video_id, script_id=script_id,
+        title=(row.get("script") or {}).get("youtube_title") or row["title"] or video["title"],
+        product_ids=video.get("product_ids") or row["product_ids"], note=note,
+    )
+    previous = video.get("script_id") or ""
+    if previous and previous != script_id:
+        await scripts_db.update_script(sctx.store_id, previous, status="scripted", video_id="")
+    await scripts_db.update_script(sctx.store_id, script_id, status="recorded", video_id=video_id)
+    return (await videos_db.get_video(sctx.store_id, video_id)) or video
 
 
 async def import_scripts(sctx: StoreContext, items: list[dict]) -> list[str]:
@@ -260,12 +280,13 @@ async def import_scripts(sctx: StoreContext, items: list[dict]) -> list[str]:
             "status": "scripted", "title": str(item.get("title") or "").strip(), "angle": str(item.get("angle") or ""),
             "format": str(item.get("format") or ""), "style": style, "thoughts": str(item.get("thoughts") or ""),
             "product_ids": [str(p) for p in item.get("product_ids") or []], "script": script,
-            "warnings": _warnings(sctx, script),
+            "warnings": warnings_for(sctx, script),
         }))
     return ids
 
 
 __all__ = [
     "IdeaOut", "IdeasOut", "LOCAL", "STYLES", "ScriptOut", "SegmentOut", "generate_ideas", "import_scripts",
+    "link_script", "warnings_for",
     "model_choices", "router_for", "script_summary", "script_text", "write_script",
 ]

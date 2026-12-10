@@ -56,6 +56,7 @@ from services.social_engine.founder import scripts as founder_scripts  # noqa: E
 from services.social_engine.settings import save_settings  # noqa: E402
 from test_social_engine_ai import FakeLLM, _fast_retries  # noqa: E402,F401  (autouse: no retry sleeps)
 from test_social_engine_founder import MAT, founder_store  # noqa: E402,F401
+from services.social_engine.founder import ingest  # noqa: E402
 
 THOUGHTS = "my mornings on the mat before the school run"
 
@@ -189,3 +190,92 @@ async def test_import_stopgap_scripts(sctx):
     rows = [await scripts_db.get_script(sctx.store_id, i) for i in ids]
     assert [r["status"] for r in rows] == ["scripted", "scripted"]
     assert rows[1]["title"] == "Video 1" and len(rows[1]["script"]["segments"]) == 2
+
+
+# ------------------------------------------------------------------- API + linking
+
+from db.social_engine import founder as videos_db  # noqa: E402
+from db.social_engine import jobs as jobs_db  # noqa: E402
+from routes.social_engine import founder as founder_routes  # noqa: E402
+from routes.social_engine import founder_scripts as script_routes  # noqa: E402
+from services.social_engine.errors import ValidationError  # noqa: E402
+from services.social_engine.jobs.queue import enqueue  # noqa: E402
+from test_social_engine_founder import fake_postiz  # noqa: E402,F401
+
+
+async def _scripted(sctx, **extra) -> str:
+    return (await founder_scripts.import_scripts(sctx, [{
+        "title": "Morning mat", "angle": "How I start the day", "format": "routine", "product_ids": ["p_mat"],
+        "style": "mix", "script": _script(), **extra}]))[0]
+
+
+@pytest.mark.asyncio
+async def test_write_twice_is_refused(sctx):
+    script_id = await _idea(sctx)
+    request = script_routes.WriteRequest(style="bullets", model="local", notes="talk about the cold floor")
+    await script_routes.write_founder_script(script_id, request)
+    row = await scripts_db.get_script(sctx.store_id, script_id)
+    assert row["status"] == "writing" and row["style"] == "bullets"
+    assert row["thoughts"] == THOUGHTS + "\n\ntalk about the cold floor"
+    assert len(await jobs_db.list_jobs(store_id=sctx.store_id, job_type="founder.script", status="queued")) == 1
+    with pytest.raises(ValidationError):
+        await script_routes.write_founder_script(script_id, request)
+
+
+@pytest.mark.asyncio
+async def test_link_from_youtube_link(sctx, fake_postiz):
+    script_id = await _scripted(sctx)
+    out = await founder_routes.add_youtube_url(founder_routes.UrlRequest(
+        url="https://youtu.be/dQw4w9WgXcQ", script_id=script_id))
+    video = await videos_db.get_video(sctx.store_id, out["video"]["id"])
+    assert video["title"] == "My morning mat routine" and video["product_ids"] == ["p_mat"]
+    assert video["script_id"] == script_id and "Hook 0" in video["note"]
+    script = await scripts_db.get_script(sctx.store_id, script_id)
+    assert script["status"] == "recorded" and script["video_id"] == video["id"]
+    assert out["video"]["script_title"] == "Morning mat"
+
+
+@pytest.mark.asyncio
+async def test_link_existing_video_and_delete_script(sctx, fake_postiz):
+    video = await ingest.ingest_url(sctx, "https://youtu.be/dQw4w9WgXcQ", note="acupressure mat every evening")
+    script_id = await _scripted(sctx)
+    await founder_routes.link_video_script(video["id"], founder_routes.LinkRequest(script_id=script_id))
+    assert (await scripts_db.get_script(sctx.store_id, script_id))["status"] == "recorded"
+    await script_routes.delete_founder_script(script_id)
+    listed = (await founder_routes.list_founder_videos())["videos"]
+    assert [v["id"] for v in listed] == [video["id"]] and listed[0]["script_title"] == ""
+
+
+@pytest.mark.asyncio
+async def test_list_reports_ideas_pending_and_error(sctx):
+    out = await script_routes.list_founder_scripts()
+    assert out["ideas"] == {"pending": False, "error": ""} and out["last_model"] == "local"
+    assert out["model_choices"][0]["id"] == "local"
+    job_id, _ = await enqueue("founder.ideas", {"thoughts": "x"}, store_id=sctx.store_id)
+    assert (await script_routes.list_founder_scripts())["ideas"]["pending"] is True
+    async with connect() as conn:
+        await conn.execute("UPDATE social_jobs SET status='failed', last_error='model offline' WHERE id=?", (job_id,))
+        await conn.commit()
+    assert (await script_routes.list_founder_scripts())["ideas"] == {"pending": False, "error": "model offline"}
+
+
+@pytest.mark.asyncio
+async def test_edit_rechecks_claims(sctx):
+    script_id = await _scripted(sctx)
+    script = _script()
+    script["segments"][0]["hook"] = "This mat cures back pain"
+    await script_routes.edit_founder_script(script_id, script_routes.EditRequest(
+        title="Mat mornings", script=founder_scripts.ScriptOut.model_validate(script)))
+    row = await scripts_db.get_script(sctx.store_id, script_id)
+    assert row["title"] == "Mat mornings" and row["warnings"] and row["status"] == "scripted"
+
+
+@pytest.mark.asyncio
+async def test_relinking_frees_the_old_script(sctx, fake_postiz):
+    video = await ingest.ingest_url(sctx, "https://youtu.be/dQw4w9WgXcQ")
+    first, second = await _scripted(sctx), await _scripted(sctx, title="Second")
+    await founder_scripts.link_script(sctx, video["id"], first)
+    await founder_scripts.link_script(sctx, video["id"], second)
+    old = await scripts_db.get_script(sctx.store_id, first)
+    assert old["status"] == "scripted" and old["video_id"] == ""
+    assert (await scripts_db.get_script(sctx.store_id, second))["status"] == "recorded"

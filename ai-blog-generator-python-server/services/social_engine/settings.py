@@ -417,6 +417,8 @@ class FounderVideoSettings(_Model):
     # Script studio: ideas and clip-shaped scripts from the owner's thoughts.
     script_minutes: int = Field(8, ge=2, le=30)           # target length of a full video
     script_max_tokens: int = Field(8192, ge=1024, le=32768)
+    script_intro_seconds: int = Field(20, ge=5, le=120)    # the full video's spoken intro (and outro)
+    words_per_minute: int = Field(150, ge=80, le=250)     # speaking pace the length targets assume
     ideas_max: int = Field(12, ge=1, le=30)               # most ideas one "Get ideas" makes
     idea_products: int = Field(30, ge=5, le=100)          # products offered to the model when none are picked
 
