@@ -481,3 +481,42 @@ async def test_cover_uses_chosen_image_model(sctx, monkeypatch):
     book_id = await _book(sctx, **_written())
     await book_routes.cover_free_book(book_id, book_routes.CoverRequest(prompt="linen", model_id="m1"))
     assert seen == ["m1"]
+
+
+@pytest.mark.asyncio
+async def test_ready_book_cover_from_art(sctx, monkeypatch, fake_chrome):
+    await models_db.upsert_model({"store_id": sctx.store_id, "name": "grok-image", "provider": "grok",
+                                  "model_type": "image", "model_name": "grok-image", "api_key": "k",
+                                  "endpoint": "", "extra_json": "{}", "priority": 0, "is_active": 1})
+
+    class _Grok:
+        async def generate_images(self, prompt, count=1, **_):
+            return ["https://img.test/cover.jpg"]
+
+    monkeypatch.setattr(book_render, "get_image_provider", lambda record: _Grok())
+    se_http.TRANSPORT_OVERRIDES["cdn"] = httpx.MockTransport(
+        lambda request: httpx.Response(200, content=b"\xff\xd8jpeg", headers={"content-type": "image/jpeg"}))
+    book_id = await books_db.create_book(sctx.store_id, {"kind": "ready", "status": "ready", "title": "Wind-Down"})
+    book = await book_render.make_cover_art(sctx, book_id, "")
+    assert book["cover_path"].endswith("cover.png") and Path(book["cover_path"]).is_file()
+    assert any("--screenshot=" in " ".join(a) for a in fake_chrome)
+
+
+@pytest.mark.asyncio
+async def test_publish_rebuilds_written_pdf_first(sctx, monkeypatch):
+    order = []
+
+    async def _pdf(sctx, book_id):
+        order.append("pdf")
+
+    async def _publish(sctx, book_id):
+        order.append("publish")
+        return {"id": book_id}
+
+    monkeypatch.setattr(book_routes.book_render, "build_pdf", _pdf)
+    monkeypatch.setattr(book_routes.book_shopify, "publish_book", _publish)
+    written = await _book(sctx, **_written())
+    ready = await books_db.create_book(sctx.store_id, {"kind": "ready", "status": "ready", "title": "Ready one"})
+    await book_routes.publish_free_book(written)
+    await book_routes.publish_free_book(ready)
+    assert order == ["pdf", "publish", "publish"]

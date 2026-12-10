@@ -143,7 +143,8 @@ async def _lists(sctx) -> dict[str, Any]:
         "scripts": [{"id": s["id"], "title": s["title"], "status": s["status"]}
                     for s in await scripts_db.list_scripts(sctx.store_id) if s["status"] in ("scripted", "recorded")],
         "settings": {"chapters_default": fb.chapters_default, "chapters_min": fb.chapters_min,
-                     "chapters_max": fb.chapters_max, "upload_max_mb": fb.upload_max_mb, "page_handle": fb.page_handle},
+                     "chapters_max": fb.chapters_max, "upload_max_mb": fb.upload_max_mb, "page_handle": fb.page_handle,
+                     "page_url": f"{sctx.storefront_url}/pages/{fb.page_handle}"},
     }
 
 
@@ -291,8 +292,12 @@ async def pdf_free_book(book_id: str, store_id: str = "") -> dict[str, Any]:
 @router.post("/free-books/{book_id}/publish")
 async def publish_free_book(book_id: str, store_id: str = "") -> dict[str, Any]:
     sid = await resolve_store_id(store_id)
-    _refuse_while_busy(await _book_or_404(sid, book_id))
-    return {"ok": True, "book": await book_shopify.publish_book(await load_store_context(sid), book_id)}
+    row = await _book_or_404(sid, book_id)
+    _refuse_while_busy(row)
+    sctx = await load_store_context(sid)
+    if row["kind"] == "written":
+        await book_render.build_pdf(sctx, book_id)     # always ship the latest edits
+    return {"ok": True, "book": await book_shopify.publish_book(sctx, book_id)}
 
 
 @router.post("/free-books/{book_id}/unpublish")

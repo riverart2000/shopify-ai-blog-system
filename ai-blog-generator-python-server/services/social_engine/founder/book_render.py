@@ -84,7 +84,12 @@ async def make_cover_art(sctx: StoreContext, book_id: str, extra: str = "", mode
     stored = write_bytes_atomic(book_dir(sctx.store_id, book_id) / f"cover-art.{ext}", response.content)
     await books_db.update_book(sctx.store_id, book_id, cover_art_path=stored.path, cover_model_id=row["id"],
                                cover_prompt=extra or book.get("cover_prompt") or "")
-    return await _book_or_404(sctx, book_id)
+    book = await _book_or_404(sctx, book_id)
+    if book["kind"] == "ready":                     # no PDF build follows, so make the site cover now
+        cover = await _render_cover(sctx, book)
+        await books_db.update_book(sctx.store_id, book_id, cover_path=str(cover))
+        book = await _book_or_404(sctx, book_id)
+    return book
 
 
 # ----------------------------------------------------------------- HTML
@@ -244,6 +249,20 @@ async def _run_chrome(sctx: StoreContext, args: list[str]) -> None:
         raise ExternalServiceError("chrome", f"Chrome failed ({process.returncode}): {stderr.decode()[-400:]}")
 
 
+async def _render_cover(sctx: StoreContext, book: dict) -> Path:
+    """Screenshot the cover page (art + typeset title) to the site's cover image."""
+    folder = book_dir(sctx.store_id, book["id"])
+    source, tmp, cover = folder / "cover.html", folder / ".cover.tmp.png", folder / "cover.png"
+    source.write_text(cover_only_html(sctx, book), encoding="utf-8")
+    fb = sctx.settings.founder_books
+    await _run_chrome(sctx, ["--hide-scrollbars", f"--window-size={fb.cover_width_px},{fb.cover_height_px}",
+                             f"--screenshot={tmp}", source.as_uri()])
+    if not tmp.is_file():
+        raise ExternalServiceError("chrome", "Chrome did not write the cover image.")
+    tmp.replace(cover)
+    return cover
+
+
 async def build_pdf(sctx: StoreContext, book_id: str) -> dict:
     """Render the written book to PDF, and its cover page to the site's cover image."""
     book = await _book_or_404(sctx, book_id)
@@ -253,20 +272,14 @@ async def build_pdf(sctx: StoreContext, book_id: str) -> dict:
         raise ValidationError("Write every chapter before making the PDF.")
     folder = book_dir(sctx.store_id, book_id)
     source = folder / "book.html"
-    cover_source = folder / "cover.html"
     source.write_text(await book_html(sctx, book), encoding="utf-8")
-    cover_source.write_text(cover_only_html(sctx, book), encoding="utf-8")
-    pdf_tmp, cover_tmp = folder / ".book.tmp.pdf", folder / ".cover.tmp.png"
-    fb = sctx.settings.founder_books
+    pdf_tmp = folder / ".book.tmp.pdf"
     await _run_chrome(sctx, ["--no-pdf-header-footer", f"--print-to-pdf={pdf_tmp}", source.as_uri()])
-    await _run_chrome(sctx, ["--hide-scrollbars", f"--window-size={fb.cover_width_px},{fb.cover_height_px}",
-                             f"--screenshot={cover_tmp}", cover_source.as_uri()])
     if not pdf_tmp.is_file() or not pdf_tmp.read_bytes().startswith(b"%PDF"):
         raise ExternalServiceError("chrome", "Chrome did not write a PDF.")
+    cover = await _render_cover(sctx, book)
     pdf = folder / f"{book['handle']}.pdf"
-    cover = folder / "cover.png"
     pdf_tmp.replace(pdf)
-    cover_tmp.replace(cover)
     await books_db.update_book(sctx.store_id, book_id, pdf_path=str(pdf), cover_path=str(cover), error="")
     return await _book_or_404(sctx, book_id)
 

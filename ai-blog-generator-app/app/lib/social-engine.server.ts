@@ -254,6 +254,22 @@ export function signedMediaUrl(assetId: string): string {
   return `/app/social/media/${encodeURIComponent(assetId)}?exp=${exp}&signature=${signature}`;
 }
 
+const BOOK_FILE_RE = /^(pdf|cover|art)$/;
+
+/** Signed link to a free book's PDF, site cover or cover art (the admin iframe's <img>/<a> carry no session). */
+export function signedBookFileUrl(bookId: string, kind: string, version: string | number = ""): string {
+  if (!ASSET_ID_RE.test(bookId || "") || !BOOK_FILE_RE.test(kind)) return "";
+  const exp = expiry();
+  const signature = hmac(`book:${bookId}:${kind}:${exp}`);
+  if (!signature) return "";
+  return `/app/social/book-file/${encodeURIComponent(bookId)}/${kind}?exp=${exp}&signature=${signature}&v=${encodeURIComponent(String(version))}`;
+}
+
+export function verifyBookFileSignature(bookId: string, kind: string, url: URL): boolean {
+  return ASSET_ID_RE.test(bookId || "") && BOOK_FILE_RE.test(kind || "")
+    && verify(`book:${bookId}:${kind}`, url.searchParams.get("exp") || "", url.searchParams.get("signature") || "");
+}
+
 export function signedTemplatePreviewUrl(key: string, format: string): string {
   if (!TEMPLATE_KEY_RE.test(key || "") || !FORMAT_RE.test(format || "")) return "";
   const exp = expiry();

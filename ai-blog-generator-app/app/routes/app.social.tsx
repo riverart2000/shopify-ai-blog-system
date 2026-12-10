@@ -51,6 +51,7 @@ const SECTIONS: Array<{ to: string; label: string; end?: boolean; catalog?: bool
   { to: "/app/social/calendar", label: "Calendar" },
   { to: "/app/social/studio", label: "Create post", catalog: true },
   { to: "/app/social/founder-videos", label: "Founder videos", catalog: true },
+  { to: "/app/social/free-books", label: "Free books", catalog: true },
   { to: "/app/social/campaigns", label: "Campaigns" },
   { to: "/app/social/products", label: "Products", catalog: true },
   { to: "/app/social/listings", label: "Listings", catalog: true },
