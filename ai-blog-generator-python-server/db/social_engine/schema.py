@@ -546,6 +546,43 @@ CREATE INDEX IF NOT EXISTS idx_social_founder_notes_store ON social_founder_note
 ALTER TABLE social_founder_scripts ADD COLUMN minutes INTEGER NOT NULL DEFAULT 0;
 """
 
+# Free books: PDF books written from founder notes/scripts (or uploaded ready-made), given away on
+# the site's Free guides page. The PDF link stays here; Shopify only gets title, blurb and cover.
+_V10_FOUNDER_BOOKS = """
+CREATE TABLE IF NOT EXISTS social_founder_books (
+    id              TEXT PRIMARY KEY,
+    store_id        TEXT NOT NULL,
+    handle          TEXT NOT NULL,
+    kind            TEXT NOT NULL DEFAULT 'written',   -- written | ready
+    status          TEXT NOT NULL DEFAULT 'draft',     -- draft | planning | planned | writing | written | ready | failed
+    title           TEXT NOT NULL DEFAULT '',
+    subtitle        TEXT NOT NULL DEFAULT '',
+    blurb           TEXT NOT NULL DEFAULT '',
+    direction       TEXT NOT NULL DEFAULT '',
+    note_ids_json   TEXT NOT NULL DEFAULT '[]',
+    script_ids_json TEXT NOT NULL DEFAULT '[]',
+    model_choice    TEXT NOT NULL DEFAULT 'local',
+    chapters_count  INTEGER NOT NULL DEFAULT 0,
+    outline_json    TEXT NOT NULL DEFAULT '[]',
+    chapters_json   TEXT NOT NULL DEFAULT '[]',
+    cover_prompt    TEXT NOT NULL DEFAULT '',
+    cover_model_id  TEXT NOT NULL DEFAULT '',
+    cover_art_path  TEXT NOT NULL DEFAULT '',
+    cover_path      TEXT NOT NULL DEFAULT '',
+    pdf_path        TEXT NOT NULL DEFAULT '',
+    published       INTEGER NOT NULL DEFAULT 0,
+    sort            INTEGER NOT NULL DEFAULT 0,
+    metaobject_id   TEXT NOT NULL DEFAULT '',
+    cover_url       TEXT NOT NULL DEFAULT '',
+    pdf_url         TEXT NOT NULL DEFAULT '',
+    warnings_json   TEXT NOT NULL DEFAULT '[]',
+    error           TEXT NOT NULL DEFAULT '',
+    created_at      INTEGER NOT NULL,
+    updated_at      INTEGER NOT NULL,
+    UNIQUE (store_id, handle)
+);
+"""
+
 MIGRATIONS: tuple[Migration, ...] = (
     Migration(1, "core tables", _V1_CORE),
     Migration(2, "founder videos", _V2_FOUNDER_VIDEOS),
@@ -556,6 +593,7 @@ MIGRATIONS: tuple[Migration, ...] = (
     Migration(7, "product markets", _V7_PRODUCT_MARKETS),
     Migration(8, "founder video scripts", _V8_FOUNDER_SCRIPTS),
     Migration(9, "founder notes and script length", _V9_FOUNDER_NOTES),
+    Migration(10, "founder books", _V10_FOUNDER_BOOKS),
 )
 
 LATEST_VERSION = MIGRATIONS[-1].version

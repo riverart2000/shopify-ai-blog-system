@@ -398,6 +398,30 @@ class AutoPromotionSettings(_Model):
     skip_themes: list[str] = Field(default_factory=list)  # wellness days get sales too (Joe, 4 Nov 2026)
 
 
+class FounderBooksSettings(_Model):
+    """Free PDF books from the owner's notes and scripts, given away on the site for an email."""
+    chapters_default: int = Field(6, ge=1, le=30)
+    chapters_min: int = Field(3, ge=1, le=30)
+    chapters_max: int = Field(12, ge=1, le=30)
+    chapter_words: int = Field(900, ge=200, le=3000)
+    book_max_tokens: int = Field(8192, ge=1024, le=32768)
+    chrome_path: str = "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome"   # renders the PDF and cover
+    chrome_timeout_seconds: int = Field(120, ge=10, le=600)
+    cover_model_id: str = ""                  # Models-page image model; empty = the first active one
+    cover_width_px: int = Field(1240, ge=300, le=4000)    # cover image for the site (A4 proportions)
+    cover_height_px: int = Field(1754, ge=300, le=6000)
+    metaobject_type: str = "free_book"
+    list_namespace: str = "custom"            # shop metafield listing the published books, in page order
+    list_key: str = "free_books"
+    tags: list[str] = Field(default_factory=lambda: ["newsletter", "free-book"])
+    tag_prefix: str = "book-"                 # plus the book's handle
+    page_handle: str = "free-guides"
+    upload_max_mb: int = Field(40, ge=1, le=200)
+    file_poll_seconds: float = Field(2.0, ge=0.0, le=30.0)
+    file_poll_attempts: int = Field(30, ge=1, le=300)
+    signup_per_ip_per_hour: int = Field(10, ge=1, le=1000)
+
+
 class FounderVideoSettings(_Model):
     """Owner recordings → full video on YouTube → Postiz clipping → short clips everywhere.
 
@@ -514,6 +538,7 @@ class EngineSettings(_Model):
     pinterest: PinterestSettings = Field(default_factory=PinterestSettings)
     auto_promotions: AutoPromotionSettings = Field(default_factory=AutoPromotionSettings)
     founder_videos: FounderVideoSettings = Field(default_factory=FounderVideoSettings)
+    founder_books: FounderBooksSettings = Field(default_factory=FounderBooksSettings)
     listings: ListingsSettings = Field(default_factory=ListingsSettings)
     shoppable: ShoppableSettings = Field(default_factory=ShoppableSettings)
 
