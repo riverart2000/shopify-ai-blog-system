@@ -137,6 +137,32 @@ async def founder_scan(ctx: JobContext) -> dict:
     return await run_cycle(ctx.store_id, force=bool(ctx.payload.get("force")))
 
 
+@job("founder.ideas", lane="llm", max_attempts=1, timeout_seconds=900)
+async def founder_ideas(ctx: JobContext) -> dict:
+    """Video ideas from the owner's thoughts, written by the model they picked."""
+    from ..context import load_store_context
+    from ..founder.scripts import generate_ideas
+
+    sctx = await load_store_context(ctx.store_id, correlation_id=ctx.correlation_id)
+    payload = ctx.payload
+    ids = await generate_ideas(
+        sctx, thoughts=str(payload.get("thoughts") or ""), product_ids=[str(p) for p in payload.get("product_ids") or []],
+        count=int(payload.get("count") or 1), model_choice=str(payload.get("model_choice") or "local"),
+    )
+    return {"script_ids": ids}
+
+
+@job("founder.script", lane="llm", max_attempts=1, timeout_seconds=1500)
+async def founder_script(ctx: JobContext) -> dict:
+    """Write or rewrite one founder video script."""
+    from ..context import load_store_context
+    from ..founder.scripts import write_script
+
+    sctx = await load_store_context(ctx.store_id, correlation_id=ctx.correlation_id)
+    row = await write_script(sctx, str(ctx.payload.get("script_id") or ""))
+    return {"script_id": row.get("id"), "status": row.get("status")}
+
+
 # ----------------------------------------------------------------------- posts
 
 @job("listings.fill", lane="relay", max_attempts=1, timeout_seconds=600)

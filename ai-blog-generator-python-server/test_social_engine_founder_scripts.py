@@ -38,3 +38,154 @@ async def test_script_rows_round_trip(se_db):
 
     assert await scripts_db.delete_script("store_1", sid)
     assert await scripts_db.get_script("store_1", sid) is None
+
+
+# ------------------------------------------------------------ ideas and scripts
+
+import asyncio  # noqa: E402
+import json  # noqa: E402
+
+import httpx  # noqa: E402
+import pytest_asyncio  # noqa: E402
+
+from db import models as models_db  # noqa: E402
+from services.social_engine.ai import llm as llm_mod  # noqa: E402
+from services.social_engine.ai.base import LLMResponse  # noqa: E402
+from services.social_engine.context import load_store_context  # noqa: E402
+from services.social_engine.founder import scripts as founder_scripts  # noqa: E402
+from services.social_engine.settings import save_settings  # noqa: E402
+from test_social_engine_ai import FakeLLM, _fast_retries  # noqa: E402,F401  (autouse: no retry sleeps)
+from test_social_engine_founder import MAT, founder_store  # noqa: E402,F401
+
+THOUGHTS = "my mornings on the mat before the school run"
+
+
+def _script(segments: int = 2, body: list[str] | None = None) -> dict:
+    return {
+        "intro": "Hi, I'm Joe.", "outro": "See you next time.",
+        "youtube_title": "My morning mat routine", "youtube_description": "How I start the day.",
+        "segments": [{"hook": f"Hook {i}", "body": body or ["PICK UP the mat", "lie back slowly"], "close": f"Close {i}"}
+                     for i in range(segments)],
+    }
+
+
+@pytest_asyncio.fixture
+async def sctx(founder_store):
+    return await load_store_context(founder_store, correlation_id="scripts_test")
+
+
+async def _idea(sctx, **extra) -> str:
+    return await scripts_db.create_script(sctx.store_id, {"title": "Morning mat", "angle": "How I start the day",
+                                                          "thoughts": THOUGHTS, "product_ids": ["p_mat"], **extra})
+
+
+async def _registry_model(store_id: str) -> str:
+    return await models_db.upsert_model({"store_id": store_id, "name": "grok-latest", "provider": "openai",
+                                         "model_type": "text", "model_name": "grok-latest", "api_key": "test-key",
+                                         "endpoint": "https://api.x.test/v1", "extra_json": "{}", "priority": 0,
+                                         "is_active": 1})
+
+
+@pytest.mark.asyncio
+async def test_ideas_from_thoughts(sctx):
+    ideas = {"ideas": [
+        {"title": "Mat mornings", "angle": "Before the school run", "format": "routine", "product_ids": ["p_mat", "nope"]},
+        {"title": "Three mat mistakes", "angle": "What I got wrong", "format": "mistakes", "product_ids": []},
+        {"title": "Extra", "angle": "x", "format": "story", "product_ids": []},
+    ]}
+    fake = FakeLLM(ideas).install()
+    ids = await founder_scripts.generate_ideas(sctx, thoughts=THOUGHTS, product_ids=[], count=2, model_choice="local")
+    rows = [await scripts_db.get_script(sctx.store_id, i) for i in ids]
+    assert len(rows) == 2 and {r["status"] for r in rows} == {"idea"}
+    assert rows[0]["model_choice"] == "local" and rows[0]["thoughts"] == THOUGHTS
+    assert rows[0]["product_ids"] == ["p_mat"]
+    prompt = fake.prompt()
+    assert THOUGHTS in prompt and MAT["title"] in prompt and "£" not in prompt
+
+
+@pytest.mark.asyncio
+async def test_script_in_mix_style(sctx):
+    fake = FakeLLM(_script()).install()
+    script_id = await _idea(sctx)
+    row = await founder_scripts.write_script(sctx, script_id)
+    assert row["status"] == "scripted" and row["script"]["segments"][0]["hook"] == "Hook 0"
+    assert row["warnings"] == [] and row["error"] == ""
+    assert founder_scripts.STYLES["mix"] in fake.prompt()
+
+
+@pytest.mark.asyncio
+async def test_wrong_segment_count_is_repaired(sctx):
+    fake = FakeLLM(_script(1), _script(2)).install()
+    row = await founder_scripts.write_script(sctx, await _idea(sctx))
+    assert row["status"] == "scripted" and len(row["script"]["segments"]) == 2
+    assert len(fake.requests) == 2
+
+
+@pytest.mark.asyncio
+async def test_health_claims_become_warnings(sctx):
+    FakeLLM(_script(body=["this cures back pain", "SHOW the mat"])).install()
+    row = await founder_scripts.write_script(sctx, await _idea(sctx))
+    assert row["status"] == "scripted" and row["warnings"]
+
+
+@pytest.mark.asyncio
+async def test_failure_marks_failed_and_never_switches_model(sctx, monkeypatch):
+    model_id = await _registry_model(sctx.store_id)
+    await save_settings(sctx.store_id, {"ai": {"fallback_model_id": model_id}})
+    sctx = await load_store_context(sctx.store_id, correlation_id="scripts_test")
+    called = []
+
+    async def _never(self, request, ctx, *, operation="llm.complete"):
+        called.append(operation)
+        raise AssertionError("fallback must not be used")
+
+    monkeypatch.setattr(llm_mod.RegistryModelProvider, "complete", _never)
+    FakeLLM(httpx.Response(500, text="boom")).install()
+    script_id = await _idea(sctx)
+    with pytest.raises(Exception):
+        await founder_scripts.write_script(sctx, script_id)
+    row = await scripts_db.get_script(sctx.store_id, script_id)
+    assert row["status"] == "failed" and row["error"]
+    assert called == []
+
+
+@pytest.mark.asyncio
+async def test_chosen_registry_model_is_used_alone(sctx, monkeypatch):
+    model_id = await _registry_model(sctx.store_id)
+
+    async def _grok(self, request, ctx, *, operation="llm.complete"):
+        return LLMResponse(text=json.dumps(_script()), model="grok-latest", provider="registry")
+
+    monkeypatch.setattr(llm_mod.RegistryModelProvider, "complete", _grok)
+    fake = FakeLLM(_script()).install()
+    row = await founder_scripts.write_script(sctx, await _idea(sctx, model_choice=model_id))
+    assert row["status"] == "scripted" and len(fake.requests) == 0
+
+    missing = await _idea(sctx, model_choice="no-such-model")
+    with pytest.raises(Exception):
+        await founder_scripts.write_script(sctx, missing)
+    row = await scripts_db.get_script(sctx.store_id, missing)
+    assert row["status"] == "failed" and "no-such-model" in row["error"]
+
+
+@pytest.mark.asyncio
+async def test_cancelled_generation_is_not_left_writing(sctx, monkeypatch):
+    async def _cancelled(self, request, ctx, *, operation="llm.complete"):
+        raise asyncio.CancelledError()
+
+    monkeypatch.setattr(llm_mod.OpenAICompatibleProvider, "complete", _cancelled)
+    script_id = await _idea(sctx)
+    with pytest.raises(asyncio.CancelledError):
+        await founder_scripts.write_script(sctx, script_id)
+    row = await scripts_db.get_script(sctx.store_id, script_id)
+    assert row["status"] == "failed" and "stopped" in row["error"].lower()
+
+
+@pytest.mark.asyncio
+async def test_import_stopgap_scripts(sctx):
+    items = [{"title": f"Video {i}", "angle": "a", "format": "story", "product_ids": ["p_mat"], "style": "mix",
+              "script": _script()} for i in range(2)]
+    ids = await founder_scripts.import_scripts(sctx, items)
+    rows = [await scripts_db.get_script(sctx.store_id, i) for i in ids]
+    assert [r["status"] for r in rows] == ["scripted", "scripted"]
+    assert rows[1]["title"] == "Video 1" and len(rows[1]["script"]["segments"]) == 2
