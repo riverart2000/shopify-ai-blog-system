@@ -129,14 +129,32 @@ The user agreed to A on 10 December 2026, after saying the accounts are not coun
   to `eligible_products` (`services/social_engine/catalog/eligibility.py`), next to the
   existing "in stock" and "excluded" checks.
 
-### 2. Everyday posts follow their product's country
+- **Mapping Shopify markets to post markets.** On 10 December the US market covered only
+  the United States, despite its catalog being called "USA & Canada Catalog". The UK market
+  covered only the United Kingdom. The column stores country codes. A country with no entry
+  in `markets.py`'s `MARKETS` table (for example a future EU market) is left out of the
+  post's market, and the sync logs a warning so the owner knows to add one. `MARKETS` stays
+  where it is: it already drives promotions, and this work adds no new fixed values to it.
+- **Access is already there.** On 10 December, read-only scripts using the store's own app
+  credentials (the ones the server uses) read the markets, their catalogs and
+  `publishedOnPublication`. No re-authorisation is needed.
 
-- The everyday rule (`services/social_engine/campaigns/rules/smartq.py`) sets each planned
-  post's market from its products:
-  - All products sold only in the US: `US`.
-  - All sold only in the UK: `GB`.
-  - All sold in both, or a mix: `both`.
-  - Unknown: `GB`, the old behaviour.
+### 2. Every product post follows its product's country
+
+- A planned post's market is set from its products in the shared helper every product rule
+  uses (`make_item` in `campaigns/rules/_common.py`), not in the everyday rule alone. That
+  way new-product, price-drop and other trigger posts get it too if they're switched on.
+  (On 10 December the only active campaigns that post products were the three everyday
+  campaigns and the promotions.) Promotions keep the market they were set to.
+- **The post's market is the overlap:** the countries every product in the post is sold in.
+  - Overlap is only the US: `US`.
+  - Only the UK: `GB`.
+  - Both: `both`.
+  - Unknown for any product: `GB`, the old behaviour.
+  - So a US-only product plus a product sold in both makes a `US` post.
+- Multi-product posts (collage, carousel, roundup) only combine products that share at least
+  one country. Those image campaigns are paused today, so this is a small guard in the
+  product picker.
 - Today promotions set one schedule for the whole campaign
   (`rctx.schedule = schedule_for(config.market, …)`). Everyday posts need the market's hours
   for each post, so the post's market has to reach `schedule_item`. Builder's choice how.
@@ -161,7 +179,9 @@ The user agreed to A on 10 December 2026, after saying the accounts are not coun
   - `GB`: "🇬🇧 Ships within the UK"
   - `both`: "🇬🇧🇺🇸 Ships to the UK & US"
 - The wording lives in the social settings next to the other caption settings, not in code.
-  The values above are the defaults.
+  The values above go in the config the settings defaults are read from, not as fallbacks in
+  code (standing rule).
+- A post with no products (for example the daily value posts) gets no line.
 - The line says where a product can be delivered, which is true by definition of the market.
   It makes no warehouse or speed claim, because "most" (not all) products ship locally and
   US delivery times aren't recorded.
@@ -251,6 +271,10 @@ To roll back:
   The hashtag is the brand's handle, and codes work everywhere.
 - Products whose markets are unknown behave as today, and products in no market are never
   posted.
+- A post with several products uses the countries they all share, and products with nothing
+  in common are never put in one post.
+- The posting rules for each market (`MARKETS` in `markets.py`) stay in code as they are
+  today. Moving them into config would be separate cleanup.
 
 ## Left to the builder
 
