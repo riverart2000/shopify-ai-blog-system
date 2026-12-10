@@ -1,0 +1,16 @@
+{
+  "snapshot_dir": "themes/live-snapshots/2026-12-10",
+  "social_api_url": "http://127.0.0.1:4000/api/social-engine",
+  "ship_lines": {
+    "GB": "🇬🇧 Ships from within the UK",
+    "US": "🇺🇸 Ships from within the US",
+    "both": "🇬🇧🇺🇸 Ships to the UK & US"
+  },
+  "not_found": {
+    "file": "sections/main-404.liquid",
+    "liquid_file": "wrong-country.liquid",
+    "replaces": "{% content_for 'blocks' %}",
+    "heading": "This product isn't available in {{ localization.country.name | escape }}.",
+    "text": "Here's what ships to you:"
+  }
+}

@@ -1,0 +1,7 @@
+{%- comment -%} A product link from another country (or a removed product): say so; the product list below only shows what ships here. {%- endcomment -%}
+{%- if request.path contains '/products/' -%}
+  <h1 class="h2">__HEADING__</h1>
+  <p>__TEXT__</p>
+{%- else -%}
+  __BLOCKS__
+{%- endif -%}
