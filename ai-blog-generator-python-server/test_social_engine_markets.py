@@ -9,7 +9,7 @@ import pytest
 from services.social_engine.campaigns.base import ScheduleConfig
 from services.social_engine.campaigns.rules.promotion import PromotionConfig
 from services.social_engine.context import StoreContext
-from services.social_engine.markets import apply_market, market_for, schedule_for
+from services.social_engine.markets import apply_market, market_for, post_market_for, schedule_for
 from services.social_engine.scheduling.slots import SlotPlanner
 from services.social_engine.settings import EngineSettings, ScheduleSettings
 
@@ -97,3 +97,34 @@ def test_a_promotion_can_set_its_own_hours_and_zone():
         ScheduleConfig(timezone="Mars/Olympus")
     own = schedule_for("US", ScheduleConfig(window_start="07:00"))
     assert own.window_start == "07:00" and own.window_end == "21:00"
+
+
+def test_post_market_for_products():
+    p = lambda m: {"markets": m}
+    assert post_market_for([p(["US"])]) == "US"
+    assert post_market_for([p(["GB"])]) == "GB"
+    assert post_market_for([p(["GB", "US"])]) == "both"
+    assert post_market_for([p(["GB", "US", "DE"])]) == "both"
+    assert post_market_for([p(None)]) == "GB"
+    assert post_market_for([p(["US"]), p(["GB", "US"])]) == "US"
+    assert post_market_for([p(["US"]), p(None)]) == "US"
+    assert post_market_for([p(["US"]), p(["GB"])]) is None
+    assert post_market_for([]) == "GB"
+
+
+@pytest.mark.asyncio
+async def test_pick_products_never_mixes_markets():
+    import random
+    from types import SimpleNamespace
+    from services.social_engine.campaigns.selection import pick_products
+
+    rctx = SimpleNamespace(sctx=sctx(), rng=random.Random(1), now=datetime(2026, 12, 10, tzinfo=timezone.utc))
+    candidates = [
+        {"product_id": "1", "markets": ["US"], "shopify_created_at": "2026-12-09T00:00:00Z"},
+        {"product_id": "2", "markets": ["GB"], "shopify_created_at": "2026-12-08T00:00:00Z"},
+        {"product_id": "3", "markets": ["GB", "US"], "shopify_created_at": "2026-12-07T00:00:00Z"},
+        {"product_id": "4", "markets": None, "shopify_created_at": "2026-12-06T00:00:00Z"},
+    ]
+    picked = await pick_products(rctx, count=3, order="latest", candidates=candidates)
+    assert [p["product_id"] for p in picked] == ["1", "3", "4"]
+    assert post_market_for(picked) == "US"

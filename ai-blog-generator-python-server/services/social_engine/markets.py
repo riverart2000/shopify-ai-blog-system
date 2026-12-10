@@ -51,6 +51,19 @@ def market_for(countries: tuple[str, ...] | list[str]) -> str:
     return "both"
 
 
+def post_market_for(products: list[dict]) -> str | None:
+    """The market a post of these products is for: the countries they are all sold in.
+
+    Products not looked up yet (markets None) don't narrow it; none known means "GB", as before.
+    None when they share no country we post for: such a post must not be built.
+    """
+    known = [set(p["markets"]) for p in products if p.get("markets") is not None]
+    if not known:
+        return "GB"
+    shared = set.intersection(*known) & {"GB", "US"}
+    return "both" if shared == {"GB", "US"} else next(iter(shared), None)
+
+
 def get_market(key: str | None) -> Market:
     return MARKETS.get(key or "GB", MARKETS["GB"])
 

@@ -22,6 +22,7 @@ from typing import Iterable
 
 from db.social_engine import posts as post_store
 
+from ..markets import post_market_for
 from .base import ProductFilter, RuleContext
 
 ORDERS = ("latest", "latest_then_random", "random", "least_posted", "on_sale_first", "ai")
@@ -134,7 +135,13 @@ async def pick_products(
         repost_after_days=settings.repost_after_days,
         now=rctx.now.timestamp(),
     )
-    return allowed[: max(0, count)]
+    picked: list[dict] = []
+    for product in allowed:
+        if len(picked) >= max(0, count):
+            break
+        if not picked or post_market_for([*picked, product]) is not None:   # never mix UK-only and US-only
+            picked.append(product)
+    return picked
 
 
 def image_offset_for(product: dict, settings_rotate: bool) -> int:
