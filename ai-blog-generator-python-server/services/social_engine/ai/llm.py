@@ -16,6 +16,7 @@ import asyncio
 import base64
 import inspect
 import io
+import json
 import logging
 import mimetypes
 import time
@@ -26,6 +27,7 @@ from pathlib import Path
 from typing import Any, Callable, TypeVar
 from urllib.parse import urlsplit
 
+import httpx
 from pydantic import BaseModel
 from pydantic import ValidationError as PydanticValidationError
 
@@ -188,9 +190,10 @@ class RegistryModelProvider:
     single attempt (it may be a paid model); the call is written to the ledger.
     """
 
-    def __init__(self, store_id: str, model_id: str) -> None:
+    def __init__(self, store_id: str, model_id: str, *, timeout: float | None = None) -> None:
         self.store_id = store_id
         self.model_id = model_id
+        self.timeout = timeout          # overrides the model's own Models-page timeout for this caller
         self.name = "registry"
         self.model = model_id
         self.label = model_id
@@ -206,6 +209,12 @@ class RegistryModelProvider:
             )
         if row.get("model_type") != "text":
             raise ConfigurationError(f"Fallback model '{row.get('name')}' is not a text model.")
+        if self.timeout:
+            try:
+                extra = json.loads(row.get("extra_json") or "{}")
+            except (TypeError, ValueError):
+                extra = {}
+            row = {**row, "extra_json": json.dumps({**extra, "timeout": self.timeout})}
         record = ModelRecord.from_dict(row)
         self.model = record.model_name or record.name
         self.label = record.name
@@ -227,18 +236,20 @@ class RegistryModelProvider:
         try:
             text = strip_reasoning(await provider.generate_raw(prompt, request.system))
             if not text:
-                failure = ExternalServiceError("llm", f"{operation}: fallback model '{record.name}' returned an empty reply")
+                failure = ExternalServiceError("llm", f"{operation}: model '{record.name}' returned an empty reply")
         except ProviderError as exc:
             failure = ExternalServiceError(
-                "llm", f"{operation}: fallback model '{record.name}' failed: {exc}", retryable=exc.retryable,
+                "llm", f"{operation}: model '{record.name}' failed: {exc}", retryable=exc.retryable,
             )
         except NotImplementedError as exc:
             failure = ConfigurationError(
                 f"Fallback model '{record.name}' ({record.provider}) cannot be used for raw completions: {exc}"
             )
         except Exception as exc:  # network errors inside third-party providers
+            detail = str(exc) or (f"no reply within {record.extra.get('timeout')} seconds"
+                                  if isinstance(exc, httpx.TimeoutException) else "")
             failure = ExternalServiceError(
-                "llm", f"{operation}: fallback model '{record.name}' failed: {type(exc).__name__}: {exc}",
+                "llm", f"{operation}: model '{record.name}' failed: {type(exc).__name__}: {detail}",
             )
         duration_ms = int((time.monotonic() - started) * 1000)
         if failure is not None:
@@ -366,9 +377,11 @@ class LLMRouter:
         store_id: str = "",
         settings: AISettings | None = None,
         writer: LLMProvider | None = None,
+        single_model: bool = False,
     ) -> None:
         self.primary = primary
         self.fallback = fallback
+        self.single_model = single_model   # the caller picked one model on purpose: no "no fallback" note
         self.writer = writer
         self.store_id = store_id
         self.settings = settings or AISettings()
@@ -412,7 +425,7 @@ class LLMRouter:
 
     def _unavailable(self, task: str, failures: list[tuple[LLMProvider, BaseException]]) -> ExternalServiceError:
         parts = [f"{provider.name} ({provider.model}): {_short_error(exc)}" for provider, exc in failures]
-        if self.fallback is None:
+        if self.fallback is None and not self.single_model:
             parts.append("no fallback model is configured")
         primary_exc = failures[0][1] if failures else None
         retryable = any(getattr(exc, "retryable", True) for _, exc in failures)

@@ -72,8 +72,10 @@ async def model_choices(sctx: StoreContext) -> list[dict]:
 def router_for(sctx: StoreContext, choice: str) -> LLMRouter:
     """A router with exactly one provider: no writer agent, no fallback."""
     ai = sctx.settings.ai
-    provider = primary_provider(ai) if choice == LOCAL else RegistryModelProvider(sctx.store_id, choice)
-    return LLMRouter(provider, None, store_id=sctx.store_id, settings=ai, writer=None)
+    timeout = sctx.settings.founder_videos.model_timeout_seconds    # long generations: one limit for whichever model
+    provider = (primary_provider(ai.model_copy(update={"timeout_seconds": timeout})) if choice == LOCAL
+                else RegistryModelProvider(sctx.store_id, choice, timeout=timeout))
+    return LLMRouter(provider, None, store_id=sctx.store_id, settings=ai, writer=None, single_model=True)
 
 
 async def _check_choice(sctx: StoreContext, choice: str) -> None:

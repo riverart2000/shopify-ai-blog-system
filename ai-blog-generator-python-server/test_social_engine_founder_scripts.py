@@ -348,3 +348,30 @@ def test_every_social_router_is_prefixed_and_needs_the_api_key():
         assert router.prefix.startswith("/api/social-engine")
         if router.prefix != "/api/social-engine/webhooks":   # Postiz webhooks carry their own token in the URL
             assert any(dep.dependency is require_api_key for dep in router.dependencies), router.prefix
+
+
+@pytest.mark.asyncio
+async def test_studio_time_limit_applies_to_the_chosen_model(sctx):
+    await save_settings(sctx.store_id, {"founder_videos": {"model_timeout_seconds": 300}})
+    sctx = await load_store_context(sctx.store_id, correlation_id="scripts_test")
+    local = founder_scripts.router_for(sctx, "local").primary
+    assert local.timeout == 300
+    model_id = await _registry_model(sctx.store_id)          # stored with no timeout: the provider default would apply
+    record = await founder_scripts.router_for(sctx, model_id).primary._record()
+    assert record.extra["timeout"] == 300 and json.loads((await models_db.get_model(model_id))["extra_json"]) == {}
+
+
+@pytest.mark.asyncio
+async def test_registry_timeout_message_is_readable(sctx, monkeypatch):
+    model_id = await _registry_model(sctx.store_id)
+
+    async def _slow(self, prompt, system_prompt=""):
+        raise httpx.ReadTimeout("")
+
+    from providers.openai_provider import OpenAITextProvider
+    monkeypatch.setattr(OpenAITextProvider, "generate_raw", _slow)
+    script_id = await _idea(sctx, model_choice=model_id)
+    with pytest.raises(Exception):
+        await founder_scripts.write_script(sctx, script_id)
+    error = (await scripts_db.get_script(sctx.store_id, script_id))["error"]
+    assert "fallback model" not in error and "no reply within" in error
