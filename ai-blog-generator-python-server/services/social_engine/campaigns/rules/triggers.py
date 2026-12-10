@@ -80,7 +80,7 @@ class NewProductLaunchRule(CampaignRule):
         items: list[PlanItem] = []
         for event in events:
             product = await product_store.get_product(rctx.store_id, event["product_id"])
-            if not product or not product.get("available") or product.get("deleted_at"):
+            if not product or not product.get("available") or product.get("deleted_at") or product.get("markets") == []:
                 continue
             for index, step in enumerate(config.steps):
                 key = f"launch:{rctx.campaign_id}:{product['product_id']}:{index}"
@@ -116,7 +116,7 @@ class PriceDropRule(CampaignRule):
             if event["event_type"] == "price_drop" and pct < config.min_drop_pct:
                 continue
             product = await product_store.get_product(rctx.store_id, event["product_id"])
-            if not product or not product.get("available"):
+            if not product or not product.get("available") or product.get("markets") == []:   # [] = sold nowhere
                 continue
             if not _cooled_down(rctx, product["product_id"], config.cooldown_days):
                 continue
@@ -151,7 +151,7 @@ class BackInStockRule(CampaignRule):
         items: list[PlanItem] = []
         for event in await new_events(rctx, ("back_in_stock",)):
             product = await product_store.get_product(rctx.store_id, event["product_id"])
-            if not product or not product.get("available"):
+            if not product or not product.get("available") or product.get("markets") == []:   # [] = sold nowhere
                 continue
             if not _cooled_down(rctx, product["product_id"], config.cooldown_days):
                 continue

@@ -764,6 +764,16 @@ async def test_markets_query_failure_keeps_old_markets(se_db):
 
 
 @pytest.mark.asyncio
+async def test_empty_markets_lookup_keeps_old_markets(se_db):
+    fake = _two_markets()
+    await sync_catalog(se_db, full=True)
+    fake.markets = []                     # Shopify answers, but with no market catalogs
+    summary = await sync_catalog(se_db, full=True)
+    assert summary["markets_error"]
+    assert await _markets(se_db) == {"101": ["GB"], "102": ["GB", "US"], "103": ["US"], "104": []}
+
+
+@pytest.mark.asyncio
 async def test_products_start_with_unknown_markets(se_db):
     await product_store.upsert_product(se_db, normalize_product(make_node(1), storefront_url=STOREFRONT))
     assert (await product_store.get_product(se_db, "1"))["markets"] is None

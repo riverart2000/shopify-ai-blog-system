@@ -412,6 +412,23 @@ async def test_product_videos_go_first_to_products_with_their_own_clips(se_db, c
     assert first["product_ids"] == ["3"], [(p["scheduled_at"], p["product_ids"]) for p in posts]
 
 
+@pytest.mark.asyncio
+async def test_launch_trigger_skips_a_product_sold_nowhere(se_db, cdn):
+    await _setup(se_db)
+    await product_store.set_product_markets(se_db, {"1": [], "2": ["US"]})
+    for pid in ("1", "2"):
+        product = await product_store.get_product(se_db, pid)
+        await product_store.save_product_with_events(
+            se_db, product, lambda _prev: [("product_created", {})], source="test")
+    launch = await config_store.save_campaign(se_db, {
+        "name": "Launch", "rule_type": "new_product_launch", "status": "active", "approval_mode": "manual",
+        "config": {"steps": [{"day_offset": 0, "content_type": "single_product"}]},
+    })
+    await evaluate_campaign(se_db, launch, seed=1)
+    posts = await post_store.list_posts(se_db, campaign_id=launch)
+    assert {pid for post in posts for pid in post["product_ids"]} == {"2"}
+
+
 async def _promotion_posts(store_id: str, market: str, content_type: str = "single_product", per_day: int = 3) -> list[dict]:
     tomorrow = (datetime.now(timezone.utc) + timedelta(days=1)).date()
     promo = await config_store.save_campaign(store_id, {

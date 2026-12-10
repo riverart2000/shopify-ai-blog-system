@@ -189,7 +189,7 @@ def test_unknown_market_product_behaves_as_before():
 
     rctx = _rule_ctx()
     item = make_item(rctx, dedupe_key="k", content_type="product_video", products=[_product(None)])
-    assert item.market == "GB"
+    assert item.market == "GB" and "market" not in item.options   # no ship line until the country is known
     assert schedule_for(item.market, rctx.schedule) == rctx.schedule   # the store's own window
 
 
@@ -202,12 +202,13 @@ def test_planned_post_keeps_its_market_when_product_changes():
     assert item.options["market"] == "both"
 
 
-def test_mixed_products_post_as_both():
+def test_make_item_never_mixes_markets():
     from services.social_engine.campaigns.rules._common import make_item
 
-    item = make_item(_rule_ctx(), dedupe_key="k", content_type="collage",
-                     products=[_product(["US"]), {**_product(["GB"]), "product_id": "222"}])
-    assert item.market == "both"
+    item = make_item(_rule_ctx(), dedupe_key="k", content_type="collage", products=[
+        _product(["US"]), {**_product(["GB"]), "product_id": "222"}, {**_product(["GB", "US"]), "product_id": "333"},
+        {**_product([]), "product_id": "444"}])
+    assert item.product_ids == ["111", "333"] and item.market == "US"
 
 
 def test_a_promotions_own_market_wins():

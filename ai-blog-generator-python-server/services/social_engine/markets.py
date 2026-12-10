@@ -64,6 +64,15 @@ def post_market_for(products: list[dict]) -> str | None:
     return "both" if shared == {"GB", "US"} else next(iter(shared), None)
 
 
+def compatible_products(products: list[dict]) -> list[dict]:
+    """The products, in order, minus any sold nowhere or sharing no country with those kept before it."""
+    kept: list[dict] = []
+    for product in products:
+        if post_market_for([*kept, product]) is not None:
+            kept.append(product)
+    return kept
+
+
 def sold_in_market(product: dict, market: str) -> bool:
     """Can shoppers in this market buy the product? Not looked up yet counts as yes (as before)."""
     known = product.get("markets")

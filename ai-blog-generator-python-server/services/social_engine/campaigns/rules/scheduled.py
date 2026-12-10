@@ -329,7 +329,7 @@ class EvergreenRule(CampaignRule):
             if (row.get("published_at") or 0) > cutoff or reposted.get(row["post_id"], 0) > cutoff:
                 continue
             products = await product_store.get_products(rctx.store_id, row.get("product_ids") or [])
-            products = [p for p in products if p.get("available") and not p.get("deleted_at")]
+            products = [p for p in products if p.get("available") and not p.get("deleted_at") and p.get("markets") != []]
             if not products and row.get("product_ids"):
                 continue
             key = f"evergreen:{rctx.campaign_id}:{row['post_id']}:{week_key}"

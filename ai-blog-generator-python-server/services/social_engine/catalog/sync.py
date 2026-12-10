@@ -145,10 +145,15 @@ def _summary_message(summary: dict) -> str:
 
 async def _sync_markets(api: ShopifyCatalogClient, store_id: str, product_ids: set[str]) -> dict[str, int]:
     """Store the country codes each product is sold in; returns products per country."""
+    publications = await api.fetch_market_publications()
+    if not publications:   # an answer with no catalogs would mark every product as sold nowhere
+        raise RuntimeError("Shopify returned no market catalogs; keeping the last known markets")
     markets: dict[str, list[str]] = {pid: [] for pid in product_ids}
-    for codes, publication in await api.fetch_market_publications():
+    for codes, publication in publications:
         for pid in await api.product_ids_on_publication(publication, sorted(product_ids)):
             markets.setdefault(pid, []).extend(codes)
+    if product_ids and not any(markets.values()):
+        raise RuntimeError("No product is in any market catalog; keeping the last known markets")
     await product_store.set_product_markets(store_id, markets)
     counts: Counter[str] = Counter(code for codes in markets.values() for code in set(codes))
     return dict(sorted(counts.items()))
