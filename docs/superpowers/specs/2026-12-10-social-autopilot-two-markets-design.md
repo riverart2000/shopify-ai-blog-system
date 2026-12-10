@@ -1,6 +1,6 @@
 # Social Autopilot with two markets (UK and US)
 
-Date: 10 December 2026. Status: written for approval.
+Date: 10 December 2026. Status: approved by the user on 10 December 2026. WELCOME10 confirmed by the user to work anywhere.
 
 ## Why
 
@@ -246,7 +246,6 @@ migrate.
   "Page not found".
 - After deploy, run a full sync and check the counts match Shopify (103 / 68 / 24 / 6 as of
   10 December, or whatever Shopify says on the day).
-- Check that the WELCOME10 signature code works at a US checkout. It appears on US posts too.
 
 ## Rollout and rollback
 
