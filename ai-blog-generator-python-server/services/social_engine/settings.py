@@ -105,6 +105,8 @@ class CaptionSettings(_Model):
     # adds it. Empty providers = every channel; otherwise e.g. ["instagram", "facebook"].
     # Left off posts that carry their own coupon code (promotions), so no post shows two codes.
     signature: str = Field("", max_length=200)
+    # Ends every product post (before the signature): where it ships, per post market ("GB", "US", "both").
+    ship_lines: dict[str, str] = Field(default_factory=dict)
     signature_providers: list[str] = Field(default_factory=list)
     # Ends every caption, on every network that takes hashtags, so posts made by Social Autopilot can be told
     # apart from everything else on the feed. Kept exactly as typed (a marker must never change), always the

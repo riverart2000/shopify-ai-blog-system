@@ -34,6 +34,7 @@ class PlanItem:
     brief: str = ""
     texts: dict[str, str] = field(default_factory=dict)
     options: dict[str, Any] = field(default_factory=dict)
+    market: str = "GB"                     # who the post is for: posting hours, currency, ship line
 
     @property
     def scheduled_at(self) -> int | None:
@@ -126,9 +127,12 @@ class RuleContext:
         fixed_time: str | None = None,
     ) -> bool:
         """Assign channel times for an item; returns False if nothing fits."""
+        from ..markets import schedule_for
+
         groups = self.planner.plan(
             item.channel_ids or self.channel_ids,
-            day=day, earliest=earliest, latest=latest, window=self.schedule.window(fixed_time),
+            day=day, earliest=earliest, latest=latest,
+            window=schedule_for(item.market, self.schedule).window(fixed_time),   # US posts on US time
         )
         item.channel_times = {cid: int(when.timestamp()) for when, cids in groups for cid in cids}
         item.channel_ids = list(item.channel_times)
@@ -147,7 +151,7 @@ class RuleContext:
         freed = await displace_for(self, day=day, channel_ids=missing, reason=item.title or item.content_type)
         if freed:
             retry = PlanItem(dedupe_key=item.dedupe_key, content_type=item.content_type,
-                             product_ids=item.product_ids, channel_ids=missing)
+                             product_ids=item.product_ids, channel_ids=missing, market=item.market)
             self.schedule_item(retry, day=day, fixed_time=fixed_time)
             item.channel_times.update(retry.channel_times)
             item.channel_ids = list(item.channel_times)

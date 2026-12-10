@@ -516,6 +516,8 @@ def build_result(
         link_line, first_comment = link_lines(plan, captions, cta)
         # A post with its own coupon code shows that code alone: a second offer line confuses the reader.
         signature = "" if request.texts.get("coupon_code") else signature_for(plan, captions)
+        ship_line = captions.ship_lines.get(request.texts.get("market") or "", "") if request.products else ""
+        signature = "\n".join(filter(None, [ship_line, signature]))   # trimmed together, kept on promotions
         caption, tags, link_line = assemble(plan, body, link_line, tags, warnings, signature=signature, closing=closing)
         channel_title = make_title(plan, [item.title if item else "", headline, title], captions)
         if captions.include_price and allowed_prices:

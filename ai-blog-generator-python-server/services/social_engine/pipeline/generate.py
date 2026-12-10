@@ -228,6 +228,8 @@ async def generate_post(store_id: str, post_id: str, *, force: bool = False) -> 
     from ..markets import apply_market
 
     sctx, shown_products, texts, market_notes = await apply_market(sctx, products, texts, options.get("market"))
+    if options.get("market"):
+        texts = {**texts, "market": options["market"]}   # picks the caption's "ships from" line
     settings = sctx.settings
 
     # Postiz creative sources (AI video / library designs) ---------------------

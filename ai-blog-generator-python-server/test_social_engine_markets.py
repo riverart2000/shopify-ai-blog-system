@@ -128,3 +128,98 @@ async def test_pick_products_never_mixes_markets():
     picked = await pick_products(rctx, count=3, order="latest", candidates=candidates)
     assert [p["product_id"] for p in picked] == ["1", "3", "4"]
     assert post_market_for(picked) == "US"
+
+
+def _rule_ctx(schedule: ScheduleConfig | None = None):
+    import random
+    from services.social_engine.campaigns.base import ProductFilter, RuleContext
+
+    now = datetime(2026, 12, 10, 6, 0, tzinfo=timezone.utc)
+    planner = SlotPlanner(ScheduleSettings(use_best_times=False, posts_per_channel_per_day=4),
+                          [{"channel_id": "fb", "provider": "facebook"}], [], now=now)
+    return RuleContext(sctx=sctx(), campaign={"id": "c1", "name": "Everyday"}, config=ScheduleConfig(),
+                       product_filter=ProductFilter(), schedule=schedule or ScheduleConfig(),
+                       channels=[{"channel_id": "fb", "provider": "facebook"}], planner=planner, now=now,
+                       rng=random.Random(3), state={})
+
+
+def _product(markets):
+    return {"product_id": "111", "title": "Foam Roller", "markets": markets}
+
+
+@pytest.mark.asyncio
+async def test_us_only_product_gets_us_market_and_new_york_hours():
+    from services.social_engine.campaigns.rules._common import make_item
+    from services.social_engine.markets import MARKETS
+
+    rctx = _rule_ctx()
+    item = make_item(rctx, dedupe_key="k", content_type="product_video", products=[_product(["US"])])
+    assert item.market == "US" and item.options["market"] == "US"
+    assert rctx.schedule_item(item, day=date(2026, 12, 11))
+    us = MARKETS["US"]
+    for when in item.channel_times.values():
+        local = datetime.fromtimestamp(when, NY)
+        assert us.window_start <= local.strftime("%H:%M") < us.window_end
+    ctx, shown, _, _ = await apply_market(sctx(), [{**PRODUCTS[0], "markets": ["US"]}], {}, item.options["market"],
+                                          graphql=fake_shopify_one)
+    assert ctx.settings.brand.currency_symbol == "$" and shown[0]["price_min"] == 16.0
+
+
+async def fake_shopify_one(store, query, variables):
+    price = {"price": {"amount": "16.0", "currencyCode": "USD"}, "compareAtPrice": None}
+    return {"nodes": [{"id": "gid://shopify/Product/111",
+                       "contextualPricing": {"minVariantPricing": price, "maxVariantPricing": price}}]}
+
+
+@pytest.mark.asyncio
+async def test_both_market_product_gets_both_hours_and_no_price():
+    from services.social_engine.campaigns.rules._common import make_item
+
+    rctx = _rule_ctx()
+    item = make_item(rctx, dedupe_key="k", content_type="product_video", products=[_product(["GB", "US"])])
+    assert item.market == "both" and item.options["market"] == "both"
+    assert rctx.schedule_item(item, day=date(2026, 12, 11))
+    assert all(12 <= datetime.fromtimestamp(t, LONDON).hour < 22 for t in item.channel_times.values())
+    ctx, _, _, _ = await apply_market(sctx(), PRODUCTS, {}, item.options["market"])
+    assert ctx.settings.captions.include_price is False
+
+
+def test_unknown_market_product_behaves_as_before():
+    from services.social_engine.campaigns.rules._common import make_item
+
+    rctx = _rule_ctx()
+    item = make_item(rctx, dedupe_key="k", content_type="product_video", products=[_product(None)])
+    assert item.market == "GB"
+    assert schedule_for(item.market, rctx.schedule) == rctx.schedule   # the store's own window
+
+
+def test_planned_post_keeps_its_market_when_product_changes():
+    from services.social_engine.campaigns.rules._common import make_item
+
+    product = _product(["GB", "US"])
+    item = make_item(_rule_ctx(), dedupe_key="k", content_type="product_video", products=[product])
+    product["markets"] = ["US"]
+    assert item.options["market"] == "both"
+
+
+def test_mixed_products_post_as_both():
+    from services.social_engine.campaigns.rules._common import make_item
+
+    item = make_item(_rule_ctx(), dedupe_key="k", content_type="collage",
+                     products=[_product(["US"]), {**_product(["GB"]), "product_id": "222"}])
+    assert item.market == "both"
+
+
+def test_a_promotions_own_market_wins():
+    from services.social_engine.campaigns.rules._common import make_item
+
+    item = make_item(_rule_ctx(), dedupe_key="k", content_type="single_product",
+                     products=[_product(["GB", "US"])], options={"market": "GB"})
+    assert item.market == "GB" and item.options["market"] == "GB"
+
+
+def test_posts_without_products_have_no_market():
+    from services.social_engine.campaigns.rules._common import make_item
+
+    item = make_item(_rule_ctx(), dedupe_key="k", content_type="quote", products=[])
+    assert "market" not in item.options and item.market == "GB"

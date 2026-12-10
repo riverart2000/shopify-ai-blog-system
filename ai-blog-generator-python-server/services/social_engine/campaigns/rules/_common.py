@@ -7,6 +7,7 @@ from datetime import date
 from db.social_engine import posts as post_store
 from db.social_engine import products as product_store
 
+from ...markets import post_market_for
 from ...models import MULTI_PRODUCT_CONTENT_TYPES, ContentType
 from ..base import PlanItem, RuleContext
 from ..selection import candidate_summary, image_offset_for
@@ -41,6 +42,9 @@ def make_item(
     rotate = rctx.sctx.settings.content.rotate_images
     opts = {"image_offset": image_offset_for(products[0], rotate) if products else 0}
     opts.update(options or {})
+    if products and not opts.get("market"):
+        # products that share no country (only rules that skip pick_products) go out for both
+        opts["market"] = post_market_for(products) or "both"
     return PlanItem(
         dedupe_key=dedupe_key,
         content_type=content_type,
@@ -51,6 +55,7 @@ def make_item(
         angle=angle,
         texts=dict(texts or {}),
         options=opts,
+        market=opts.get("market") or "GB",
     )
 
 

@@ -1031,6 +1031,41 @@ async def test_signature_is_appended_per_provider_and_dropped_when_it_does_not_f
     assert all("WELCOME10" not in cap.caption for cap in promo.channel_captions.values())
 
 
+SHIP_LINES = {"GB": "🇬🇧 Ships from within the UK", "US": "🇺🇸 Ships from within the US",
+              "both": "🇬🇧🇺🇸 Ships to the UK & US"}
+
+
+@pytest.mark.asyncio
+async def test_ship_line_per_market_and_kept_when_trimmed(sctx):
+    for market, line in SHIP_LINES.items():
+        result = template_captions(caption_request(["facebook"], caption_overrides={
+            "ship_lines": SHIP_LINES, "closing_hashtag": "#bioluxelab_uk"}, texts={"market": market}), sctx)
+        fb = result.channel_captions["ch_facebook"].caption
+        assert fb.count(line) == 1 and fb.index(line) < fb.index("#")
+        assert all(other not in fb for key, other in SHIP_LINES.items() if key != market)
+    long_body = "A calmer evening routine starts with the right tools and a little consistency. " * 8
+    squeezed = template_captions(caption_request(["bluesky"], caption_overrides={
+        "ship_lines": SHIP_LINES, "source": "template", "templates": {"default": long_body}}, texts={"market": "US"}), sctx)
+    caption = squeezed.channel_captions["ch_bluesky"].caption
+    assert SHIP_LINES["US"] in caption and len(caption) <= 300
+
+
+@pytest.mark.asyncio
+async def test_no_ship_line_without_products(sctx):
+    result = template_captions(caption_request(["facebook"], products=[], content_type="quote", caption_overrides={
+        "ship_lines": SHIP_LINES}, texts={"market": "GB", "quote": "Rest is part of the work."}), sctx)
+    assert all("Ships" not in cap.caption for cap in result.channel_captions.values())
+
+
+@pytest.mark.asyncio
+async def test_promotion_keeps_ship_line_without_signature(sctx):
+    result = template_captions(caption_request(["facebook"], caption_overrides={
+        "ship_lines": SHIP_LINES, "signature": "New here? 10% off with code WELCOME10"},
+        texts={"coupon_code": "XMAS20", "market": "US"}), sctx)
+    fb = result.channel_captions["ch_facebook"].caption
+    assert SHIP_LINES["US"] in fb and "WELCOME10" not in fb
+
+
 @pytest.mark.asyncio
 async def test_closing_hashtag_ends_every_caption_as_typed(sctx):
     """#bioluxelab_uk marks Social Autopilot posts: last hashtag on every channel that takes hashtags, spelt
