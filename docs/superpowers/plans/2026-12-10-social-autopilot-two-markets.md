@@ -16,7 +16,7 @@
 - Market country codes are ISO alpha-2 as Shopify returns them (`GB`, `US`). Stored per product as a JSON list; `NULL` = unknown, `[]` = in no market.
 - Unknown markets (`NULL`) behave exactly as today: market `GB`, never excluded. Products with `[]` are never posted.
 - Post market from products = the countries **all** its products share: only US → `US`, only GB → `GB`, both → `both`. Products with no shared country never go in one post.
-- Ship lines (settings values): `GB` "🇬🇧 Ships within the UK", `US` "🇺🇸 Ships within the US", `both` "🇬🇧🇺🇸 Ships to the UK & US". No delivery speed. Posts with no products get no line.
+- Ship lines (settings values): `GB` "🇬🇧 Ships from within the UK", `US` "🇺🇸 Ships from within the US", `both` "🇬🇧🇺🇸 Ships to the UK & US". No delivery speed. Posts with no products get no line.
 - Products sold in both → no price in the caption (existing `both` behaviour of `apply_market`).
 - Discount codes stay usable everywhere; never add country limits to codes (standing rule).
 - Never print secrets; scripts that touch live data run with `.runtime/m5/venv/bin/python` and the production env (CLAUDE.md).
@@ -135,11 +135,11 @@
   - In `captions.py`, the line appended for a post = `captions.ship_lines.get(request.texts.get("market") or "")`, only when the post has products. Pass `signature="\n".join(filter(None, [ship_line, signature]))` to `assemble`, so it is kept when trimming and still appears on promotions, which drop the WELCOME10 signature because they carry their own code. `apply_market` must put `market` into `texts` (it already sets `texts["audience"]`; add `texts["market"] = m.key`).
 
 - [ ] **Step 1: Failing tests.**
-  - `test_us_only_product_gets_us_market_and_new_york_hours` (markets tests): a `RuleContext` with a test planner (copy the setup of the existing US-hours promotion test at ~L75); `make_item` with one product `markets=["US"]` → `item.market == "US"`, `item.options["market"] == "US"`; after `schedule_item`, every scheduled time in `America/New_York` is within the US window from `MARKETS["US"]`.
+  - `test_us_only_product_gets_us_market_and_new_york_hours` (markets tests): a `RuleContext` with a test planner (copy the setup of the existing US-hours promotion test at ~L75); `make_item` with one product `markets=["US"]` → `item.market == "US"`, `item.options["market"] == "US"`; after `schedule_item`, every scheduled time in `America/New_York` is within the US window from `MARKETS["US"]`. Through `apply_market` with a fake US price of 16.0 (graphql stub as in the existing US-price test), `settings.brand.currency_symbol == "$"` and the shown product's `price_min == 16.0`.
   - `test_both_market_product_gets_both_hours_and_no_price`: product `["GB","US"]` → `"both"`; through `apply_market`, `settings.captions.include_price is False`.
   - `test_unknown_market_product_behaves_as_before`: `markets=None` → `"GB"`, schedule window equals the store's own.
   - `test_planned_post_keeps_its_market_when_product_changes`: plan with `["GB","US"]`, then set product to `["US"]`; the stored post's `options["market"]` is still `"both"`.
-  - `test_ship_line_per_market_and_kept_when_trimmed` (ai tests): settings `ship_lines={"GB": "🇬🇧 Ships within the UK", "US": "🇺🇸 Ships within the US", "both": "🇬🇧🇺🇸 Ships to the UK & US"}`; caption for a US post contains "🇺🇸 Ships within the US" before the hashtags; on a 300-char channel (Bluesky profile) with a 600-char body, the ship line is still present and the caption fits.
+  - `test_ship_line_per_market_and_kept_when_trimmed` (ai tests): settings `ship_lines={"GB": "🇬🇧 Ships from within the UK", "US": "🇺🇸 Ships from within the US", "both": "🇬🇧🇺🇸 Ships to the UK & US"}`; caption for a US post contains "🇺🇸 Ships from within the US" before the hashtags; on a 300-char channel (Bluesky profile) with a 600-char body, the ship line is still present and the caption fits.
   - `test_no_ship_line_without_products`: a brand-content post (no products) has no ship line.
   - `test_promotion_keeps_ship_line_without_signature`: request texts with `coupon_code` set and market `US` → caption has the US ship line and no WELCOME10 signature.
 - [ ] **Step 2: Run, expect FAIL.**
@@ -200,5 +200,5 @@
 - [ ] **Step 4: Live checks** (spec "How we'll know it works"):
   - Run a full catalog sync; counts in the summary match Shopify: about 103 US only, 68 both, 24 UK only, 6 none.
   - `curl -b localization=GB https://bioluxelab.com/products/<US-only handle>` shows "isn't available in" and UK products; `/products/does-not-exist-xyz` too; `/pages/does-not-exist-xyz` shows the old page.
-  - Next day's planned posts: US-only products have market `US`, New York hours, $ or no price, and the US ship line.
+  - Next day's planned posts: US-only products have market `US`, New York hours, $ prices, and the "🇺🇸 Ships from within the US" line.
 - [ ] **Step 5: Commit and push** — `"Storefront: wrong-country product page; ship lines on"`; update `docs/social-engine` README section on markets; `graphify update .`.

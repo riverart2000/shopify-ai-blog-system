@@ -175,8 +175,8 @@ The user agreed to A on 10 December 2026, after saying the accounts are not coun
 
 - After the caption is written, append one fixed line chosen by the post's market. The AI
   writer never writes or changes this line, so it is always accurate:
-  - `US`: "🇺🇸 Ships within the US"
-  - `GB`: "🇬🇧 Ships within the UK"
+  - `US`: "🇺🇸 Ships from within the US"
+  - `GB`: "🇬🇧 Ships from within the UK"
   - `both`: "🇬🇧🇺🇸 Ships to the UK & US"
 - The wording lives in the social settings next to the other caption settings, not in code.
   The values above go in the config the settings defaults are read from, not as fallbacks in
@@ -254,7 +254,7 @@ migrate.
 2. Run a full catalog sync, then check the counts.
 3. Apply the theme change with its snapshot.
 4. Watch the next day's planned posts: US-only products should be on US hours with $ prices
-   and the "Ships within the US" line.
+   and the "Ships from within the US" line.
 
 To roll back:
 - Backend: `deploy-release.py --rollback <backup-dir>`. The old code ignores the new column.
