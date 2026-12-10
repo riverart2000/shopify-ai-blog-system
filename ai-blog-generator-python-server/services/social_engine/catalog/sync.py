@@ -143,6 +143,17 @@ def _summary_message(summary: dict) -> str:
     return f"{text}; {events}."
 
 
+async def _sync_markets(api: ShopifyCatalogClient, store_id: str, product_ids: set[str]) -> dict[str, int]:
+    """Store the country codes each product is sold in; returns products per country."""
+    markets: dict[str, list[str]] = {pid: [] for pid in product_ids}
+    for codes, publication in await api.fetch_market_publications():
+        for pid in await api.product_ids_on_publication(publication, sorted(product_ids)):
+            markets.setdefault(pid, []).extend(codes)
+    await product_store.set_product_markets(store_id, markets)
+    counts: Counter[str] = Counter(code for codes in markets.values() for code in set(codes))
+    return dict(sorted(counts.items()))
+
+
 async def sync_catalog(store_id: str, *, full: bool = False, correlation_id: str = "") -> dict:
     """Sync the store's catalogue and return a summary of what changed."""
     started = time.monotonic()
@@ -197,6 +208,13 @@ async def sync_catalog(store_id: str, *, full: bool = False, correlation_id: str
                     await product_store.upsert_collection(store_id, collection)
                 await product_store.delete_collections_except(store_id, [c["collection_id"] for c in collections])
                 summary["collections"] = len(collections)
+
+                stage = "markets"
+                try:
+                    summary["markets"] = await _sync_markets(api, store_id, seen)
+                except Exception as exc:  # keep last known markets; the catalogue itself is fine
+                    logger.warning("Catalog sync for %s: markets lookup failed: %s", store_id, exc)
+                    summary["markets_error"] = f"{type(exc).__name__}: {exc}"
     except Exception as exc:
         summary["events"] = dict(events)
         summary["duration_ms"] = int((time.monotonic() - started) * 1000)

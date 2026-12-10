@@ -501,6 +501,11 @@ _V6_PRODUCT_VIDEOS = """
 ALTER TABLE social_products ADD COLUMN videos_json TEXT NOT NULL DEFAULT '[]';
 """
 
+# NULL = not looked up yet (behaves as before); [] = in no market (never posted).
+_V7_PRODUCT_MARKETS = """
+ALTER TABLE social_products ADD COLUMN markets_json TEXT;
+"""
+
 MIGRATIONS: tuple[Migration, ...] = (
     Migration(1, "core tables", _V1_CORE),
     Migration(2, "founder videos", _V2_FOUNDER_VIDEOS),
@@ -508,6 +513,7 @@ MIGRATIONS: tuple[Migration, ...] = (
     Migration(4, "directory listings", _V4_LISTINGS),
     Migration(5, "listing worker steps and accounts", _V5_LISTING_WORKER),
     Migration(6, "product video clips", _V6_PRODUCT_VIDEOS),
+    Migration(7, "product markets", _V7_PRODUCT_MARKETS),
 )
 
 LATEST_VERSION = MIGRATIONS[-1].version

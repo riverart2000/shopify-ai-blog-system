@@ -153,6 +153,20 @@ COLLECTION_PRODUCTS_QUERY = """query CatalogCollectionProducts($id: ID!, $first:
   }
 }"""
 
+MARKETS_QUERY = """query CatalogMarkets {
+  markets(first: 20) {
+    nodes {
+      status
+      regions(first: 50) { nodes { ... on MarketRegionCountry { code } } }
+      catalogs(first: 5) { nodes { ... on MarketCatalog { publication { id } } } }
+    }
+  }
+}"""
+
+PUBLISHED_ON_QUERY = """query CatalogPublishedOn($ids: [ID!]!, $publication: ID!) {
+  nodes(ids: $ids) { ... on Product { legacyResourceId publishedOnPublication(publicationId: $publication) } }
+}"""
+
 PRODUCTS_EXIST_QUERY = """query CatalogProductsExist($ids: [ID!]!) {
   nodes(ids: $ids) { ... on Product { legacyResourceId } }
 }"""
@@ -405,6 +419,32 @@ class ShopifyCatalogClient:
         """One product by numeric id or gid; None when it no longer exists."""
         data = await self._query(product_query, {"id": product_gid(product_id)}, operation="products.get")
         return data.get("product") or None
+
+    async def fetch_market_publications(self) -> list[tuple[list[str], str]]:
+        """(country codes, catalog publication id) for each active market that has a catalog."""
+        data = await self.execute(MARKETS_QUERY, operation="markets.list")
+        out: list[tuple[list[str], str]] = []
+        for market in ((data.get("markets") or {}).get("nodes") or []):
+            if market.get("status") != "ACTIVE":
+                continue
+            codes = [r["code"] for r in (market.get("regions") or {}).get("nodes") or [] if r.get("code")]
+            for catalog in (market.get("catalogs") or {}).get("nodes") or []:
+                pub = ((catalog or {}).get("publication") or {}).get("id")
+                if pub and codes:
+                    out.append((codes, pub))
+        return out
+
+    async def product_ids_on_publication(self, publication_gid: str, product_ids: Iterable[str | int]) -> set[str]:
+        """The given products that are published to this catalog."""
+        ids = list(product_ids)
+        found: set[str] = set()
+        for start in range(0, len(ids), 100):
+            data = await self.execute(
+                PUBLISHED_ON_QUERY, {"ids": [product_gid(pid) for pid in ids[start:start + 100]], "publication": publication_gid},
+                operation="markets.products",
+            )
+            found |= {str(n["legacyResourceId"]) for n in data.get("nodes") or [] if n and n.get("publishedOnPublication")}
+        return found
 
     async def existing_product_ids(self, product_ids: Iterable[str | int]) -> set[str]:
         """Which of these products still exist in Shopify (checked by id; unknown ids come back null)."""

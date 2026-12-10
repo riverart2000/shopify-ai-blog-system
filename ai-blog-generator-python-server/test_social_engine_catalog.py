@@ -141,6 +141,8 @@ class FakeShopify:
         self.max_cost: int | None = None             # emulate the per-query cost limit (40 points/product)
         self.hidden: set[int] = set()                # exist by id but missing from the listing
         self._products_pages = 0
+        self.markets: list[dict] = []                # {"codes": [...], "pub": gid, "members": {pid}, "status"?}
+        self.fail_markets = False
 
     def install(self) -> "FakeShopify":
         se_http.TRANSPORT_OVERRIDES["shopify"] = httpx.MockTransport(self.handler)
@@ -191,6 +193,20 @@ class FakeShopify:
             return self._ok({"nodes": [{"legacyResourceId": str(pid)} if pid in self.products else None for pid in ids]})
         if "query CatalogCollections" in query:
             return self._collections(variables)
+        if "query CatalogMarkets" in query:
+            if self.fail_markets:
+                return httpx.Response(503, text="Service Unavailable")
+            return self._ok({"markets": {"nodes": [{
+                "status": m.get("status", "ACTIVE"),
+                "regions": {"nodes": [{"code": code} for code in m["codes"]]},
+                "catalogs": {"nodes": [{"publication": {"id": m["pub"]}}]},
+            } for m in self.markets]}})
+        if "query CatalogPublishedOn" in query:
+            members = next(m["members"] for m in self.markets if m["pub"] == variables["publication"])
+            return self._ok({"nodes": [
+                {"legacyResourceId": gid.rsplit("/", 1)[-1], "publishedOnPublication": int(gid.rsplit("/", 1)[-1]) in members}
+                for gid in variables["ids"]
+            ]})
         if "query CatalogCollectionProducts" in query:
             collection = next(c for c in self.collections if c["id"] == variables["id"])
             return self._ok({"collection": {"products": self._members(collection, variables["first"], variables.get("after"))}})
@@ -467,7 +483,7 @@ async def test_first_full_sync_paginates_imports_quietly_and_saves_cursor(se_db,
     assert row["level"] == "info" and "Catalog full sync: 3 fetched, 3 new" in row["message"]
     ledger = await observability.list_api_calls(correlation_id="sync-1")
     assert ledger and {r["service"] for r in ledger} == {"shopify"}
-    assert {r["operation"] for r in ledger} == {"products.list", "collections.list", "collections.products"}
+    assert {r["operation"] for r in ledger} == {"products.list", "collections.list", "collections.products", "markets.list"}
 
 
 @pytest.mark.asyncio
@@ -697,6 +713,68 @@ async def test_stale_data_never_overwrites_newer_rows(se_db):
     assert result["outcome"] == "stale" and result["events"] == []
     assert (await product_store.get_product(se_db, "400"))["price_min"] == 15.0
     assert await _event_types(se_db) == ["product_created"]
+
+
+# ---------------------------------------------------------------------------
+# Markets: which countries each product is sold in
+# ---------------------------------------------------------------------------
+
+def _two_markets() -> FakeShopify:
+    fake = FakeShopify([*_catalog(), make_node(104)]).install()
+    fake.markets = [
+        {"codes": ["GB"], "pub": "gid://shopify/Publication/1", "members": {101, 102}},
+        {"codes": ["US"], "pub": "gid://shopify/Publication/2", "members": {102, 103}},
+        {"codes": ["DE"], "pub": "gid://shopify/Publication/3", "members": {101}, "status": "DRAFT"},
+    ]
+    return fake
+
+
+async def _markets(store_id: str) -> dict[str, list[str] | None]:
+    return {pid: (await product_store.get_product(store_id, pid))["markets"] for pid in ("101", "102", "103", "104")}
+
+
+@pytest.mark.asyncio
+async def test_full_sync_stores_markets_per_product(se_db):
+    _two_markets()
+    summary = await sync_catalog(se_db, full=True)
+    assert await _markets(se_db) == {"101": ["GB"], "102": ["GB", "US"], "103": ["US"], "104": []}
+    assert summary["markets"] == {"GB": 2, "US": 2} and "markets_error" not in summary
+
+
+@pytest.mark.asyncio
+async def test_incremental_sync_and_upsert_keep_markets(se_db):
+    fake = _two_markets()
+    await sync_catalog(se_db, full=True)
+    fake.set(make_node(102, price="15.00", updated="2026-10-05T08:00:00Z"))
+    summary = await sync_catalog(se_db)
+    assert summary["mode"] == "incremental" and summary["updated"] == 1
+    await product_store.upsert_product(se_db, normalize_product(make_node(103, price="9.00"), storefront_url=STOREFRONT))
+    assert await _markets(se_db) == {"101": ["GB"], "102": ["GB", "US"], "103": ["US"], "104": []}
+
+
+@pytest.mark.asyncio
+async def test_markets_query_failure_keeps_old_markets(se_db):
+    fake = _two_markets()
+    await sync_catalog(se_db, full=True)
+    fake.markets[0]["members"] = set()
+    fake.fail_markets = True
+    summary = await sync_catalog(se_db, full=True)
+    assert summary["markets_error"] and "error" not in summary
+    assert await _markets(se_db) == {"101": ["GB"], "102": ["GB", "US"], "103": ["US"], "104": []}
+
+
+@pytest.mark.asyncio
+async def test_products_start_with_unknown_markets(se_db):
+    await product_store.upsert_product(se_db, normalize_product(make_node(1), storefront_url=STOREFRONT))
+    assert (await product_store.get_product(se_db, "1"))["markets"] is None
+
+
+@pytest.mark.asyncio
+async def test_product_in_no_market_is_not_eligible(se_db):
+    for pid in (1, 2, 3):
+        await product_store.upsert_product(se_db, normalize_product(make_node(pid), storefront_url=STOREFRONT))
+    await product_store.set_product_markets(se_db, {"1": ["US"], "2": []})
+    assert sorted(int(r["product_id"]) for r in await eligible_products(se_db)) == [1, 3]   # 3 = unknown, as today
 
 
 # ---------------------------------------------------------------------------

@@ -5,7 +5,7 @@ from typing import Any, Callable, Iterable
 
 from .connection import connect, dumps, loads, now, row_to_dict, rows_to_dicts
 
-_PRODUCT_JSON = {"tags": [], "images": [], "videos": [], "variants": [], "collections": []}
+_PRODUCT_JSON = {"tags": [], "images": [], "videos": [], "variants": [], "collections": [], "markets": None}
 
 _PRODUCT_COLUMNS = (
     "gid", "handle", "title", "description", "product_type", "vendor", "status", "url",
@@ -77,6 +77,20 @@ async def _write_product(conn: Any, store_id: str, product: dict) -> None:
             timestamp, timestamp,
         ),
     )
+
+
+async def set_product_markets(store_id: str, markets: dict[str, list[str]]) -> int:
+    """Record the country codes each product is sold in (from the full sync's market lookup)."""
+    async with connect() as conn:
+        updated = 0
+        for product_id, codes in markets.items():
+            cur = await conn.execute(
+                "UPDATE social_products SET markets_json=? WHERE store_id=? AND product_id=?",
+                (dumps(sorted(codes)), store_id, str(product_id)),
+            )
+            updated += cur.rowcount
+        await conn.commit()
+    return updated
 
 
 async def upsert_product(store_id: str, product: dict) -> None:
@@ -367,7 +381,8 @@ async def list_publishable_products(
     store_id: str, *, in_stock_only: bool = True, on_sale_only: bool = False,
 ) -> list[dict]:
     """ACTIVE, published (has a storefront URL) and not deleted; newest first."""
-    clauses = ["store_id=?", "deleted_at IS NULL", "status='ACTIVE'", "url<>''"]
+    clauses = ["store_id=?", "deleted_at IS NULL", "status='ACTIVE'", "url<>''",
+               "(markets_json IS NULL OR markets_json<>'[]')"]   # [] = sold in no market
     if in_stock_only:
         clauses.append("available=1")
     if on_sale_only:
