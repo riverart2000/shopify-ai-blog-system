@@ -51,11 +51,68 @@ minutes a month on the Team plan (402 → failed with a message). Recordings ove
 Both go through the normal generate → guard → AI review → approval → publish pipeline;
 `options.premade_media` is what tells `pipeline/generate.py` not to render a template video.
 
+## Scripts (added 10 December 2026)
+
+The top of the Founder videos page is a script studio for recording days.
+
+1. **Ideas.** Write your thoughts (a theme, a story, an opinion, what customers ask), optionally pick
+   products, choose the model and how many ideas, then press "Get ideas". With no products picked, the
+   model is offered products sold in both the UK and the US, because posts go to every account. Ideas
+   avoid titles you already have.
+2. **Script.** On each idea, choose a style and a model, then press "Write script". The styles are:
+   - **Mix** (the default): hooks and closes word for word, talking points between, prop cues in CAPITALS.
+   - **Word for word.**
+   - **Bullet points only.**
+
+   A script has a spoken intro and outro plus `clips_per_video` parts. Each part is a short clip on its
+   own (hook, points, close), because Postiz picks the clips itself. It also has a YouTube title and
+   description to paste when you upload. Health-claim wording is flagged as warnings on the script.
+3. **Script page.** This is a large-print read view. "Print" prints only the script. "Copy title" and
+   "Copy description" copy the YouTube text. "Rewrite with my notes" adds your notes to the script's
+   thoughts and writes it again. "Edit" lets you change any line by hand.
+4. **Linking.** When you paste a YouTube link, choose "Recorded from script". For a drop-folder
+   recording, use the "Link" select on its card once the folder has picked it up. The video takes the
+   script's YouTube title, its products (if it had none) and a summary of the parts as its note, so the
+   clip captions are written from what was said. A full YouTube post already planned from a drop-folder
+   filename is not rewritten.
+
+**Models.** "Local" is the shared local model (`~/.config/local-ai/model.json`). Any active text model
+on the Models page (for example Grok) can be chosen instead. Only the chosen model is used, with no
+writer or fallback chain. When it fails, the error shows on the script (or above the ideas), and you can
+try again or pick the other model.
+
+**Settings** (`founder_videos` in Social Autopilot settings):
+
+| Setting | Default | What it controls |
+| --- | --- | --- |
+| `script_minutes` | 8 | Length of the full video |
+| `script_intro_seconds` | 20 | Length of the spoken intro and outro |
+| `words_per_minute` | 150 | Speaking pace the length targets assume |
+| `script_max_tokens` | 8192 | Room for a long word-for-word script |
+| `ideas_max` / `ideas_default` | 12 / 6 | Most ideas per request / the page's starting number |
+| `idea_products` | 30 | Products offered to the model when none are picked |
+
+**Jobs.** Two jobs run on the `llm` lane, one at a time with the other model work:
+- `founder.ideas`, deduplicated per store.
+- `founder.script`, deduplicated per script.
+
+A script interrupted while being written ends as `failed` and is never left stuck on "writing".
+
+**Import.** `scripts/social/2026-12-10-import-founder-scripts.py <file.json> [--apply]` imports scripts
+written elsewhere (for example the 10 December batch in `~/Documents/Bio Luxe Lab Scripts/2026-12-10/`)
+as ready scripts. Titles that already exist are skipped.
+
 ## Code
 
 - `services/social_engine/founder/ingest.py` — intake, product matching, state machine
 - `db/social_engine/founder.py`, schema migration v2 — `social_founder_videos`
 - `routes/social_engine/founder.py` — `/api/social-engine/founder-videos[...]`
 - `app/routes/app.social.founder-videos.tsx` — the page; nav entry in `app.social.tsx`
+- `services/social_engine/founder/scripts.py`, `db/social_engine/founder_scripts.py`, migration v8 —
+  ideas, scripts, linking (`social_founder_scripts`, `social_founder_videos.script_id`)
+- `routes/social_engine/founder_scripts.py` — `/api/social-engine/founder-scripts[...]`
+- `app/components/social/FounderScripts.tsx`, `app/routes/app.social.founder-scripts.$scriptId.tsx` — Scripts
+  section and the script page
+- `test_social_engine_founder_scripts.py` — storage, ideas, styles, repair, one-model rule, cancel, linking, API
 - `test_social_engine_founder.py` — matching, URL parsing, the full file → YouTube → clips flow
   with a fake Postiz client, busy/no-minutes handling, duplicates and over-long recordings
