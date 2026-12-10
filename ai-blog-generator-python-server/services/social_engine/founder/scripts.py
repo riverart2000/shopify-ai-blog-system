@@ -78,7 +78,7 @@ def router_for(sctx: StoreContext, choice: str) -> LLMRouter:
     return LLMRouter(provider, None, store_id=sctx.store_id, settings=ai, writer=None, single_model=True)
 
 
-async def _check_choice(sctx: StoreContext, choice: str) -> None:
+async def check_choice(sctx: StoreContext, choice: str) -> None:
     if choice == LOCAL:
         return
     row = await models_db.get_model(choice)
@@ -133,7 +133,7 @@ async def generate_ideas(
     sctx: StoreContext, *, thoughts: str, product_ids: list[str], count: int, model_choice: str,
 ) -> list[str]:
     """Ask the chosen model for video ideas; save each as an `idea` script row."""
-    await _check_choice(sctx, model_choice)
+    await check_choice(sctx, model_choice)
     fv = sctx.settings.founder_videos
     count = max(1, min(count, fv.ideas_max))
     products = await _offered_products(sctx, product_ids)
@@ -208,7 +208,7 @@ async def write_script(sctx: StoreContext, script_id: str) -> dict:
         raise NotFoundError(f"Script '{script_id}' does not exist.")
     await scripts_db.update_script(sctx.store_id, script_id, status="writing", error="")
     try:
-        await _check_choice(sctx, row["model_choice"])
+        await check_choice(sctx, row["model_choice"])
         fv = sctx.settings.founder_videos
         minutes = row.get("minutes") or fv.script_minutes
         segments, seconds = _timing(sctx, minutes)
@@ -290,6 +290,6 @@ async def import_scripts(sctx: StoreContext, items: list[dict]) -> list[str]:
 
 __all__ = [
     "IdeaOut", "IdeasOut", "LOCAL", "STYLES", "ScriptOut", "SegmentOut", "generate_ideas", "import_scripts",
-    "link_script", "warnings_for",
+    "check_choice", "link_script", "warnings_for",
     "model_choices", "router_for", "script_summary", "script_text", "write_script",
 ]

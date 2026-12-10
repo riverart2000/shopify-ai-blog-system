@@ -163,6 +163,41 @@ async def founder_script(ctx: JobContext) -> dict:
     return {"script_id": row.get("id"), "status": row.get("status")}
 
 
+@job("founder.book_plan", lane="llm", max_attempts=1, timeout_seconds=1500)
+async def founder_book_plan(ctx: JobContext) -> dict:
+    """Title, blurb and chapter outline for a free book."""
+    from ..context import load_store_context
+    from ..founder.books import plan_book
+
+    sctx = await load_store_context(ctx.store_id, correlation_id=ctx.correlation_id)
+    book = await plan_book(sctx, str(ctx.payload.get("book_id") or ""))
+    return {"book_id": book.get("id"), "status": book.get("status")}
+
+
+@job("founder.book_write", lane="llm", max_attempts=1, timeout_seconds=3600)
+async def founder_book_write(ctx: JobContext) -> dict:
+    """Write a free book's unwritten chapters, one at a time."""
+    from ..context import load_store_context
+    from ..founder.books import write_chapters
+
+    sctx = await load_store_context(ctx.store_id, correlation_id=ctx.correlation_id)
+    book = await write_chapters(sctx, str(ctx.payload.get("book_id") or ""))
+    return {"book_id": book.get("id"), "status": book.get("status")}
+
+
+@job("founder.book_chapter", lane="llm", max_attempts=1, timeout_seconds=1500)
+async def founder_book_chapter(ctx: JobContext) -> dict:
+    """Rewrite one chapter of a free book with the founder's notes."""
+    from ..context import load_store_context
+    from ..founder.books import rewrite_chapter
+
+    sctx = await load_store_context(ctx.store_id, correlation_id=ctx.correlation_id)
+    payload = ctx.payload
+    book = await rewrite_chapter(sctx, str(payload.get("book_id") or ""), int(payload.get("index") or 0),
+                                 str(payload.get("notes") or ""))
+    return {"book_id": book.get("id"), "status": book.get("status")}
+
+
 # ----------------------------------------------------------------------- posts
 
 @job("listings.fill", lane="relay", max_attempts=1, timeout_seconds=600)
