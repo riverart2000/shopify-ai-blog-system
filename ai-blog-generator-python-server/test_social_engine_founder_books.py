@@ -39,6 +39,11 @@ async def test_book_crud_and_unique_handles(se_db):
 # ------------------------------------------------------------------ planning and writing
 
 import httpx  # noqa: E402
+from pathlib import Path  # noqa: E402
+
+from db import models as models_db  # noqa: E402
+from services.social_engine import http as se_http  # noqa: E402
+from services.social_engine.errors import ConfigurationError, ValidationError  # noqa: E402
 
 from db.social_engine import founder_scripts as scripts_db  # noqa: E402
 from services.social_engine.founder import books  # noqa: E402
@@ -111,3 +116,82 @@ async def test_rewrite_one_chapter_keeps_others(sctx):
     book = await books.rewrite_chapter(sctx, book_id, 1, "mention the cold floor")
     assert [c["body"] for c in book["chapters"]] == ["Old one", "New two"] and book["status"] == "written"
     assert "mention the cold floor" in fake.prompt() and "Old two" in fake.prompt()
+
+
+# ------------------------------------------------------------------ cover and PDF
+
+from services.social_engine.founder import book_render  # noqa: E402
+
+
+def _written(**extra) -> dict:
+    return {"title": "The Evening Reset", "subtitle": "Ten minutes <a night>", "blurb": "A short guide.",
+            "outline": _plan()["outline"],
+            "chapters": [{"title": "Chapter 1", "body": "## Start\nFirst para.\n\n- one\n- two"},
+                         {"title": "Chapter 2", "body": "Second <b>para</b>."}], "status": "written", **extra}
+
+
+@pytest.fixture
+def fake_chrome(monkeypatch):
+    calls = []
+
+    async def _run(sctx, args):
+        calls.append(args)
+        out = next(a.split("=", 1)[1] for a in args if a.startswith(("--print-to-pdf=", "--screenshot=")))
+        Path(out).write_bytes(b"%PDF-1.4 fake" if "--print-to-pdf=" in " ".join(args) else b"\x89PNG fake")
+
+    monkeypatch.setattr(book_render, "_run_chrome", _run)
+    return calls
+
+
+@pytest.mark.asyncio
+async def test_book_html_has_everything(sctx):
+    book_id = await _book(sctx, **_written())
+    book = await books_db.get_book(sctx.store_id, book_id)
+    html = await book_render.book_html(sctx, book)
+    assert "The Evening Reset" in html and "Chapter 2" in html and "<h3>Start</h3>" in html and "<li>one</li>" in html
+    assert "&lt;a night&gt;" in html and "&lt;b&gt;para&lt;/b&gt;" in html          # model text is escaped
+    assert MAT["title"] in html and "/products/acupressure-mat" in html and "£" not in html
+    assert sctx.settings.brand.colors.primary in html
+
+
+@pytest.mark.asyncio
+async def test_build_pdf_and_cover_paths(sctx, fake_chrome):
+    book_id = await _book(sctx, **_written())
+    book = await book_render.build_pdf(sctx, book_id)
+    assert Path(book["pdf_path"]).read_bytes().startswith(b"%PDF") and Path(book["cover_path"]).is_file()
+    assert any("--print-to-pdf=" in " ".join(a) for a in fake_chrome)
+
+
+@pytest.mark.asyncio
+async def test_pdf_needs_every_chapter(sctx, fake_chrome):
+    book_id = await _book(sctx, **_written(chapters=[{"title": "Chapter 1", "body": "x"}, {"title": "Chapter 2", "body": ""}]))
+    with pytest.raises(ValidationError):
+        await book_render.build_pdf(sctx, book_id)
+
+
+@pytest.mark.asyncio
+async def test_cover_art_from_image_model(sctx, monkeypatch):
+    model_id = await models_db.upsert_model({"store_id": sctx.store_id, "name": "grok-image", "provider": "grok",
+                                             "model_type": "image", "model_name": "grok-image", "api_key": "k",
+                                             "endpoint": "", "extra_json": "{}", "priority": 0, "is_active": 1})
+    prompts = []
+
+    class _Grok:
+        async def generate_images(self, prompt, count=1, **_):
+            prompts.append(prompt)
+            return ["https://img.test/cover.jpg"]
+
+    monkeypatch.setattr(book_render, "get_image_provider", lambda record: _Grok())
+    se_http.TRANSPORT_OVERRIDES["cdn"] = httpx.MockTransport(
+        lambda request: httpx.Response(200, content=b"\xff\xd8jpeg", headers={"content-type": "image/jpeg"}))
+    book_id = await _book(sctx, **_written())
+    book = await book_render.make_cover_art(sctx, book_id, "soft morning light on a linen bed")
+    assert Path(book["cover_art_path"]).read_bytes() == b"\xff\xd8jpeg" and book["cover_model_id"] == model_id
+    assert "soft morning light" in prompts[0] and "no text" in prompts[0].lower()
+
+
+@pytest.mark.asyncio
+async def test_cover_needs_an_image_model(sctx):
+    book_id = await _book(sctx, **_written())
+    with pytest.raises(ConfigurationError):
+        await book_render.make_cover_art(sctx, book_id, "anything")
