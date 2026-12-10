@@ -506,6 +506,32 @@ _V7_PRODUCT_MARKETS = """
 ALTER TABLE social_products ADD COLUMN markets_json TEXT;
 """
 
+# Founder video scripts: Joe's thoughts → ideas → clip-shaped scripts; a video
+# links back to the script it was recorded from (empty = none).
+_V8_FOUNDER_SCRIPTS = """
+CREATE TABLE IF NOT EXISTS social_founder_scripts (
+    id              TEXT PRIMARY KEY,
+    store_id        TEXT NOT NULL,
+    status          TEXT NOT NULL DEFAULT 'idea',        -- idea | writing | scripted | recorded | failed
+    title           TEXT NOT NULL DEFAULT '',
+    angle           TEXT NOT NULL DEFAULT '',
+    format          TEXT NOT NULL DEFAULT '',
+    thoughts        TEXT NOT NULL DEFAULT '',
+    style           TEXT NOT NULL DEFAULT 'mix',         -- mix | word_for_word | bullets
+    model_choice    TEXT NOT NULL DEFAULT 'local',       -- 'local' or a Models-page text model id
+    product_ids_json TEXT NOT NULL DEFAULT '[]',
+    script_json     TEXT NOT NULL DEFAULT '{}',
+    warnings_json   TEXT NOT NULL DEFAULT '[]',
+    error           TEXT NOT NULL DEFAULT '',
+    video_id        TEXT NOT NULL DEFAULT '',
+    created_at      INTEGER NOT NULL,
+    updated_at      INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_social_founder_scripts_store
+    ON social_founder_scripts(store_id, created_at);
+ALTER TABLE social_founder_videos ADD COLUMN script_id TEXT NOT NULL DEFAULT '';
+"""
+
 MIGRATIONS: tuple[Migration, ...] = (
     Migration(1, "core tables", _V1_CORE),
     Migration(2, "founder videos", _V2_FOUNDER_VIDEOS),
@@ -514,6 +540,7 @@ MIGRATIONS: tuple[Migration, ...] = (
     Migration(5, "listing worker steps and accounts", _V5_LISTING_WORKER),
     Migration(6, "product video clips", _V6_PRODUCT_VIDEOS),
     Migration(7, "product markets", _V7_PRODUCT_MARKETS),
+    Migration(8, "founder video scripts", _V8_FOUNDER_SCRIPTS),
 )
 
 LATEST_VERSION = MIGRATIONS[-1].version

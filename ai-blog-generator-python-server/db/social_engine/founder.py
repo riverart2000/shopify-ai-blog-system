@@ -10,7 +10,7 @@ _JSON = {"product_ids": "product_ids_json", "clips": "clips_json", "clip_post_id
 _COLUMNS = (
     "id", "store_id", "source", "title", "note", "original_name", "original_path", "sha256", "bytes",
     "duration_ms", "width", "height", "product_ids_json", "youtube_url", "full_post_id", "clipping_id",
-    "clips_json", "clip_post_ids_json", "status", "error", "next_check_at", "created_at", "updated_at",
+    "clips_json", "clip_post_ids_json", "status", "error", "next_check_at", "script_id", "created_at", "updated_at",
 )
 
 

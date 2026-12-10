@@ -414,6 +414,11 @@ class FounderVideoSettings(_Model):
     youtube_visibility: Literal["public", "unlisted"] = "public"
     clip_days_apart: int = Field(1, ge=0, le=7)           # clip N goes out N*days_apart days after the first
     max_source_minutes: int = Field(40, ge=1, le=120)     # refuse recordings that would burn the month's minutes
+    # Script studio: ideas and clip-shaped scripts from the owner's thoughts.
+    script_minutes: int = Field(8, ge=2, le=30)           # target length of a full video
+    script_max_tokens: int = Field(8192, ge=1024, le=32768)
+    ideas_max: int = Field(12, ge=1, le=30)               # most ideas one "Get ideas" makes
+    idea_products: int = Field(30, ge=5, le=100)          # products offered to the model when none are picked
 
 
 class ListingProfile(_Model):
