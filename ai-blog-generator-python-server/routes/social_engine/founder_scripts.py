@@ -6,6 +6,7 @@ from typing import Any, Literal
 from fastapi import APIRouter
 from pydantic import BaseModel, Field
 
+from db.social_engine import founder as videos_store
 from db.social_engine import founder_scripts as store
 from db.social_engine import jobs as jobs_db
 from services.social_engine.context import load_store_context
@@ -51,18 +52,39 @@ async def _ideas_state(store_id: str) -> dict:
     return {"pending": pending, "error": error}
 
 
+STOPPED = "Stopped before the script was finished. Press Write script to try again."
+
+
+async def _job_active(store_id: str, script_id: str) -> bool:
+    jobs = await jobs_db.list_jobs(store_id=store_id, job_type="founder.script", correlation_id=script_id, limit=1)
+    return bool(jobs and jobs[0]["status"] in jobs_db.ACTIVE_STATUSES)
+
+
+async def _settled(store_id: str, row: dict) -> dict:
+    """A script left 'writing' with no live job (the process died) is shown, and saved, as failed."""
+    if row["status"] == "writing" and not await _job_active(store_id, row["id"]):
+        await store.update_script(store_id, row["id"], status="failed", error=STOPPED)
+        return {**row, "status": "failed", "error": STOPPED}
+    return row
+
+
 async def _script_or_404(store_id: str, script_id: str) -> dict:
     row = await store.get_script(store_id, script_id)
     if not row:
         raise NotFoundError("Script not found.")
-    return row
+    return await _settled(store_id, row)
+
+
+def _refuse_while_writing(row: dict) -> None:
+    if row["status"] == "writing":
+        raise ValidationError("This script is already being written.")
 
 
 @router.get("/founder-scripts")
 async def list_founder_scripts(store_id: str = "") -> dict[str, Any]:
     sid = await resolve_store_id(store_id)
     sctx = await load_store_context(sid)
-    scripts = await store.list_scripts(sid)
+    scripts = [await _settled(sid, row) for row in await store.list_scripts(sid)]
     fv = sctx.settings.founder_videos
     return {
         "scripts": scripts,
@@ -98,13 +120,15 @@ async def request_ideas(payload: IdeasRequest) -> dict[str, Any]:
 async def write_founder_script(script_id: str, payload: WriteRequest) -> dict[str, Any]:
     sid = await resolve_store_id(payload.store_id)
     row = await _script_or_404(sid, script_id)
-    if row["status"] == "writing":
-        raise ValidationError("This script is already being written.")
+    _refuse_while_writing(row)
     notes = payload.notes.strip()
     thoughts = f"{row['thoughts']}\n\n{notes}".strip() if notes else row["thoughts"]
     await store.update_script(sid, script_id, thoughts=thoughts, style=payload.style, model_choice=payload.model,
                               status="writing", error="")
-    await enqueue("founder.script", {"script_id": script_id}, store_id=sid, dedupe_key=f"founder:script:{script_id}")
+    _, created = await enqueue("founder.script", {"script_id": script_id}, store_id=sid,
+                               dedupe_key=f"founder:script:{script_id}", correlation_id=script_id)
+    if not created:
+        raise ValidationError("This script is already being written.")
     return {"ok": True}
 
 
@@ -112,6 +136,7 @@ async def write_founder_script(script_id: str, payload: WriteRequest) -> dict[st
 async def edit_founder_script(script_id: str, payload: EditRequest) -> dict[str, Any]:
     sid = await resolve_store_id(payload.store_id)
     row = await _script_or_404(sid, script_id)
+    _refuse_while_writing(row)
     sctx = await load_store_context(sid)
     script = payload.script.model_dump()
     await store.update_script(sid, script_id, title=payload.title.strip(), script=script,
@@ -123,6 +148,9 @@ async def edit_founder_script(script_id: str, payload: EditRequest) -> dict[str,
 @router.post("/founder-scripts/{script_id}/delete")
 async def delete_founder_script(script_id: str, store_id: str = "") -> dict[str, Any]:
     sid = await resolve_store_id(store_id)
-    await _script_or_404(sid, script_id)
+    row = await _script_or_404(sid, script_id)
+    video = await videos_store.get_video(sid, row["video_id"]) if row.get("video_id") else None
+    if video and video.get("script_id") == script_id:
+        await videos_store.update_video(sid, video["id"], script_id="")
     await store.delete_script(sid, script_id)
     return {"ok": True}

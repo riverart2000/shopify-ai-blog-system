@@ -422,6 +422,9 @@ class FounderVideoSettings(_Model):
     ideas_max: int = Field(12, ge=1, le=30)               # most ideas one "Get ideas" makes
     ideas_default: int = Field(6, ge=1, le=30)            # the page's starting number of ideas
     idea_products: int = Field(30, ge=5, le=100)          # products offered to the model when none are picked
+    idea_market: str = "both"                             # those products must be sold here (markets.py code or "both")
+    youtube_title_chars: int = Field(70, ge=20, le=100)
+    summary_chars: int = Field(1200, ge=100, le=4000)     # script summary a linked video carries as its note
 
 
 class ListingProfile(_Model):

@@ -86,7 +86,7 @@ export function FounderScriptsSection({ data, products, busy }: { data: ScriptsR
           <textarea name="thoughts" rows={4} maxLength={4000} className="sa-input" placeholder="Why I always travel with a toe separator; what people get wrong with massage guns…" />
         </Field>
         <Field label="Products to build ideas around (optional)">
-          <ProductPicker selected={picked} onChange={setPicked} name="product_ids" emptyText="None picked: ideas can use any product sold in both the UK and US." />
+          <ProductPicker selected={picked} onChange={setPicked} name="product_ids" emptyText="None picked: ideas can use any product sold in every market the posts reach." />
         </Field>
         <div className="sa-grid sa-grid-2">
           <ModelSelect choices={data.model_choices} value={data.last_model} />

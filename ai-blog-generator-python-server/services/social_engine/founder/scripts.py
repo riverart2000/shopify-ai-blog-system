@@ -116,7 +116,7 @@ async def _offered_products(sctx: StoreContext, product_ids: list[str]) -> list[
     if product_ids:
         return await product_store.get_products(sctx.store_id, product_ids)
     products = await product_store.list_publishable_products(sctx.store_id)
-    return [p for p in products if sold_in_market(p, "both")][: sctx.settings.founder_videos.idea_products]
+    return [p for p in products if sold_in_market(p, sctx.settings.founder_videos.idea_market)][: sctx.settings.founder_videos.idea_products]
 
 
 async def _existing_titles(store_id: str) -> list[str]:
@@ -187,11 +187,11 @@ def script_text(script: dict) -> str:
     return "\n".join(str(line) for line in lines if line)
 
 
-def script_summary(row: dict, limit: int = 1200) -> str:
+def script_summary(sctx: StoreContext, row: dict) -> str:
     """The angle plus each segment's hook: the note a linked video carries into its posts."""
     hooks = [s.get("hook", "") for s in (row.get("script") or {}).get("segments") or [] if s.get("hook")]
     text = "\n".join([row.get("angle", ""), *(f"- {h}" for h in hooks)]).strip()
-    return text[:limit]
+    return text[: sctx.settings.founder_videos.summary_chars]
 
 
 def warnings_for(sctx: StoreContext, script: dict) -> list[str]:
@@ -218,7 +218,7 @@ async def write_script(sctx: StoreContext, script_id: str) -> dict:
              f"minute. Intro: at most {fv.script_intro_seconds} seconds, word for word. Then exactly {segments} segments; each is "
              f"about {seconds} seconds and must stand alone as a short clip: its hook grabs a scroller who has not "
              "seen the rest, and its close lands without needing the next segment. Outro: one or two lines, word for "
-             "word. Add a YouTube title (under 70 characters) and a two-line YouTube description."),
+             f"word. Add a YouTube title (under {fv.youtube_title_chars} characters) and a two-line YouTube description."),
             f"STYLE\n{STYLES.get(row['style'], STYLES['mix'])}",
             ('Reply as {"intro": "...", "segments": [{"hook": "...", "body": ["..."], "close": "..."}], '
              '"outro": "...", "youtube_title": "...", "youtube_description": "..."}'),
@@ -256,12 +256,12 @@ async def link_script(sctx: StoreContext, video_id: str, script_id: str) -> dict
     row = await scripts_db.get_script(sctx.store_id, script_id)
     if not row:
         raise NotFoundError("Script not found.")
-    summary = script_summary(row)
+    summary = script_summary(sctx, row)
     note = f"{video['note']}\n{summary}" if video.get("note") and summary not in video["note"] else summary
     await videos_db.update_video(
         sctx.store_id, video_id, script_id=script_id,
         title=(row.get("script") or {}).get("youtube_title") or row["title"] or video["title"],
-        product_ids=video.get("product_ids") or row["product_ids"], note=note,
+        product_ids=row["product_ids"] or video.get("product_ids") or [], note=note,
     )
     previous = video.get("script_id") or ""
     if previous and previous != script_id:

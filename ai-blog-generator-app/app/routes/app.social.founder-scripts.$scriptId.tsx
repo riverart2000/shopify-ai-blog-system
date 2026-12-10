@@ -103,7 +103,7 @@ export default function FounderScriptPage() {
         <div className="sa-row">
           <Badge tone={status.tone}>{status.label}</Badge>
           {written ? <button type="button" className="sa-btn" onClick={() => window.print()}>Print</button> : null}
-          {written ? <button type="button" className="sa-btn" onClick={() => setEditing(!editing)}>{editing ? "Stop editing" : "Edit"}</button> : null}
+          {written ? <button type="button" className="sa-btn" disabled={script.status === "writing"} onClick={() => setEditing(!editing)}>{editing ? "Stop editing" : "Edit"}</button> : null}
         </div>
       </div>
       {script.status === "writing" ? <Banner tone="info">Writing the script. This page updates by itself.</Banner> : null}

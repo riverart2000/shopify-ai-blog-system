@@ -91,12 +91,18 @@ try again or pick the other model.
 | `script_max_tokens` | 8192 | Room for a long word-for-word script |
 | `ideas_max` / `ideas_default` | 12 / 6 | Most ideas per request / the page's starting number |
 | `idea_products` | 30 | Products offered to the model when none are picked |
+| `idea_market` | both | Where those products must be sold (a market code, or `both`) |
+| `youtube_title_chars` | 70 | Longest YouTube title the script asks for |
+| `summary_chars` | 1200 | Length of the script summary a linked video carries as its note |
 
 **Jobs.** Two jobs run on the `llm` lane, one at a time with the other model work:
 - `founder.ideas`, deduplicated per store.
 - `founder.script`, deduplicated per script.
 
-A script interrupted while being written ends as `failed` and is never left stuck on "writing".
+A script interrupted while being written ends as `failed`. If the process dies mid-write, the
+script shows `failed` ("Stopped before…") once its job has gone, so it can be written again. Editing
+is refused while a script is being written. Deleting a script unlinks its video, and deleting a video
+puts its script back to ready.
 
 **Import.** `scripts/social/2026-12-10-import-founder-scripts.py <file.json> [--apply]` imports scripts
 written elsewhere (for example the 10 December batch in `~/Documents/Bio Luxe Lab Scripts/2026-12-10/`)

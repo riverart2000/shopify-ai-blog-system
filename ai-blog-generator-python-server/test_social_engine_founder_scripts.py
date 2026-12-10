@@ -279,3 +279,63 @@ async def test_relinking_frees_the_old_script(sctx, fake_postiz):
     old = await scripts_db.get_script(sctx.store_id, first)
     assert old["status"] == "scripted" and old["video_id"] == ""
     assert (await scripts_db.get_script(sctx.store_id, second))["status"] == "recorded"
+
+
+# ------------------------------------------------------------------- review fixes
+
+from test_social_engine_founder import MASSAGE_GUN  # noqa: E402
+
+
+@pytest.mark.asyncio
+async def test_script_left_writing_without_a_job_shows_failed(sctx):
+    script_id = await _idea(sctx)
+    await scripts_db.update_script(sctx.store_id, script_id, status="writing")   # process died, job already given up
+    listed = {s["id"]: s for s in (await script_routes.list_founder_scripts())["scripts"]}
+    assert listed[script_id]["status"] == "failed" and "stopped" in listed[script_id]["error"].lower()
+    await script_routes.write_founder_script(script_id, script_routes.WriteRequest())
+    assert (await scripts_db.get_script(sctx.store_id, script_id))["status"] == "writing"
+
+
+@pytest.mark.asyncio
+async def test_edit_refused_while_writing(sctx):
+    script_id = await _scripted(sctx)
+    await script_routes.write_founder_script(script_id, script_routes.WriteRequest(notes="more"))
+    with pytest.raises(ValidationError):
+        await script_routes.edit_founder_script(script_id, script_routes.EditRequest(
+            title="x", script=founder_scripts.ScriptOut.model_validate(_script())))
+
+
+@pytest.mark.asyncio
+async def test_deleting_either_side_frees_the_other(sctx, fake_postiz):
+    video = await ingest.ingest_url(sctx, "https://youtu.be/dQw4w9WgXcQ")
+    script_id = await _scripted(sctx)
+    await founder_scripts.link_script(sctx, video["id"], script_id)
+    await script_routes.delete_founder_script(script_id)
+    assert (await videos_db.get_video(sctx.store_id, video["id"]))["script_id"] == ""
+
+    second = await _scripted(sctx, title="Second")
+    await founder_scripts.link_script(sctx, video["id"], second)
+    await videos_db.update_video(sctx.store_id, video["id"], status="done")
+    await founder_routes.delete_video(video["id"])
+    row = await scripts_db.get_script(sctx.store_id, second)
+    assert row["status"] == "scripted" and row["video_id"] == ""
+
+
+@pytest.mark.asyncio
+async def test_script_products_win_over_matched_ones(sctx, fake_postiz):
+    video = await ingest.ingest_url(sctx, "https://youtu.be/dQw4w9WgXcQ", note="why I use the acupressure mat every evening")
+    assert video["product_ids"] == ["p_mat"]
+    script_id = await _scripted(sctx, product_ids=[MASSAGE_GUN["product_id"]])
+    linked = await founder_scripts.link_script(sctx, video["id"], script_id)
+    assert linked["product_ids"] == ["p_gun"]
+
+
+@pytest.mark.asyncio
+async def test_lengths_come_from_settings(sctx):
+    await save_settings(sctx.store_id, {"founder_videos": {"youtube_title_chars": 55, "summary_chars": 100}})
+    sctx = await load_store_context(sctx.store_id, correlation_id="scripts_test")
+    fake = FakeLLM(_script()).install()
+    row = await founder_scripts.write_script(sctx, await _idea(sctx))
+    assert "under 55 characters" in fake.prompt()
+    long_row = {**row, "angle": "x" * 300}
+    assert len(founder_scripts.script_summary(sctx, long_row)) == 100

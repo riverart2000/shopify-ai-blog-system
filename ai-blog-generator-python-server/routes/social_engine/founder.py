@@ -172,6 +172,9 @@ async def delete_video(video_id: str, store_id: str = "") -> dict[str, Any]:
         raise NotFoundError("Founder video not found.")
     if video["status"] in ("awaiting_youtube", "clipping"):
         raise ValidationError("This video is still in progress; wait for it to finish or fail first.")
+    script = await script_store.get_script(sid, video["script_id"]) if video.get("script_id") else None
+    if script and script.get("video_id") == video_id:
+        await script_store.update_script(sid, script["id"], status="scripted", video_id="")
     await store.delete_video(sid, video_id)
     original = Path(video.get("original_path") or "")
     if original.is_file():
