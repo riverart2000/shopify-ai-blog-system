@@ -32,7 +32,7 @@ storefront proxy; Shopify signs the request). The backend finds or creates the c
 `newsletter`, `free-book` and `book-<handle>`, sets email marketing consent (single opt-in, like the
 footer form) when not already subscribed, and returns the PDF link, which the page shows as a download
 button. The PDF link is never in the page HTML or the metaobject. Spam guards: a hidden honeypot field
-and a per-IP limit (`signup_per_ip_per_hour`, kept in memory, so it resets on restart). Subscribers also
+and a shop-wide ceiling (`signup_per_hour`, kept in memory, so it resets on restart; Shopify's proxy, Cloudflare and Caddy deliver no visitor address, checked live on 10 Dec). Subscribers also
 receive the welcome series if it is switched on in Shopify Messaging.
 
 ## The storefront page
@@ -58,7 +58,7 @@ Publishing, unpublishing and reordering books need no theme change.
 | `page_handle` | free-guides | The storefront page |
 | `upload_max_mb` | 40 | Largest ready-made PDF or cover upload |
 | `file_poll_seconds`, `file_poll_attempts` | 2, 30 | Waiting for Shopify to process an upload |
-| `signup_per_ip_per_hour` | 10 | Signups allowed per visitor address per hour |
+| `signup_per_hour` | 100 | Signups allowed per hour across the shop (no visitor address reaches the app, so there is no per-visitor limit) |
 
 ## Code
 

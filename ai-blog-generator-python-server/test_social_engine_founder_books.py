@@ -440,6 +440,7 @@ async def test_edit_recomputes_warnings(sctx):
 
 @pytest.mark.asyncio
 async def test_signup_route_honeypot_and_rate_limit(sctx, monkeypatch):
+    """No visitor address reaches the app through Shopify's proxy + the M5's proxies, so the limit is shop-wide."""
     calls = []
 
     async def _signup(sctx, *, email, handle):
@@ -448,21 +449,17 @@ async def test_signup_route_honeypot_and_rate_limit(sctx, monkeypatch):
 
     monkeypatch.setattr(book_routes.book_shopify, "signup", _signup)
     book_routes._SIGNUPS.clear()
-    bot = await book_routes.free_book_signup(book_routes.SignupRequest(shop=SHOP, email="a@b.co", handle="x", website="spam"),
-                                             x_client_ip="1.1.1.1")
+    bot = await book_routes.free_book_signup(book_routes.SignupRequest(shop=SHOP, email="a@b.co", handle="x", website="spam"))
     assert bot == {"ok": True, "url": ""} and calls == []
-    await save_settings(sctx.store_id, {"founder_books": {"signup_per_ip_per_hour": 2}})
-    for _ in range(2):
-        out = await book_routes.free_book_signup(book_routes.SignupRequest(shop=SHOP, email="a@b.co", handle="x"),
-                                                 x_client_ip="1.1.1.1")
+    await save_settings(sctx.store_id, {"founder_books": {"signup_per_hour": 2}})
+    for email in ("a@b.co", "c@d.co"):
+        out = await book_routes.free_book_signup(book_routes.SignupRequest(shop=SHOP, email=email, handle="x"))
         assert out == {"ok": True, "url": "https://cdn.test/book.pdf"}
     with pytest.raises(RateLimited):
-        await book_routes.free_book_signup(book_routes.SignupRequest(shop=SHOP, email="c@b.co", handle="x"), x_client_ip="1.1.1.1")
-    await book_routes.free_book_signup(book_routes.SignupRequest(shop=SHOP, email="c@b.co", handle="x"), x_client_ip="2.2.2.2")
+        await book_routes.free_book_signup(book_routes.SignupRequest(shop=SHOP, email="e@f.co", handle="x"))
     with pytest.raises(NotFoundError):
-        await book_routes.free_book_signup(book_routes.SignupRequest(shop="other.myshopify.com", email="c@b.co", handle="x"),
-                                           x_client_ip="3.3.3.3")
-    assert len(calls) == 3
+        await book_routes.free_book_signup(book_routes.SignupRequest(shop="other.myshopify.com", email="c@b.co", handle="x"))
+    assert len(calls) == 2
 
 
 @pytest.mark.asyncio

@@ -6,7 +6,7 @@ from collections import defaultdict, deque
 from pathlib import Path
 from typing import Any
 
-from fastapi import APIRouter, Depends, File, Form, Header, UploadFile
+from fastapi import APIRouter, Depends, File, Form, UploadFile
 from fastapi.responses import FileResponse
 from pydantic import BaseModel, Field
 
@@ -31,7 +31,9 @@ router = APIRouter(prefix="/api/social-engine", dependencies=[Depends(require_ap
 BOOK_JOBS = ("founder.book_plan", "founder.book_write", "founder.book_chapter")
 BUSY = ("planning", "writing")
 TEXT_MAX = 100_000            # request-size guard only
-_SIGNUPS: dict[str, deque] = defaultdict(deque)   # shortcut: in-memory per-IP limit, resets on restart; fine for one server
+# shortcut: in-memory, shop-wide signup times (one key per store); resets on restart, fine for one server process.
+# Shopify's proxy, Cloudflare and Caddy deliver no visitor address (checked live 10 Dec), so there is no per-visitor limit.
+_SIGNUPS: dict[str, deque] = defaultdict(deque)
 
 
 class CreateRequest(BaseModel):
@@ -331,21 +333,20 @@ async def delete_free_book(book_id: str, store_id: str = "") -> dict[str, Any]:
 # ----------------------------------------------------------------- storefront signup (via the app proxy)
 
 @router.post("/free-books/signup")
-async def free_book_signup(payload: SignupRequest, x_client_ip: str = Header("", max_length=100)) -> dict[str, Any]:
+async def free_book_signup(payload: SignupRequest) -> dict[str, Any]:
     if payload.website.strip():
         return {"ok": True, "url": ""}            # a bot: look successful, do nothing
     store_row = await db.get_store_by_domain(payload.shop.strip().lower())
     if not store_row:
         raise NotFoundError("Unknown shop.")
     sctx = await load_store_context(str(store_row["id"]))
-    limit = sctx.settings.founder_books.signup_per_ip_per_hour
-    key = f"{store_row['id']}:{x_client_ip.strip() or payload.email.strip().lower()}"
+    limit = sctx.settings.founder_books.signup_per_hour
     now = time.time()
-    seen = _SIGNUPS[key]
+    seen = _SIGNUPS[str(store_row["id"])]
     while seen and seen[0] < now - 3600:
         seen.popleft()
     if len(seen) >= limit:
-        raise RateLimited("Too many signups from here. Please try again later.", retry_at=int(seen[0] + 3600))
+        raise RateLimited("Lots of people are signing up right now. Please try again in a little while.", retry_at=int(seen[0] + 3600))
     seen.append(now)
     url = await book_shopify.signup(sctx, email=payload.email, handle=payload.handle)
     return {"ok": True, "url": url}

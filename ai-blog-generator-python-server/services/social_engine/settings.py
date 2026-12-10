@@ -419,7 +419,7 @@ class FounderBooksSettings(_Model):
     upload_max_mb: int = Field(40, ge=1, le=200)
     file_poll_seconds: float = Field(2.0, ge=0.0, le=30.0)
     file_poll_attempts: int = Field(30, ge=1, le=300)
-    signup_per_ip_per_hour: int = Field(10, ge=1, le=1000)
+    signup_per_hour: int = Field(100, ge=1, le=10000)   # shop-wide; the proxies deliver no visitor address
 
 
 class FounderVideoSettings(_Model):
