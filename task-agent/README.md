@@ -56,6 +56,60 @@ DuckDuckGo and Bing as backups.
    details and queues it again under the same number. **Clone** on any task copies its values into
    a new one; cloning a promotion reuses the places that worked and still looks for new ones.
 
+## Affiliate links (template `promote-affiliate-link`)
+Give it one of your referral links (the ones that pay you when someone signs up). It keeps promoting that link
+on a schedule until you pause it, and keeps a notebook per link so each run carries on from the last.
+
+1. **Queue it** from New task → Promote an affiliate link: the link (https only), "About it", "My experience",
+   how often, and which of your own profiles to post to (tick boxes; none ticked is fine: it then only uses
+   outside sites). The same link queued again updates the one that is there and makes it active again.
+2. **A run** (`promote_link`) first reads the link's page by plain fetch (never in Chrome). If the page doesn't
+   load, the run stops and tries again tomorrow. It then researches (web search, pages, Grok through the Social
+   Engine) and returns a plan: posts for the profiles that are free today, at most one outside site, and its
+   notes. The first run also writes the brief (what the offer is, what the terms forbid, where sign-ups show).
+3. **Code checks the plan** before anything goes out, and sends it back to be fixed if: a profile isn't free
+   today, the text is too long once the ad label and the link are added, an amount (money, a percentage, "5k",
+   "2x", in digits or in words) isn't on the offer page, the terms page, in "About it" or in "My experience",
+   it says you earned or were paid ("I earned", "Made $50", "my first payout", "paid me") while "My experience"
+   is empty, the text was used before, or the outside site never came up in its searches. The picture's
+   description is checked for amounts and earnings claims too. Code, not the model, adds the link (unchanged:
+   no short link, no tracking) and the ad label: a label the model wrote is taken out and code's own goes in.
+4. **Posts** go to the Social Engine as ready-made posts for the brand in the settings file; the engine picks
+   the time. Only a post the engine refused (or was never asked for: engine down before the run, no time left
+   today and tomorrow) is recorded as dropped with the reason. When the engine gives no answer (a timeout, an
+   error of its own) it is asked once more; if there is still no answer the post stays counted for its day, with
+   a note saying it isn't known whether it went out. A post the engine reports as failed keeps its day too (the
+   engine may try it again), and each run copies the engine's current day for a post into the notebook. A run
+   the engine took nothing from, or that found none of the link's profiles free, is tried again tomorrow. A
+   link you pause (or that ends) while its run is working posts nothing and queues no outside site.
+5. **The outside site** becomes a `promote_link_post` job in your Chrome (hidden in the task list, like an
+   event's places). It reads the site's rules first, keeps one listing per link per site, signs up only with the
+   name in the settings file and the affiliate mailbox, and never opens any of your referral links, however the
+   address is spelled (the list is read from the notebook at each check). On a page of a site one of your links
+   is on, it can read and click but not type, tick, choose, press keys, upload or use a login. A job whose link
+   was paused or ended before it started is cancelled. When it needs you (phone code, payment, ID) you get the
+   same Telegram card and Done button as for events.
+6. **If the offer has ended**, or its terms don't allow sharing the link in public, the link is ended or paused,
+   nothing is posted, and you get a Telegram message. The Monday review has an affiliate section.
+
+- **Settings:** `config/affiliate.json`. Every key is required and nothing has a built-in value: the brand whose
+  profiles are used, the "how often" choices and which one a new link starts on, the morning hour runs start,
+  how often the worker looks for due links, the ceiling, sign-ups per run, how much of the notebook goes in the
+  prompt, the ad label per network, networks never offered or left unticked, step and time limits, which post
+  numbers to keep, the name used for sign-ups, and how far back and how many emails `check_inbox` reads in the
+  affiliate mailbox. A broken file stops affiliate runs (the log says what to fix) but nothing else. If it was
+  broken when the worker started, restart the worker after fixing it: how often to look for due links is one
+  of its settings.
+- **The ceiling:** `ceiling_per_profile_per_day` affiliate posts on one profile in one day, all links together.
+  Every post counts for its day except one recorded as dropped.
+  A link whose ticked profiles are all taken today moves to tomorrow and goes first then, so "how often" is the
+  most often a link goes out, not a promise.
+- **The mailbox:** Settings → Affiliate mailbox. Read only (IMAP); it has no sending details. The agent gets only
+  codes and verification links from the site it is signing up to. Its password is in the Keychain. Logins the
+  agent makes are filed as "Affiliate", apart from the event types' logins.
+- **Pause, resume, how often:** the Affiliate links page in the admin app (or `POST /api/affiliate/links/{id}`).
+  Pausing the whole worker also stops runs from starting. An ended link starts again when you queue it again.
+
 ## Commands
 ```bash
 cd task-agent

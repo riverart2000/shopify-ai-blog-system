@@ -8,7 +8,7 @@ from __future__ import annotations
 import hmac
 from dataclasses import dataclass
 from datetime import datetime
-from typing import Any
+from typing import Any, Literal
 
 import httpx
 from fastapi import Depends, FastAPI, Header, HTTPException, Request
@@ -17,6 +17,7 @@ from pydantic import BaseModel, Field, ValidationError
 
 from task_agent import runtime
 from task_agent.accounts import AccountError, AccountStore, LoginWindows
+from task_agent.affiliate import AffiliateError, AffiliateMailbox
 from task_agent.browser import BrowserHub
 from task_agent.chrome import make_browser
 from task_agent.config import Settings
@@ -25,7 +26,9 @@ from task_agent.email_account import EmailError, EmailStore
 from task_agent.event_types import EventTypeError, EventTypeStore
 from task_agent.local_model import model_file
 from task_agent.promotion import PromotionStore, target_done, target_retry, target_skip
+from task_agent.social import SocialError
 from task_agent.tasks import TASKS, TEMPLATE_TYPES
+from task_agent.tasks import affiliate as affiliate_tasks
 from task_agent.telegram.client import TelegramAPI, TelegramError
 from task_agent.telegram.store import TelegramStore
 from task_agent.templates import TemplateError, TemplateStore, default_title, render
@@ -123,6 +126,19 @@ class EventTypeSave(BaseModel):
     tag_handles: str | None = Field(None, max_length=1_000)
     audience: str | None = Field(None, max_length=3_000)
     enabled: bool | None = None
+
+
+class AffiliateMailboxSave(BaseModel):
+    address: str = Field(max_length=200)
+    imap_host: str = Field(max_length=200)
+    imap_port: int
+    imap_username: str = Field("", max_length=200)
+    password: str = Field("", max_length=500)  # "" keeps the saved one
+
+
+class AffiliateLinkChange(BaseModel):
+    status: Literal["active", "paused"] | None = None
+    how_often: str | None = Field(None, max_length=60)
 
 
 class TelegramSave(BaseModel):
@@ -227,7 +243,7 @@ def create_app(ctx: AppContext) -> FastAPI:
     async def invalid(_: Request, exc: ValidationError) -> JSONResponse:
         return JSONResponse({"detail": _validation_message(exc)}, status_code=400)
 
-    for error_type in (JobError, TemplateError, AccountError, EmailError, EventTypeError):
+    for error_type in (JobError, TemplateError, AccountError, EmailError, EventTypeError, AffiliateError):
 
         @app.exception_handler(error_type)
         async def bad_request(_: Request, exc: Exception) -> JSONResponse:
@@ -287,7 +303,8 @@ def create_app(ctx: AppContext) -> FastAPI:
             "result": job.result,
             "tools_allowed": job.tools_allowed,
             "template_values": job.template_values,
-            "promotion": ctx.promotions.promotion_view(job) if job.type == "promote_event" else None,
+            # An affiliate link's run has places too (its outside site), shown like an event promotion's.
+            "promotion": ctx.promotions.promotion_view(job) if job.type in ("promote_event", "promote_link") else None,
             "event_type": job_event_type(job),
         }
         keys = ("n", "tool", "args", "result_summary", "tokens", "duration_ms", "created_at")
@@ -369,8 +386,9 @@ def create_app(ctx: AppContext) -> FastAPI:
     @app.get("/api/templates", dependencies=auth)
     async def list_templates() -> dict[str, Any]:
         options = ctx.templates.field_options()
+        extras = await affiliate_tasks.template_choices(ctx.settings)
         return {
-            "templates": [t.to_dict(options) for t in ctx.templates.list()],
+            "templates": [t.to_dict(options, extras) for t in ctx.templates.list()],
             "task_types": [
                 {"type": s.type, "summary": s.summary, "prompt_field": s.prompt_field}
                 for s in TASKS.values()
@@ -566,6 +584,92 @@ def create_app(ctx: AppContext) -> FastAPI:
             "message": message,
             "event_type": event_type_view(ctx.event_types.get(key), ctx.accounts.list()),
         }
+
+    # The affiliate agent's mailbox (read only: it has no sending details) --------
+
+    @app.get("/api/affiliate/mailbox", dependencies=auth)
+    async def affiliate_mailbox() -> dict[str, Any]:
+        return {"mailbox": AffiliateMailbox(ctx.store).get()}
+
+    @app.post("/api/affiliate/mailbox", dependencies=auth)
+    async def save_affiliate_mailbox(body: AffiliateMailboxSave) -> dict[str, Any]:
+        values = body.model_dump(exclude={"password"})
+        return {"mailbox": AffiliateMailbox(ctx.store).save(values, password=body.password)}
+
+    @app.post("/api/affiliate/mailbox/test", dependencies=auth)
+    async def test_affiliate_mailbox() -> dict[str, Any]:
+        mailbox = AffiliateMailbox(ctx.store)
+        try:
+            await mailbox.test()
+            box = mailbox.get()
+            ok, message = True, f"Logged in to {box['imap_host']} as {box['imap_username'] or box['address']}."
+        except AffiliateError as exc:
+            ok, message = False, str(exc)
+        return {"ok": ok, "message": message, "mailbox": mailbox.get()}
+
+    # Affiliate links and their notebooks ------------------------------------------
+
+    link_keys = (
+        "id", "link", "programme", "about", "my_experience", "how_often", "profiles", "status", "status_reason",
+        "last_run", "next_run", "referrals", "paid_referrals", "posts", "listings",
+    )  # fmt: skip
+
+    def link_view(link: dict[str, Any]) -> dict[str, Any]:
+        return {key: link[key] for key in link_keys}
+
+    def affiliate_links() -> Any:
+        links = affiliate_tasks.notebook(ctx.store, ctx.settings)
+        for link in links.list_links():  # Joe's Done and Skip buttons change a place, not its listing here
+            affiliate_tasks.sync_listings(links, ctx.store, link["id"])
+        return links
+
+    @app.get("/api/affiliate/links", dependencies=auth)
+    async def list_affiliate_links() -> dict[str, Any]:
+        links = affiliate_links()
+        return {"links": [link_view(row) for row in links.list_links()], "frequencies": list(links.config.frequencies)}
+
+    @app.get("/api/affiliate/links/{link_id}", dependencies=auth)
+    async def get_affiliate_link(link_id: int) -> dict[str, Any]:
+        links = affiliate_links()
+        link = links.get_link(link_id)
+        try:
+            channels = await affiliate_tasks.brand_channels(ctx.settings, links.config)
+        except SocialError:
+            channels = []  # the profiles then show by their ids
+        names = {c["channel_id"]: affiliate_tasks.profile_label(c) for c in channels}
+        note_keys = ("kind", "text", "created_at", "job_id")
+        action_keys = ("id", "kind", "angle", "format", "tone", "text", "link_in", "scheduled_for", "status", "note",
+                       "result_url", "metrics", "created_at", "job_id")  # fmt: skip
+        place_keys = ("name", "url", "rules", "has_account", "last_used")
+        return {
+            "link": link_view(link),
+            "brief": link["brief"],
+            "notes": [{key: note[key] for key in note_keys} for note in links.notes(link_id)],
+            "actions": [
+                {
+                    **{key: action[key] for key in action_keys},
+                    "where": action["place_name"] or names.get(action["channel_id"], action["channel_id"]),
+                }
+                for action in links.actions(link_id)
+            ],
+            "results": links.results(link_id),
+            "places": [{key: place[key] for key in place_keys} for place in links.places()],
+        }
+
+    @app.post("/api/affiliate/links/{link_id}", dependencies=auth)
+    async def change_affiliate_link(link_id: int, body: AffiliateLinkChange) -> dict[str, Any]:
+        """Pause or resume a link, or change how often it runs. An ended link starts again from New task."""
+        links = affiliate_tasks.notebook(ctx.store, ctx.settings)
+        link = links.get_link(link_id)
+        if body.status is None and body.how_often is None:
+            raise AffiliateError("Nothing to change: send a status or how often.")
+        if body.how_often is not None:
+            links.set_how_often(link_id, body.how_often)
+        if body.status is not None and body.status != link["status"]:
+            if link["status"] == "ended":
+                raise AffiliateError("This link has ended. To start it again, queue it from New task.")
+            links.set_status(link_id, body.status, "Paused by you." if body.status == "paused" else "")
+        return {"link": link_view(links.get_link(link_id))}
 
     @app.post("/api/email", dependencies=auth)
     async def save_email(body: EmailSave) -> dict[str, Any]:

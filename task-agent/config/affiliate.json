@@ -1,0 +1,22 @@
+{
+  "brand_store_id": "joebains",
+  "frequencies": {"every day": 1, "every other day": 2, "every week": 7},
+  "default_frequency": "every day",
+  "run_hour": 7,
+  "check_seconds": 300,
+  "ceiling_per_profile_per_day": 1,
+  "max_new_signups_per_run": 1,
+  "notebook_chars": 24000,
+  "recent_actions": 30,
+  "ad_labels": {"default": "#ad"},
+  "ad_label_position": "start",
+  "excluded_providers": ["reddit"],
+  "unticked_providers": ["instagram", "instagram-standalone"],
+  "planner": {"max_steps": 60, "max_minutes": 45},
+  "poster": {"max_steps": 150, "max_minutes": 60},
+  "engine_timeout_seconds": 240,
+  "post_numbers": ["impressions", "reach", "views", "likes", "comments", "shares", "saves", "clicks", "engagement"],
+  "signup_name": "Joe Bains",
+  "inbox_minutes": 30,
+  "inbox_messages": 10
+}

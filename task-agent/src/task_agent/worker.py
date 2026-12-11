@@ -33,8 +33,9 @@ from pydantic_ai import (
 )
 from pydantic_ai.models import Model
 
-from task_agent import runtime
-from task_agent.accounts import AccountStore, prefill
+from task_agent import affiliate, runtime
+from task_agent.accounts import AccountStore, host_matches, prefill
+from task_agent.affiliate import AffiliateError
 from task_agent.audit import AuditLog, StepRecorder
 from task_agent.browser import BrowserHub
 from task_agent.chrome import make_browser
@@ -43,8 +44,11 @@ from task_agent.db import Job, JobStore, now
 from task_agent.llm import build_model, model_settings
 from task_agent.promotion import WAIT_FOR_JOE
 from task_agent.tasks import TASKS, Finish, JobDeps
+from task_agent.tasks.affiliate import PROMOTE_LINK, SCHEDULE, TEMPLATE_KEY, notebook
 from task_agent.tasks.research import normalize_url
+from task_agent.templates import TemplateError, TemplateStore
 from task_agent.tools.browser import NeedsJoe
+from task_agent.tools.browser import _allowed as login_allowed
 from task_agent.tools.web import USER_AGENT
 
 log = structlog.get_logger()
@@ -139,13 +143,21 @@ async def _run_job(
         store.mark_cancelled(job.id)
         return "cancelled"
     if spec.on_start is not None:
-        reason = await spec.on_start(store, job, browser)
+        reason = await spec.on_start(store, job, browser, settings)
         if reason:
             audit.write("cancelled", reason=reason)
             store.mark_cancelled(job.id, reason)
             return "skipped_at_start"
     max_steps = spec.max_steps or settings.max_steps
     max_minutes = spec.max_minutes or settings.max_minutes
+    if spec.limits is not None:
+        try:
+            max_steps, max_minutes = spec.limits()
+        except ValueError as exc:  # its settings file is missing or wrong
+            audit.write("failed", error=str(exc))
+            store.fail(job.id, str(exc))
+            finish.error = str(exc)
+            return "failed"
     history = ModelMessagesTypeAdapter.validate_json(job.checkpoint) if job.checkpoint else None
     audit.write("resume" if history else "start", attempt=job.attempts, model=settings.llm_model)
     jlog.info("job.start", resumed=bool(history))
@@ -205,7 +217,7 @@ async def _run_job(
             store.wait_for_joe(job.id, now() + WAIT_FOR_JOE, need.reason)
             finish.need = need
             if browser is not None:
-                await hand_to_joe(browser, accounts, job, store, need)
+                await hand_to_joe(browser, deps, job, store, need)
             jlog.info("job.needs_joe", site=need.site)
             return "needs_you"
         except (UsageLimitExceeded, RunTimedOut) as exc:
@@ -244,14 +256,16 @@ async def _run_job(
     return "done"
 
 
-async def hand_to_joe(
-    browser: BrowserHub, accounts: AccountStore | None, job: Job, store: JobStore, need: NeedsJoe
-) -> None:
-    """Show the page on the Mac. If it had to be opened again, fill in the saved login for that site, if any."""
+async def hand_to_joe(browser: BrowserHub, deps: JobDeps, job: Job, store: JobStore, need: NeedsJoe) -> None:
+    """Show the page on the Mac. If it had to be opened again, fill in the saved login for that site, if the job
+    may use one (the agent's own rule: an affiliate job never gets an event type's login, nor the reverse)."""
     try:
         page, kept = await browser.hand_over(f"job:{job.id}", f"login:{need_owner_for(job, store)}", need.url)
-        if not kept and accounts is not None:
-            account = accounts.find_by_host(urlsplit(need.url).hostname or "")
+        if not kept and (accounts := deps.accounts) is not None:
+            host = urlsplit(need.url).hostname or ""
+            account = next(
+                (a for a in accounts.list() if login_allowed(deps, a) and host_matches(host, a["login_url"])), None
+            )
             if account:
                 await prefill(page, account["username"], accounts.password(account["site"]))
     except Exception as exc:  # the job is parked either way; Joe can open the page from the Logins page
@@ -321,6 +335,55 @@ class Worker:
             count += 1
         return count
 
+    def queue_due_links(self) -> list[int]:
+        """Queue a run for every affiliate link whose time has come, the longest-waiting first. Returns the new
+        jobs. One run per link and day (the job's key), so a restart never queues it twice. A link whose ticked
+        profiles all have an ad today moves to tomorrow; one with a run still waiting gets no second one."""
+        try:
+            links = notebook(self.store, runtime.effective(self.settings, self.store)[0])
+            due = links.due_links(now())
+        except AffiliateError as exc:
+            log.warning("affiliate.schedule_skipped", error=str(exc))
+            return []
+        today = datetime.now(links.tz).date()
+        templates = TemplateStore(self.store)
+        queued: list[int] = []
+        for link in due:
+            if link["profiles"] and not links.free_profiles(link, today):
+                links.finish_run(link["id"], ok=False, today=today)
+                continue
+            key = f"affiliate:{link['id']}:"
+            with self.store._connect() as db:
+                waiting = db.execute(
+                    """SELECT 1 FROM agent_jobs WHERE status IN ('queued', 'running')
+                          AND substr(idempotency_key, 1, ?) = ?""",
+                    (len(key), key),
+                ).fetchone()
+            if waiting:
+                continue
+            values = {name: link[name] for name in ("link", "about", "my_experience", "how_often")}
+            values["profiles"] = ",".join(link["profiles"])
+            try:
+                template = templates.get(TEMPLATE_KEY)
+                named = f"{template.name}: {link['programme']}" if link["programme"] else ""
+                title, payload = templates.build_job(template, values, named)
+            except TemplateError as exc:
+                log.warning("affiliate.run_not_queued", link_id=link["id"], error=str(exc))
+                continue
+            job_id, created = self.store.enqueue(
+                PROMOTE_LINK.type,
+                title,
+                payload,
+                PROMOTE_LINK.tool_names,
+                created_by=SCHEDULE,
+                template_key=TEMPLATE_KEY,
+                template_values=values,
+                idempotency_key=key + today.isoformat(),
+            )
+            if created:
+                queued.append(job_id)
+        return queued
+
     def heartbeat(self) -> None:
         job = self.current
         self.store.heartbeat(job.id if job else None, job.title if job else None)
@@ -342,6 +405,19 @@ class Worker:
             next_run_time=datetime.now(),
         )
         scheduler.add_job(self.heartbeat, "interval", seconds=10, next_run_time=datetime.now())
+        try:
+            check_seconds = affiliate.load_config().check_seconds
+        except AffiliateError as exc:
+            log.error("affiliate.schedule_off", error=str(exc), hint="fix the file, then restart the worker")
+        else:
+            scheduler.add_job(
+                self.queue_due_links,
+                "interval",
+                seconds=check_seconds,
+                max_instances=1,
+                coalesce=True,
+                next_run_time=datetime.now(),
+            )
         stop = asyncio.Event()
         loop = asyncio.get_running_loop()
         for sig in (signal.SIGINT, signal.SIGTERM):

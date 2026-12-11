@@ -129,6 +129,12 @@ there, `done` puts the place back in the queue straight away; it otherwise waits
 **Template** `fields[]` items also have `"multiline": bool` (show a textarea: lists of URLs, accounts, notes) and,
 for list fields, `"options": [{"value", "label"}]` (show a drop-down). Only `promote_event` templates get options for
 `event_type` (a research template's free-text "event_type", e.g. "talk", stays free text).
+A field may also have `"multiple": true` beside `options` (show one tick box per option): its `default` is the
+ticked values joined with commas, and the form sends the ticked values the same way, in one string. An empty
+string means nothing is ticked (the default is not applied again). `promote_link` templates get this for
+`profiles`, and plain `options` for `how_often`, whose `default` is the settings file's `default_frequency`
+(a task queued with `how_often` empty gets it too). When the Social Engine can't be reached `profiles` has no
+options and the task still queues.
 
 `page` targets are the event type's own Facebook/LinkedIn Page (`source` "own"). Promotions never post through
 Social Autopilot (it is only for Bio Luxe Lab).
@@ -168,3 +174,65 @@ Social Autopilot (it is only for Bio Luxe Lab).
 | POST | `/api/event-types/{key}/delete` | | `{"message"}`; also removes that type's own logins and passwords |
 | POST | `/api/event-types/{key}/test-email` | | `{"ok", "message", "event_type"}` (logs in to IMAP, reads nothing) |
 | POST | `/api/accounts` | also `"event_type"?: str` | a new login for a type gets a site key like `eventbrite-comedy` |
+
+
+## Affiliate links
+
+Settings for this feature are in `config/affiliate.json` (every key required; a missing or unknown key is an
+error naming the file).
+
+**AffiliateMailbox** (the inbox affiliate sign-ups use; read over IMAP only, it has no sending details)
+```json
+{"address": "…", "imap_host": "…", "imap_port": 993|null, "imap_username": "", "has_password": true}
+```
+The password is kept in the Keychain (`affiliate:imap`) and is never returned.
+
+An **Account** with `"event_type": "affiliate"` (`"event_type_name": "Affiliate"`) is a login for affiliate jobs:
+they use those and the shared ones, never an event type's, and no other job uses them. `POST /api/accounts`
+accepts `"event_type": "affiliate"`. No event type can have the key `affiliate`.
+
+| Method | Path | Body | Returns |
+|---|---|---|---|
+| GET | `/api/affiliate/mailbox` | | `{"mailbox": AffiliateMailbox}` |
+| POST | `/api/affiliate/mailbox` | `{"address", "imap_host", "imap_port", "imap_username"?, "password"? ("" keeps it)}` | `{"mailbox": AffiliateMailbox}`; 400 with `detail` when the address or port is wrong |
+| POST | `/api/affiliate/mailbox/test` | | `{"ok", "message", "mailbox"}` (logs in to IMAP, reads nothing) |
+| GET | `/api/affiliate/links` | | `{"links": [AffiliateLink], "frequencies": [str]}` (the "how often" choices, in the settings file's order) |
+| GET | `/api/affiliate/links/{id}` | | the link's notebook, below; 404 for an unknown id |
+| POST | `/api/affiliate/links/{id}` | `{"status"?: "active" \| "paused", "how_often"?: str}` | `{"link": AffiliateLink}`; 400 with `detail` for an unknown "how often", an empty body, or an ended link (queue it again from New task instead); 422 for any other `status` |
+
+**AffiliateLink**
+```json
+{"id": 1, "link": "https://…", "programme": "", "about": "", "my_experience": "", "how_often": "every day",
+ "profiles": ["channel id"], "status": "active|paused|ended", "status_reason": "",
+ "last_run": "ISO time|null", "next_run": "ISO time|null", "referrals": 3, "paid_referrals": 1,
+ "posts": 4, "listings": 1}
+```
+`programme` is empty until the first run names it. `referrals` and `paid_referrals` are the latest counts read
+from the programme's dashboard (null when not known). `posts` counts posts scheduled or published; `listings`
+counts live listings on outside sites. A link appears once its first task has started.
+
+**The notebook** (`GET /api/affiliate/links/{id}`)
+```json
+{"link": AffiliateLink,
+ "brief": {"programme": "", "offer": "", "who_qualifies": "", "new_person_gets": "", "joe_gets": "", "bans": "",
+           "public_sharing_allowed": true, "dashboard_url": "", "terms_url": ""} ,
+ "notes": [{"kind": "learned|ideas|next|notice", "text": "", "created_at": "ISO time", "job_id": 12}],
+ "actions": [{"id": 1, "kind": "post|listing", "where": "Threads: joe", "angle": "", "format": "", "tone": "",
+              "text": "", "link_in": "post|first_comment|", "scheduled_for": "YYYY-MM-DD|null",
+              "status": "scheduled|published|failed|dropped|posted|already_listed|skipped|needs_you",
+              "note": "", "result_url": "", "metrics": [{"views": 120, "likes": 4}], "created_at": "ISO time",
+              "job_id": 12}],
+ "results": [{"day": "YYYY-MM-DD", "referrals": 3, "paid_referrals": 1}],
+ "places": [{"name": "", "url": "https://…", "rules": "", "has_account": false, "last_used": "ISO time|null"}]}
+```
+`brief` is null until the first run has written it. Notes and actions are oldest first. `where` is the profile's
+name ("Network: name"; its channel id when the Social Engine can't be reached) or the outside site's name.
+`metrics` is null until the Social Engine has numbers for the post, then one row of numbers per place the post
+went to. A post counts for its `scheduled_for` day in every status except `dropped` (the engine refused it or
+was never asked); `scheduled` with a note that the engine gave no answer means it isn't known whether it went
+out. `scheduled_for` follows the engine's own day for the post at each run. `places` are the outside sites known to every link. `job_id` is the run (a `promote_link` task).
+
+Tasks: a `promote_link` task is one run for a link; `GET /api/jobs/{id}` gives it a `promotion` like an event
+promotion's (`event` is null; `targets` holds its outside site, with the same `need`, Done, Skip and Retry). Its
+`promote_link_post` child task lists the link on that site. A run the worker queued itself has
+`created_by: "affiliate-schedule"`.

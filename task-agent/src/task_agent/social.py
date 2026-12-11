@@ -12,6 +12,15 @@ from task_agent.config import Settings
 class SocialError(RuntimeError):
     """The Social Engine refused or couldn't be reached (message shown to Joe as-is)."""
 
+    def __init__(self, message: str, status: int | None = None) -> None:
+        super().__init__(message)
+        self.status = status  # the HTTP status of the engine's answer; None when nothing was sent or nothing came back
+
+    @property
+    def refused(self) -> bool:
+        """The engine said no (a 4xx). Anything else leaves it unknown whether the engine did what was asked."""
+        return self.status is not None and 400 <= self.status < 500
+
 
 class SocialClient:
     def __init__(self, settings: Settings, transport: httpx.AsyncBaseTransport | None = None) -> None:
@@ -44,7 +53,7 @@ class SocialClient:
                 detail = response.json().get("detail") or response.text
             except ValueError:
                 detail = response.text
-            raise SocialError(f"Social Engine said: {str(detail)[:300]}")
+            raise SocialError(f"Social Engine said: {str(detail)[:300]}", response.status_code)
         return (
             response.json()
             if response.headers.get("content-type", "").startswith("application/json")

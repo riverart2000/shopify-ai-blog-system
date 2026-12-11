@@ -21,6 +21,8 @@ from urllib.parse import urlsplit
 
 from bs4 import BeautifulSoup
 
+from task_agent.accounts import AFFILIATE_SCOPE
+from task_agent.accounts import secret_name as login_secret
 from task_agent.db import JobStore, iso, now
 from task_agent.email_account import SECRET as EMAIL_ACCOUNT_SECRET
 from task_agent.keychain import delete_secret, get_secret, has_secret, set_secret
@@ -31,7 +33,7 @@ FIELDS = (
     "audience", "enabled",
 )  # fmt: skip
 _KEY = re.compile(r"[^a-z0-9]+")
-_EMAIL = re.compile(r"[^@\s]+@[^@\s]+\.[^@\s]+")
+EMAIL = re.compile(r"[^@\s]+@[^@\s]+\.[^@\s]+")
 _CODE_NEAR = re.compile(
     r"(?:code|verif\w*|confirm\w*|one[- ]time|otp|passcode|pin|security)\W{0,40}?\b([A-Z0-9]{4,8})\b"
     r"|\b(\d{4,8})\b\W{0,40}?(?:is your|code|verif\w*|confirm\w*)",
@@ -98,7 +100,7 @@ class EventTypeStore:
             raise EventTypeError("Give the event type a name, e.g. Comedy.")
         if "name" in clean and not clean["name"]:
             raise EventTypeError("The name can't be empty.")
-        if clean.get("email") and not _EMAIL.fullmatch(clean["email"]):
+        if clean.get("email") and not EMAIL.fullmatch(clean["email"]):
             raise EventTypeError("That email address doesn't look right.")
         stamp = iso(now())
         with self.store._connect() as db:
@@ -124,8 +126,6 @@ class EventTypeStore:
 
     def delete(self, key: str) -> None:
         """Remove the type, its inbox password and its own logins (shared logins stay)."""
-        from task_agent.accounts import secret_name as login_secret
-
         self.get(key)
         with self.store._connect() as db:
             sites = [r["site"] for r in db.execute("SELECT site FROM site_profiles WHERE event_type = ?", (key,))]
@@ -175,12 +175,12 @@ class EventTypeStore:
             ok, message = False, "Fill in the email, IMAP host and IMAP password first."
         else:
             try:
-                await asyncio.to_thread(_login_only, kind, self.imap_password(key))
+                await asyncio.to_thread(imap_login, kind, self.imap_password(key))
                 ok, message = True, f"Logged in to {kind['imap_host']} as {_imap_user(kind)}."
                 if kind["imap_password_from"] == "email_account":
                     message += " (Using the password saved under Email account.)"
             except Exception as exc:
-                ok, message = False, _describe(exc)
+                ok, message = False, describe_imap_error(exc)
         with self.store._connect() as db:
             db.execute(
                 "UPDATE event_types SET last_test_at = ?, last_test_ok = ?, last_test_message = ? WHERE key = ?",
@@ -193,7 +193,7 @@ class EventTypeStore:
         kind = self.get(key)
         if not self.inbox_ready(kind):
             raise EventTypeError(f"The inbox for {kind['name']} isn't set up (Task Agent Settings → Event types).")
-        return await asyncio.to_thread(_fetch_recent, kind, self.imap_password(key), minutes, limit)
+        return await asyncio.to_thread(fetch_recent, kind, self.imap_password(key), minutes, limit)
 
     def _view(self, row: dict[str, Any]) -> dict[str, Any]:
         key = row["key"]
@@ -222,7 +222,8 @@ class EventTypeStore:
     def _new_key(db: Any, name: str) -> str:
         base = _KEY.sub("-", name.lower()).strip("-")[:40] or "event-type"
         key, n = base, 2
-        while db.execute("SELECT 1 FROM event_types WHERE key = ?", (key,)).fetchone():
+        # AFFILIATE_SCOPE is taken: logins filed under it belong to the affiliate agent, not to an event type.
+        while key == AFFILIATE_SCOPE or db.execute("SELECT 1 FROM event_types WHERE key = ?", (key,)).fetchone():
             key, n = f"{base}-{n}", n + 1
         return key
 
@@ -263,12 +264,12 @@ def _imap_user(kind: dict[str, Any]) -> str:
     return kind["imap_username"] or kind["email"]
 
 
-def _login_only(kind: dict[str, Any], password: str) -> None:
+def imap_login(kind: dict[str, Any], password: str) -> None:
     with imaplib.IMAP4_SSL(kind["imap_host"], kind["imap_port"], timeout=20, ssl_context=tls_context()) as imap:
         imap.login(_imap_user(kind), password)
 
 
-def _fetch_recent(kind: dict[str, Any], password: str, minutes: int, limit: int) -> list[dict[str, Any]]:
+def fetch_recent(kind: dict[str, Any], password: str, minutes: int, limit: int) -> list[dict[str, Any]]:
     since = now() - timedelta(minutes=minutes)
     found: list[dict[str, Any]] = []
     with imaplib.IMAP4_SSL(kind["imap_host"], kind["imap_port"], timeout=20, ssl_context=tls_context()) as imap:
@@ -355,7 +356,7 @@ def matches_site(message: dict[str, Any], words: set[str]) -> bool:
     return any(w in hay for w in words)
 
 
-def _describe(exc: Exception) -> str:
+def describe_imap_error(exc: Exception) -> str:
     if tls := describe_tls_error(exc):
         return tls
     if isinstance(exc, imaplib.IMAP4.error):

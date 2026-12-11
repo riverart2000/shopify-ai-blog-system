@@ -48,10 +48,17 @@ class Template:
         takes = set(spec.value_fields) if spec else set()
         return {name: opts for name, opts in (options or {}).items() if name in takes}
 
-    def to_dict(self, options: dict[str, list[dict[str, str]]] | None = None) -> dict[str, Any]:
-        """As the admin page gets it. `options`: choices for fields like event_type (rendered as a list)."""
-        mine = self.choices(options)
-        fields = [{**f, "options": mine[f["name"]]} if f["name"] in mine else f for f in self.fields]
+    def to_dict(
+        self, options: dict[str, list[dict[str, str]]] | None = None, extras: dict[str, dict[str, Any]] | None = None
+    ) -> dict[str, Any]:
+        """As the admin page gets it. `options`: choices for fields like event_type (rendered as a list).
+        `extras`: more for a field, laid over it: `options`, `multiple` (tick boxes; the form sends the ticked
+        values in one string joined with commas) and `default`."""
+        mine, more = self.choices(options), self.choices(extras)
+        fields = [
+            {**f, **({"options": mine[f["name"]]} if f["name"] in mine else {}), **more.get(f["name"], {})}
+            for f in self.fields
+        ]
         return {**asdict(self), "fields": fields}
 
 
@@ -121,6 +128,18 @@ BUILTINS: tuple[Template, ...] = (
         builtin=True,
     ),
     Template(
+        "promote-affiliate-link",
+        "Promote an affiliate link",
+        "Give it one of your referral links. It reads the offer, then keeps promoting it on a schedule: posts on "
+        "your own profiles and listings on outside sites that welcome referral links, always marked as an ad. It "
+        "keeps a notebook of what it tried and what worked, and repeats until you pause it on the Affiliate "
+        "links page.",
+        "promote_link",
+        "Promote this affiliate link: {link}. About it: {about?} My experience: {my_experience?} "
+        "How often: {how_often?} Profiles: {profiles?}",
+        builtin=True,
+    ),
+    Template(
         "health-claim-check",
         "Check a health claim (UK)",
         "Whether a supplement claim is allowed in the UK, its conditions of use, and safer wording.",
@@ -147,6 +166,10 @@ LABELS = {
     "signup_email": "Email for new sign-ups",
     "my_event": "Our own event?",
     "notes": "Notes",
+    "about": "About it",
+    "my_experience": "My experience (in your own words)",
+    "how_often": "How often",
+    "profiles": "Profiles to post to",
 }
 
 
@@ -282,6 +305,10 @@ class TemplateStore:
         if spec is None:
             raise TemplateError(f"Unknown task type '{template.task_type}'.")
         values = dict(values or {})
+        for blank in template.fields:  # a blank left empty takes its default as its value too, not only in the text
+            name = blank["name"]
+            if blank["default"] and name in spec.value_fields and not str(values.get(name) or "").strip():
+                values[name] = blank["default"]
         shown = dict(values)
         if "event_type" in spec.value_fields and str(values.get("event_type") or "").strip():
             from task_agent.event_types import EventTypeStore

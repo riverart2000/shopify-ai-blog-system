@@ -9,9 +9,11 @@ import time
 from datetime import datetime, timedelta
 from typing import TYPE_CHECKING, Any
 
+from task_agent.affiliate import AffiliateError
 from task_agent.db import iso, now
 from task_agent.promotion import KIND_LABELS, PromotionStore
 from task_agent.social import SocialError
+from task_agent.tasks import affiliate as affiliate_tasks
 from task_agent.telegram.client import TelegramAPI, TelegramError
 
 if TYPE_CHECKING:
@@ -73,6 +75,7 @@ class Notifier:
             self.need_cards,
             self.task_updates,
             self.promotion_updates,
+            self.affiliate_notices,
             self.social_errors,
             self.morning,
             self.weekly_review,
@@ -251,6 +254,28 @@ class Notifier:
             lines.append(f"{mark} {KIND_LABELS.get(t['kind'], t['kind'])}: {t['name']} {detail}"[:300])
         return "\n".join(lines)[:4000]
 
+    # ── affiliate links ─────────────────────────────────────────────────────
+
+    async def affiliate_notices(self, api: TelegramAPI, chat: int) -> None:
+        """Something Joe should know about a link (the offer ended, or it was paused): told once."""
+        try:
+            links = affiliate_tasks.notebook(self.ctx.store, self.ctx.settings)
+        except AffiliateError:
+            return  # the settings file is broken; the worker's log says how
+        for notice in links.unsent_notices():
+            await api.send_message(chat, f"🔗 {notice['programme'] or notice['link']}\n{notice['text']}"[:1500])
+            links.mark_notice_sent(notice["id"])
+
+    def affiliate_week(self) -> str:
+        """The affiliate part of the weekly review ("" when there are no links)."""
+        try:
+            links = affiliate_tasks.notebook(self.ctx.store, self.ctx.settings)
+        except AffiliateError:
+            return ""
+        for link in links.list_links():
+            affiliate_tasks.sync_listings(links, self.ctx.store, link["id"])
+        return links.weekly_summary(now() - timedelta(days=7))
+
     # ── Social Autopilot errors ─────────────────────────────────────────────
 
     async def social_errors(self, api: TelegramAPI, chat: int) -> None:
@@ -304,6 +329,8 @@ class Notifier:
                 continue
             action_id = self.tg.propose(chat, "apply_review_action", {"action_id": action["id"]}, action["text"])
             await api.send_message(chat, f"Confirm? {action['text']}", confirm_buttons(action_id))
+        if affiliate_week := self.affiliate_week():
+            await api.send_message(chat, affiliate_week)
         return True
 
     # ── weekly ad shortlist ─────────────────────────────────────────────────

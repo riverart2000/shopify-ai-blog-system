@@ -5,7 +5,8 @@ by ref. Code keeps a few hard lines the model can't cross:
 - passwords are only ever typed by code from the Keychain (`type_saved_login`), never seen or invented by the model;
 - payment card fields are refused;
 - addresses on this Mac or the local network, and the sites in `browser_blocked_hosts` (task_agent.config), are
-  refused: a page there is never shown to the model or acted on, however the browser got to it.
+  refused: a page there is never shown to the model or acted on, however the browser got to it;
+- an affiliate job never opens one of Joe's own referral links, and fills in nothing on such a link's site.
 """
 
 from __future__ import annotations
@@ -20,7 +21,9 @@ from urllib.parse import urlsplit
 from pydantic_ai import RunContext, Tool
 from pydantic_ai.messages import ModelMessage, ModelRequest, ToolReturnPart
 
-from task_agent.accounts import host_matches
+from task_agent import affiliate as affiliate_settings
+from task_agent.accounts import AFFILIATE_SCOPE, host_matches
+from task_agent.affiliate import AffiliateError, AffiliateMailbox, link_target, link_urls
 from task_agent.guardrails import wrap_untrusted
 from task_agent.tasks.base import JobDeps
 from task_agent.tools.web import BlockedURL, check_public_url
@@ -38,6 +41,7 @@ _ROLE = re.compile(r"^([a-z]+)\b(.*)$")
 _REF_ARG = re.compile(r"(f\d+e\d+|e\d+)")
 _POINTER = " [cursor=pointer]"  # Playwright's mark for something that reacts to a click, whatever its role
 _NOISE = {"InlineTextBox", "LineBreak"}  # layout detail in a snapshot of one part of a page
+OWN_LINK = "That is one of Joe's own referral links. Never open it; signing up through it is fraud."
 _STATIC = re.compile(r'^StaticText "(.*)"$')
 _DIALOG = re.compile(r"^- (dialog|alertdialog)\b")
 _COVERED = re.compile(r"covered|intercepts pointer events|not interactable", re.I)
@@ -145,12 +149,45 @@ async def snapshot(deps: JobDeps, *, note: str = "", max_chars: int = SNAPSHOT_M
     return (note + "\n" if note else "") + wrap_untrusted(page.url, head + body)
 
 
+def _own_links(deps: JobDeps) -> list[str]:
+    """Joe's referral links, for an affiliate job (no other job has any): every one in the notebook as it is now,
+    whatever its status, and the job's own (a first run reads pages before anything else needs the link saved)."""
+    if _scope(deps) != AFFILIATE_SCOPE:
+        return []
+    saved = link_urls(deps.store) if deps.store else []
+    return [link for link in (*saved, getattr(deps.payload, "link", "")) if link]
+
+
+def _own_link(deps: JobDeps, url: str) -> str:
+    """Why this job may not open `url` ('' = it may): it is one of Joe's referral links, in any spelling."""
+    return OWN_LINK if link_target(url) in {link_target(link) for link in _own_links(deps)} else ""
+
+
+async def _own_site(deps: JobDeps) -> str:
+    """Why this job may not fill in or send anything on the page it is on ('' = it may): the page is on the site
+    of one of Joe's referral links, where a click can land through a redirect and a sign-up would go through his
+    own link. The site the job was sent to list on is the exception. Reading and clicking stay allowed.
+
+    shortcut: a referral link that redirects to a site with another name isn't caught; upgrade (follow each link's
+    redirects once and keep the hosts) if a programme signs people up on a different domain."""
+    own = _own_links(deps)
+    if not own or deps.browser is None:
+        return ""
+    host = link_target((await _page(deps)).url)[0]
+    if host == link_target(getattr(deps.payload, "url", "") or "")[0]:
+        return ""
+    return OWN_LINK if any(host_matches(host, link) for link in own) else ""
+
+
 async def _off_limits(deps: JobDeps, url: str) -> str:
-    """Why agents may not use the page at `url` ('' = they may): a site on the `browser_blocked_hosts` list, or an
-    address on this Mac or the local network. open_page checks the address it is given; this is checked on every
-    page that is shown or used, so it also covers where a click, a redirect or a new tab led."""
+    """Why agents may not use the page at `url` ('' = they may): one of Joe's own referral links, a site on the
+    `browser_blocked_hosts` list, or an address on this Mac or the local network. open_page checks the address it
+    is given; this is checked on every page that is shown or used, so it also covers where a click or a new tab led.
+    A referral link reached through another address's redirect is caught where it lands by `_own_site`."""
     if not url.startswith(("http://", "https://")):
         return ""
+    if own := _own_link(deps, url):
+        return own
     host = (urlsplit(url).hostname or "").lower()
     if any(host == blocked or host.endswith("." + blocked) for blocked in deps.settings.browser_blocked_hosts):
         return f"{host} is one of the sites agents never use."
@@ -313,6 +350,8 @@ def _is_payment(attrs: dict[str, str]) -> bool:
 
 async def open_page(ctx: RunContext[JobDeps], url: str) -> str:
     """Go to a web address in the browser and show the page (its text, links, buttons and fields with refs)."""
+    if own := _own_link(ctx.deps, url):
+        return f"[Refused: {own}]"
     try:
         await check_public_url(url)
     except BlockedURL as exc:
@@ -418,6 +457,8 @@ async def type_text(
 ) -> str:
     """Type into a text box (replacing what's there). key_by_key=True types one key at a time, for date pickers and
     search boxes that only react to real typing. Never use this for passwords: use type_saved_login."""
+    if why := await _own_site(ctx.deps):
+        return f"[Refused: {why}]"
     if len(text) > 6_000:
         return "[That's too long for one box (6,000 characters at most).]"
     try:
@@ -454,6 +495,8 @@ async def type_text(
 async def choose_option(ctx: RunContext[JobDeps], ref: str, option: str) -> str:
     """Pick an option in a drop-down list (a <select>) by its visible text. For custom drop-downs, click them open
     and click the option instead."""
+    if why := await _own_site(ctx.deps):
+        return f"[Refused: {why}]"
     try:
         locator = await _locate(ctx.deps, ref)
         try:
@@ -474,6 +517,8 @@ async def choose_option(ctx: RunContext[JobDeps], ref: str, option: str) -> str:
 
 async def set_checkbox(ctx: RunContext[JobDeps], ref: str, checked: bool = True) -> str:
     """Tick (checked=True) or untick a checkbox, radio button or switch."""
+    if why := await _own_site(ctx.deps):
+        return f"[Refused: {why}]"
     try:
         locator = await _locate(ctx.deps, ref)
         await locator.set_checked(checked, timeout=10_000)
@@ -486,6 +531,8 @@ async def set_checkbox(ctx: RunContext[JobDeps], ref: str, checked: bool = True)
 
 async def press_key(ctx: RunContext[JobDeps], key: str) -> str:
     """Press a key on the page, e.g. Enter, Tab, Escape, ArrowDown."""
+    if why := await _own_site(ctx.deps):
+        return f"[Refused: {why}]"
     if not re.fullmatch(r"[A-Za-z0-9+]{1,30}", key):
         return "[Use a key name like Enter, Tab, Escape or ArrowDown.]"
     page = await _page(ctx.deps)
@@ -520,6 +567,8 @@ async def wait_for_page(ctx: RunContext[JobDeps], seconds: int = 3) -> str:
 
 async def upload_event_image(ctx: RunContext[JobDeps], ref: str) -> str:
     """Upload the event's picture: give the ref of the file box or the 'upload image' button."""
+    if why := await _own_site(ctx.deps):
+        return f"[Refused: {why}]"
     path = getattr(ctx.deps.payload, "image_path", "") or ""
     if not path:
         return "[There's no event picture for this event. Skip the image if the site allows it.]"
@@ -556,30 +605,48 @@ def _event_type(deps: JobDeps) -> str | None:
     return getattr(deps.payload, "event_type", "") or None
 
 
+def _scope(deps: JobDeps) -> str | None:
+    """Whose logins the task uses: AFFILIATE_SCOPE for an affiliate job, else its event type's key, else None."""
+    if getattr(deps.payload, "login_scope", "") == AFFILIATE_SCOPE:
+        return AFFILIATE_SCOPE
+    return _event_type(deps)
+
+
 def _allowed(deps: JobDeps, account: dict[str, Any]) -> bool:
-    kind = _event_type(deps)
-    return kind is None or account.get("event_type", "") in ("", kind)
+    """A task uses the shared logins and its own scope's. One with no scope uses every event type's too, but never
+    the affiliate ones."""
+    scope, owner = _scope(deps), account.get("event_type", "")
+    return owner != AFFILIATE_SCOPE if scope is None else owner in ("", scope)
 
 
 async def saved_logins(ctx: RunContext[JobDeps]) -> str:
     """List the site logins saved for Joe (site key, login page, username). Passwords are never shown."""
     if ctx.deps.accounts is None:
         return "[No saved logins are available to this task.]"
-    rows = ctx.deps.accounts.list(event_type=_event_type(ctx.deps))
+    rows = [a for a in ctx.deps.accounts.list() if _allowed(ctx.deps, a)]
     if not rows:
         return "No saved logins yet. The shared browser may still be logged in to some sites: open them and look."
     lines = [
         f"- {a['site']}: {a['label']}, login page {a['login_url']}, username {a['username'] or '(none)'}, "
         f"{'password saved' if a['has_password'] else 'no password saved'}"
-        + (f", for {a['event_type_name'] or a['event_type']} events" if a.get("event_type") else ", shared")
+        + (", " + _whose(a))
         + (f", last worked {a['last_login_ok_at'][:10]}" if a.get("last_login_ok_at") else "")
         for a in rows
     ]
     return "Saved logins (the browser is often already logged in, so check the page first):\n" + "\n".join(lines)
 
 
+def _whose(account: dict[str, Any]) -> str:
+    owner = account.get("event_type")
+    if owner == AFFILIATE_SCOPE:
+        return "for affiliate links"
+    return f"for {account['event_type_name'] or owner} events" if owner else "shared"
+
+
 async def type_saved_login(ctx: RunContext[JobDeps], ref: str, site: str, part: Literal["username", "password"]) -> str:
     """Fill the username or password box from a saved login (see saved_logins). You never see the password."""
+    if why := await _own_site(ctx.deps):
+        return f"[Refused: {why}]"
     if ctx.deps.accounts is None:
         return "[No saved logins are available to this task.]"
     try:
@@ -622,11 +689,12 @@ def new_password() -> str:
 async def save_new_login(ctx: RunContext[JobDeps], site_name: str, login_url: str, username: str) -> str:
     """Before signing up on a new site: saves the login (with a new strong password in the Keychain) and returns its
     site key. Then fill the sign-up form's password box with type_saved_login(ref, site, 'password')."""
+    if why := await _own_site(ctx.deps):
+        return f"[Refused: {why}]"
     if ctx.deps.accounts is None:
         return "[Saving logins isn't available to this task.]"
-    kind = _event_type(ctx.deps)
-    for account in ctx.deps.accounts.list(event_type=kind):
-        if account["label"].lower() == site_name.strip().lower():
+    for account in ctx.deps.accounts.list():
+        if _allowed(ctx.deps, account) and account["label"].lower() == site_name.strip().lower():
             if not account["has_password"]:
                 ctx.deps.accounts.save(
                     site=account["site"],
@@ -644,7 +712,7 @@ async def save_new_login(ctx: RunContext[JobDeps], site_name: str, login_url: st
             username=username,
             password=new_password(),
             notes="Made by an agent",
-            event_type=kind or "",
+            event_type=_scope(ctx.deps) or "",
         )
     except ValueError as exc:
         return f"[{exc}]"
@@ -652,20 +720,27 @@ async def save_new_login(ctx: RunContext[JobDeps], site_name: str, login_url: st
 
 
 async def check_inbox(ctx: RunContext[JobDeps], site_name: str) -> str:
-    """Look in this event type's inbox for a code or link the site just sent (last 30 minutes). Returns only codes
+    """Look in this task's inbox for a code or link the site just sent (recent emails only). Returns only codes
     and the site's verify/login links, never whole emails. If nothing yet, wait 20 seconds and check once more."""
     from task_agent.event_types import EventTypeError, EventTypeStore, codes_and_links, matches_site, site_words
 
     kind = _event_type(ctx.deps)
-    if not kind or ctx.deps.store is None:
+    affiliate = _scope(ctx.deps) == AFFILIATE_SCOPE  # an affiliate job reads the agent's own mailbox
+    if not (kind or affiliate) or ctx.deps.store is None:
         return "[This task has no event type inbox. Use ask_joe for the code.]"
     page_url = ""
     if ctx.deps.browser is not None and ctx.deps.browser.has_tab(ctx.deps.owner):
         page_url = (await _page(ctx.deps)).url
     words = site_words(site_name, page_url)
+    minutes = 30  # an event type's inbox (EventTypeStore.recent_messages)
     try:
-        messages = await EventTypeStore(ctx.deps.store).recent_messages(kind)
-    except (EventTypeError, LookupError) as exc:
+        if affiliate:
+            config = affiliate_settings.load_config()
+            minutes = config.inbox_minutes
+            messages = await AffiliateMailbox(ctx.deps.store).recent(minutes, config.inbox_messages)
+        else:
+            messages = await EventTypeStore(ctx.deps.store).recent_messages(kind)
+    except (EventTypeError, AffiliateError, LookupError) as exc:
         return f"[{exc} Use ask_joe for the code.]"
     except Exception as exc:  # the mail server is down or refused: Joe can still read it himself
         return f"[Couldn't read the inbox ({type(exc).__name__}). Use ask_joe for the code.]"
@@ -682,7 +757,8 @@ async def check_inbox(ctx: RunContext[JobDeps], site_name: str) -> str:
         )
     if not lines:
         return (
-            f"[No email from {site_name} in the last 30 minutes. Wait 20 seconds (wait_for_page 20) and check once "
+            f"[No email from {site_name} in the last {minutes} minutes. Wait 20 seconds (wait_for_page 20) and check "
+            "once "
             "more; if there's still nothing, use ask_joe.]"
         )
     return wrap_untrusted("inbox", "Newest first:\n" + "\n".join(lines[:5]))

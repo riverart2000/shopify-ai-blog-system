@@ -156,6 +156,81 @@ CREATE TABLE IF NOT EXISTS agent_settings (
     updated_at TEXT NOT NULL
 );
 
+-- Affiliate links and their notebook (task_agent.affiliate).
+CREATE TABLE IF NOT EXISTS affiliate_links (
+    id            INTEGER PRIMARY KEY AUTOINCREMENT,
+    link          TEXT NOT NULL,          -- as Joe typed it: this is what gets posted
+    link_key      TEXT NOT NULL UNIQUE,   -- normalize_link(link): the same link typed two ways is one row
+    programme     TEXT NOT NULL DEFAULT '',
+    about         TEXT NOT NULL DEFAULT '',
+    my_experience TEXT NOT NULL DEFAULT '',
+    how_often     TEXT NOT NULL,
+    profiles_json TEXT NOT NULL DEFAULT '[]',
+    status        TEXT NOT NULL DEFAULT 'active' CHECK (status IN ('active', 'paused', 'ended')),
+    status_reason TEXT NOT NULL DEFAULT '',
+    brief_json    TEXT,
+    offer_text    TEXT NOT NULL DEFAULT '',
+    last_run      TEXT,
+    next_run      TEXT,
+    created_at    TEXT NOT NULL,
+    updated_at    TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS affiliate_notes (
+    id         INTEGER PRIMARY KEY AUTOINCREMENT,
+    link_id    INTEGER NOT NULL REFERENCES affiliate_links (id),
+    job_id     INTEGER,
+    kind       TEXT NOT NULL,       -- learned | ideas | next | notice
+    text       TEXT NOT NULL,
+    sent_at    TEXT,                -- a notice: when Joe was told
+    created_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_affiliate_notes ON affiliate_notes (link_id, kind);
+
+CREATE TABLE IF NOT EXISTS affiliate_places (
+    id          INTEGER PRIMARY KEY AUTOINCREMENT,
+    url         TEXT NOT NULL UNIQUE,
+    name        TEXT NOT NULL DEFAULT '',
+    rules       TEXT NOT NULL DEFAULT '',
+    has_account INTEGER NOT NULL DEFAULT 0,
+    last_used   TEXT,
+    created_at  TEXT NOT NULL,
+    updated_at  TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS affiliate_actions (
+    id            INTEGER PRIMARY KEY AUTOINCREMENT,
+    link_id       INTEGER NOT NULL REFERENCES affiliate_links (id),
+    job_id        INTEGER,             -- the run (promote_link job) that planned it
+    kind          TEXT NOT NULL,       -- post | listing
+    channel_id    TEXT NOT NULL DEFAULT '',
+    place_id      INTEGER REFERENCES affiliate_places (id),
+    angle         TEXT NOT NULL DEFAULT '',
+    format        TEXT NOT NULL DEFAULT '',
+    tone          TEXT NOT NULL DEFAULT '',
+    text          TEXT NOT NULL DEFAULT '',
+    link_in       TEXT NOT NULL DEFAULT '',
+    scheduled_for TEXT,                -- local day (YYYY-MM-DD)
+    status        TEXT NOT NULL,
+    note          TEXT NOT NULL DEFAULT '',
+    post_id       TEXT NOT NULL DEFAULT '',
+    result_url    TEXT NOT NULL DEFAULT '',
+    metrics_json  TEXT,
+    created_at    TEXT NOT NULL,
+    updated_at    TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_affiliate_actions ON affiliate_actions (link_id);
+CREATE INDEX IF NOT EXISTS idx_affiliate_actions_job ON affiliate_actions (job_id);
+
+CREATE TABLE IF NOT EXISTS affiliate_results (
+    link_id        INTEGER NOT NULL REFERENCES affiliate_links (id),
+    day            TEXT NOT NULL,
+    referrals      INTEGER,
+    paid_referrals INTEGER,
+    updated_at     TEXT NOT NULL,
+    PRIMARY KEY (link_id, day)
+);
+
 CREATE TABLE IF NOT EXISTS worker_state (
     id                INTEGER PRIMARY KEY CHECK (id = 1),
     last_seen_at      TEXT NOT NULL,

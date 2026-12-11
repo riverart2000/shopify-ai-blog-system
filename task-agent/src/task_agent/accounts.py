@@ -33,6 +33,10 @@ def secret_name(site: str) -> str:
 
 
 SHARED_PROFILE = "shared"
+# Logins the affiliate agent made or uses. They sit in the same column as an event type's key, so the name is taken:
+# no event type can have it, an affiliate job sees these and the shared ones, and event jobs never see them.
+AFFILIATE_SCOPE = "affiliate"
+AFFILIATE_LABEL = "Affiliate"
 
 
 def host_matches(host: str, login_url: str) -> bool:
@@ -63,11 +67,8 @@ class AccountStore:
     def password(self, site: str) -> str:
         return get_secret(secret_name(site)) or ""
 
-    def find_by_host(self, host: str) -> dict[str, Any] | None:
-        return next((a for a in self.list() if host_matches(host, a["login_url"])), None)
-
     def list(self, event_type: str | None = None) -> list[dict[str, Any]]:
-        """Every login, or (with `event_type`) that type's own logins plus the shared ones."""
+        """Every login, or (with `event_type`: a type's key, or AFFILIATE_SCOPE) its own logins plus the shared ones."""
         with self.store._connect() as db:
             rows = db.execute("SELECT * FROM site_profiles ORDER BY label COLLATE NOCASE, site").fetchall()
             names = {r["key"]: r["name"] for r in db.execute("SELECT key, name FROM event_types")}
@@ -104,7 +105,11 @@ class AccountStore:
             raise AccountError("The login page must be a full web address starting with https://")
         stamp = iso(now())
         with self.store._connect() as db:
-            if event_type and not db.execute("SELECT 1 FROM event_types WHERE key = ?", (event_type,)).fetchone():
+            if (
+                event_type
+                and event_type != AFFILIATE_SCOPE
+                and not db.execute("SELECT 1 FROM event_types WHERE key = ?", (event_type,)).fetchone()
+            ):
                 raise AccountError(f"There's no event type '{event_type}'.")
             if site:
                 if not db.execute(
@@ -143,7 +148,7 @@ class AccountStore:
         event_type = row.get("event_type") or ""
         return {
             "event_type": event_type,
-            "event_type_name": (type_names or {}).get(event_type, "") if event_type else "",
+            "event_type_name": {**(type_names or {}), AFFILIATE_SCOPE: AFFILIATE_LABEL}.get(event_type, ""),
             "site": site,
             "label": row.get("label") or site,
             "login_url": row.get("login_url") or "",

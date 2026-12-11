@@ -73,12 +73,15 @@ class TaskSpec:
     multiline_fields: tuple[str, ...] = ()  # shown as a text box on the New task page
     # Extra text for the first prompt, worked out by code before the model starts (e.g. reading the event pages).
     prepare: Callable[[JobDeps, Any], Awaitable[str]] | None = None
-    # Called when the job starts; a returned message cancels the run (e.g. a place Joe skipped meanwhile).
-    on_start: Callable[[JobStore, Job], str | None] | None = None
+    # Called when the job starts, with (store, job, browser, settings); a returned message cancels the run (e.g. a
+    # place Joe skipped meanwhile).
+    on_start: Callable[..., Awaitable[str | None]] | None = None
     on_finish: Callable[[Finish], Awaitable[None]] | None = None
     history_processors: tuple[Callable[[list[Any]], list[Any]], ...] = ()
     max_steps: int | None = None  # overrides the worker setting for this task type
     max_minutes: int | None = None
+    # (max steps, max minutes) read when a job runs, for a task type whose limits are in a settings file.
+    limits: Callable[[], tuple[int, int]] | None = None
     uses_browser: bool = False
 
     @property

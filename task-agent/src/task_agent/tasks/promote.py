@@ -605,7 +605,7 @@ def _configure_post(agent: Any) -> None:
     agent.output_validator(check_place)
 
 
-async def place_starting(store: Any, job: Any, browser: Any) -> str | None:
+async def place_starting(store: Any, job: Any, browser: Any, settings: Any = None) -> str | None:
     ps = PromotionStore(store)
     target = ps.by_job(job.id)
     if target is None:
