@@ -1,0 +1,16 @@
+{
+  "source_theme_id": "213371912537",
+  "copy_name": "Hide Ships From 2026-12-11 (copy of live)",
+  "setting": {
+    "group": "t:names.variant_pickers",
+    "definition": {
+      "type": "text",
+      "id": "hidden_option_name",
+      "label": "Option hidden from shoppers",
+      "info": "Hidden on the product page, quick add and cart while the product has a single value for it. Leave empty to show every option.",
+      "default": "Ships From"
+    }
+  },
+  "snippets": ["hidden-option-position.liquid", "visible-variant-title.liquid"],
+  "review_file": "needs-review.md"
+}

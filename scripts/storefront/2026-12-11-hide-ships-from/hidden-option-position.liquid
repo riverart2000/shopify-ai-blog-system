@@ -1,0 +1,24 @@
+{%- doc -%}
+  Outputs the position (1, 2 or 3) of the product option shoppers should not see, or nothing.
+  The option is named in the theme setting "Option hidden from shoppers" and matched without
+  regard to capitals or surrounding spaces. It is hidden only while it has a single value:
+  with several values the shopper's choice decides the variant, so it stays visible.
+
+  @param {object} product - The product whose options are checked.
+
+  @example
+  {% capture hidden_option_position %}{% render 'hidden-option-position', product: product %}{% endcapture %}
+  {% assign hidden_option_position = hidden_option_position | plus: 0 %}
+{%- enddoc -%}
+{%- liquid
+  assign hidden_name = settings.hidden_option_name | strip | downcase
+  if hidden_name != blank
+    for product_option in product.options_with_values
+      assign option_name = product_option.name | strip | downcase
+      if option_name == hidden_name and product_option.values.size == 1
+        echo product_option.position
+        break
+      endif
+    endfor
+  endif
+-%}

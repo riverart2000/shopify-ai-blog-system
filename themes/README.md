@@ -13,6 +13,16 @@
 main menu) as they were before and after each scripted change in `scripts/storefront/`.
 To undo a change, upload the `-before` files to the live theme again.
 
+## Theme copies awaiting approval
+
+- `Hide Ships From 2026-12-11 (copy of live)`, ID `213672329561`: the live theme of 11 Dec
+  plus `scripts/storefront/2026-12-11-hide-ships-from/`. It hides the "Ships From" option
+  on the product page, quick add, sticky buy bar and cart for products with one value for
+  it; the option name is the theme setting Variant pickers → "Option hidden from shoppers".
+  Products with several values keep the selector and are listed in that folder's
+  `needs-review.md`. To go live, publish the copy, or run the script with
+  `--apply --theme <live id>` if the live theme has changed since.
+
 ## Rollback options
 
 1. If the preview is not wanted, keep `Heritage` published and delete or ignore

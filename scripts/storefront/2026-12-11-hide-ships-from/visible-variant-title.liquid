@@ -1,0 +1,23 @@
+{%- doc -%}
+  Outputs a variant's title ("Black / Large") without the option hidden from shoppers.
+
+  @param {object} variant - The variant to name.
+  @param {object} product - The variant's product.
+{%- enddoc -%}
+{%- liquid
+  capture hidden_option_position
+    render 'hidden-option-position', product: product
+  endcapture
+  assign hidden_option_position = hidden_option_position | plus: 0
+  assign visible_title = ''
+  for value in variant.options
+    if forloop.index == hidden_option_position
+      continue
+    endif
+    if visible_title != ''
+      assign visible_title = visible_title | append: ' / '
+    endif
+    assign visible_title = visible_title | append: value
+  endfor
+  echo visible_title | escape
+-%}
