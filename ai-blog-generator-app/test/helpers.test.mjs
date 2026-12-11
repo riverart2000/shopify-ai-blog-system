@@ -24,6 +24,8 @@ const { signedMediaUrl, verifyMediaSignature } = await import("../app/lib/social
 const { addLandingPageAssetPreviewUrls, verifyLandingPageImageSignature } = await import("../app/lib/landing-page-images.server.ts");
 const { epochToZonedInput, zonedLocalToEpoch } = await import("../app/lib/social-time.ts");
 const { readStorefrontJson } = await import("../app/lib/backend.server.ts");
+const { formFieldValues } = await import("../app/lib/task-agent.server.ts");
+const { metricNumbers, tickedValues } = await import("../app/lib/task-agent.shared.ts");
 
 const sign = (payload) => createHmac("sha256", SECRET).update(payload).digest("hex");
 const asUrl = (path) => new URL(path, "https://app.example");
@@ -77,4 +79,23 @@ test("a storefront body keeps only the named fields and has a size limit", async
   const kept = await readStorefrontJson(post(JSON.stringify({ rating: 5, store_id: "another-store" })), 1000, ["rating", "review_title"]);
   assert.deepEqual(kept, { rating: 5 });
   await assert.rejects(readStorefrontJson(post(JSON.stringify({ rating: "5".repeat(2000) })), 1000, ["rating"]), /too large/);
+});
+
+test("ticked boxes reach the Task Agent as one comma-joined value, and come back as the same boxes", () => {
+  const form = new FormData();
+  form.append("field:link", " https://example.com/r/abc ");
+  for (const value of ["", "local:one", "local:two"]) form.append("field:profiles", value);
+  form.append("field:none_ticked", "");
+  form.append("title", "not a blank");
+  const values = formFieldValues(form);
+  assert.deepEqual(values, { link: "https://example.com/r/abc", profiles: "local:one,local:two", none_ticked: "" });
+  assert.deepEqual(tickedValues(values.profiles), ["local:one", "local:two"]);
+  assert.deepEqual(tickedValues("local:one\nlocal:two"), ["local:one", "local:two"], "a copied task's list");
+  assert.deepEqual(tickedValues(""), []);
+});
+
+test("a post's numbers are added up across the places it went to", () => {
+  assert.equal(metricNumbers([{ likes: 2, comments: 0 }, { likes: 3, link_clicks: 1, label: "x" }]), "5 likes, 1 link clicks");
+  assert.equal(metricNumbers({ likes: 4 }), "4 likes");
+  assert.equal(metricNumbers(null), "");
 });

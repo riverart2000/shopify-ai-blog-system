@@ -1,14 +1,15 @@
+import type { ReactNode } from "react";
 import type { ActionFunctionArgs, LoaderFunctionArgs } from "react-router";
 import { Form, Link, useActionData, useLoaderData } from "react-router";
 
 import { taskTypeLabel, LoadError } from "../components/agent/parts";
 import { ActionBanner, Badge, Banner, Card, EmptyState, Field, Hidden, useBusy } from "../components/social/ui";
 import {
-  TaskAgentError, errorMessage, formString, runAgentIntent, taFetch,
+  TaskAgentError, errorMessage, formFieldValues, formString, runAgentIntent, taFetch,
   type AgentActionResult, type JobActionResponse, type JobResponse, type PreviewResponse, type Template,
   type TemplateField, type TemplatesResponse,
 } from "../lib/task-agent.server";
-import { seg } from "../lib/task-agent.shared";
+import { seg, tickedValues } from "../lib/task-agent.shared";
 import { authenticate } from "../shopify.server";
 
 export const handle = { title: "New task" };
@@ -93,21 +94,12 @@ export const loader = async ({ request }: LoaderFunctionArgs) => {
 
 type NewTaskResult = AgentActionResult & { preview?: PreviewResponse };
 
-function fieldValues(form: FormData): Record<string, string> {
-  const values: Record<string, string> = {};
-  for (const [key, value] of form.entries()) {
-    // Textareas submit line breaks as \r\n; keep them, as plain \n.
-    if (key.startsWith("field:") && typeof value === "string") values[key.slice(6)] = value.replace(/\r\n?/g, "\n").trim();
-  }
-  return values;
-}
-
 export const action = async ({ request }: ActionFunctionArgs): Promise<NewTaskResult | Response> => {
   const { redirect } = await authenticate.admin(request);
   const form = await request.formData();
   const intent = String(form.get("intent") || "");
   const templateKey = formString(form, "template_key");
-  const values = fieldValues(form);
+  const values = formFieldValues(form);
 
   if (intent === "preview") {
     try {
@@ -191,6 +183,35 @@ function startingOption(field: TemplateField, value: string): string {
   return field.required ? options[0]?.value ?? "" : "";
 }
 
+/** Tick boxes for a field with `multiple`: one per choice, in a group named by the field's label. */
+function TickBoxes({ field, value, label, help, error }: {
+  field: TemplateField; value: string; label: ReactNode; help?: string; error?: string;
+}) {
+  const name = `field:${field.name}`;
+  const ticked = tickedValues(value);
+  return (
+    <fieldset className="sa-fieldset" style={{ gridColumn: "1 / -1" }}>
+      <legend>{label}</legend>
+      <div className="sa-stack-sm">
+        {/* Sent even with nothing ticked, so "none" reaches the agent instead of the field's usual choices. */}
+        <input type="hidden" name={name} value="" />
+        {field.options?.length ? (
+          <div className="sa-grid">
+            {field.options.map((option) => (
+              <label key={option.value} className="sa-check">
+                <input type="checkbox" name={name} value={option.value} defaultChecked={ticked.includes(option.value)} />
+                <span>{option.label || option.value}</span>
+              </label>
+            ))}
+          </div>
+        ) : <span className="sa-small sa-muted">No profiles are connected yet.</span>}
+        {help ? <span className="sa-help">{help}</span> : null}
+        {error ? <span className="sa-error-text">{error}</span> : null}
+      </div>
+    </fieldset>
+  );
+}
+
 function FieldInput({ field, value }: { field: TemplateField; value: string }) {
   const name = `field:${field.name}`;
   if (field.options) {
@@ -237,14 +258,16 @@ function TaskForm({ template, result, clone }: { template: Template; result?: Ne
             const value = valueFor(field);
             // A copied task's choice that's no longer offered (switched off or deleted): say so, don't swap it silently.
             const copied = clone?.values?.[field.name] || "";
-            const gone = Boolean(field.options?.length && copied && !field.options.some((option) => option.value === copied));
+            const copiedValues = field.multiple ? tickedValues(copied) : copied ? [copied] : [];
+            const gone = field.options?.length ? copiedValues.filter((item) => !field.options?.some((option) => option.value === item)) : [];
+            const label = <>{field.label}{field.required ? <span className="sa-error-text"> *</span> : <span className="sa-muted"> (optional)</span>}</>;
+            const help = gone.length
+              ? `The copied task used “${gone.join("”, “")}”, which isn't available any more (switched off or deleted).${field.multiple ? "" : " Pick one."}`
+              : undefined;
+            const error = missing.has(field.name) ? "Please fill this in." : undefined;
+            if (field.multiple) return <TickBoxes key={field.name} field={field} value={value} label={label} help={help} error={error} />;
             const box = (
-              <Field
-                key={field.name}
-                label={<>{field.label}{field.required ? <span className="sa-error-text"> *</span> : <span className="sa-muted"> (optional)</span>}</>}
-                help={gone ? `The copied task used “${copied}”, which isn't available any more (switched off or deleted). Pick one.` : undefined}
-                error={missing.has(field.name) ? "Please fill this in." : undefined}
-              >
+              <Field key={field.name} label={label} help={help} error={error}>
                 <FieldInput field={field} value={value} />
               </Field>
             );

@@ -30,6 +30,7 @@ const SECTIONS: Array<{ to: string; label: string; end?: boolean }> = [
   { to: "/app/agent/tasks", label: "Tasks" },
   { to: "/app/agent/new", label: "New task" },
   { to: "/app/agent/templates", label: "Templates" },
+  { to: "/app/agent/affiliate", label: "Affiliate links" },
   { to: "/app/agent/settings", label: "Settings" },
 ];
 

@@ -147,6 +147,7 @@ export const CONTENT_TYPE_FALLBACK: Record<string, string> = {
   product_video: "Product video (reel)",
   ai_image_ad: "AI image ad",
   ai_video: "AI video (Postiz credits)",
+  ready_text: "Ready-made post",
   blog_article: "Blog article share",
 };
 

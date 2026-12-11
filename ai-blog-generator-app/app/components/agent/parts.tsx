@@ -31,6 +31,8 @@ export const TASK_TYPE_LABELS: Record<string, string> = {
   research: "Research",
   promote_event: "Promote an event",
   promote_post: "Post to one place",
+  promote_link: "Promote an affiliate link",
+  promote_link_post: "List a link in one place",
 };
 
 /** One place a promotion posts to (`Target.status`). */

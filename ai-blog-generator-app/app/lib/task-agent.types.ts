@@ -135,6 +135,8 @@ export type TemplateField = {
   multiline?: boolean;
   /** Show a dropdown of these choices (e.g. the enabled event types). */
   options?: TemplateFieldOption[];
+  /** With `options`: show tick boxes; the ticked values are sent as one string joined with commas. */
+  multiple?: boolean;
 };
 
 export type TemplateFieldOption = { value: string; label: string };
@@ -286,6 +288,74 @@ export type AccountSaveResponse = { account: Account; message: string };
 export type EmailSaveResponse = { email: EmailAccount; message: string };
 export type EmailTestResponse = { ok: boolean; message: string; email: EmailAccount };
 export type MessageResponse = { message: string };
+
+/** One affiliate link the agent promotes on a schedule. Sign-up counts are null until the agent can read them. */
+export type AffiliateLink = {
+  id: number;
+  link: string;
+  /** Empty until the first run names the programme. */
+  programme: string;
+  about: string;
+  my_experience: string;
+  /** One of `AffiliateLinksResponse.frequencies`. */
+  how_often: string;
+  profiles: string[];
+  status: "active" | "paused" | "ended";
+  status_reason: string;
+  last_run: string | null;
+  next_run: string | null;
+  referrals: number | null;
+  paid_referrals: number | null;
+  posts: number;
+  listings: number;
+};
+
+export type AffiliateNote = { kind: string; text: string; created_at: string; job_id: number | null };
+
+/** One post or listing the agent made for a link. `where` is the profile's or place's name. */
+export type AffiliateAction = {
+  id: number;
+  kind: string;
+  where: string;
+  angle: string;
+  format: string;
+  tone: string;
+  text: string;
+  link_in: string;
+  scheduled_for: string | null;
+  status: string;
+  note: string;
+  result_url: string | null;
+  /** The post's numbers as the Social Engine gives them: one row of numbers per place it went to. */
+  metrics: unknown;
+  created_at: string;
+  job_id: number | null;
+};
+
+export type AffiliateResult = { day: string; referrals: number | null; paid_referrals: number | null };
+export type AffiliatePlace = { name: string; url: string; rules: string; has_account: boolean; last_used: string | null };
+
+export type AffiliateLinksResponse = { links: AffiliateLink[]; frequencies: string[] };
+export type AffiliateLinkResponse = {
+  link: AffiliateLink;
+  brief: Record<string, unknown> | null;
+  notes: AffiliateNote[];
+  actions: AffiliateAction[];
+  results: AffiliateResult[];
+  places: AffiliatePlace[];
+};
+export type AffiliateLinkSaveResponse = { link: AffiliateLink };
+
+/** The inbox affiliate sign-ups use (read over IMAP only). `imap_port` is null until it is first saved. */
+export type AffiliateMailbox = {
+  address: string;
+  imap_host: string;
+  imap_port: number | null;
+  imap_username: string;
+  has_password: boolean;
+};
+export type AffiliateMailboxResponse = { mailbox: AffiliateMailbox };
+export type AffiliateMailboxTestResponse = { ok: boolean; message: string; mailbox: AffiliateMailbox };
 
 /** Result of a page action, shown with ActionBanner. */
 export type AgentActionResult = { ok: boolean; intent: string; message?: string; error?: string; target?: string };

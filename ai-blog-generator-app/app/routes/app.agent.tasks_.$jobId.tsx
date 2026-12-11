@@ -410,7 +410,7 @@ export default function AgentTaskDetail() {
 
       {job.promotion ? (
         <>
-          <EventSection promotion={job.promotion} />
+          {job.type === "promote_event" ? <EventSection promotion={job.promotion} /> : null}
           <PlacesSection promotion={job.promotion} jobActive={jobActive} />
         </>
       ) : null}

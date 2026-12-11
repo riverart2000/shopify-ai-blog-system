@@ -5,9 +5,9 @@ import { Form, Link, useActionData, useLoaderData } from "react-router";
 import { AgentTime, LoadError } from "../components/agent/parts";
 import { ActionBanner, Badge, Banner, Card, EmptyState, Field, Hidden, Toggle, useBusy, usePolling } from "../components/social/ui";
 import {
-  TaskAgentError, deleteEventType, errorMessage, formBool, formInt, formString, listEventTypes, runAgentIntent, saveEventType,
-  taFetch, testEventTypeEmail,
-  type Account, type AccountSaveResponse, type AccountsResponse, type AgentActionResult, type BrowserResponse,
+  TaskAgentError, deleteEventType, errorMessage, formBool, formInt, formString, getAffiliateMailbox, listEventTypes, runAgentIntent,
+  saveAffiliateMailbox, saveEventType, taFetch, testAffiliateMailbox, testEventTypeEmail,
+  type Account, type AccountSaveResponse, type AccountsResponse, type AffiliateMailbox, type AgentActionResult, type BrowserResponse,
   type BrowserStatus, type EmailAccount, type EmailSaveResponse, type EmailTestResponse, type EventType,
   type EventTypesResponse, type MessageResponse, type SettingsResponse,
   type TelegramResponse, type TelegramStatus,
@@ -28,11 +28,12 @@ export const loader = async ({ request }: LoaderFunctionArgs) => {
   const addLoginFor = url.searchParams.get("add_login") || "";
   const savedEventType = url.searchParams.get("saved_event_type") || "";
   const savedTypeLogin = url.searchParams.get("saved_type_login") || "";
-  const [settingsResult, accountsResult, telegramResult, eventTypesResult] = await Promise.allSettled([
+  const [settingsResult, accountsResult, telegramResult, eventTypesResult, mailboxResult] = await Promise.allSettled([
     taFetch<SettingsResponse>("/settings"),
     taFetch<AccountsResponse>("/accounts"),
     taFetch<TelegramResponse>("/telegram"),
     listEventTypes(),
+    getAffiliateMailbox(),
   ]);
   return {
     settings: settingsResult.status === "fulfilled" ? settingsResult.value : null,
@@ -45,6 +46,8 @@ export const loader = async ({ request }: LoaderFunctionArgs) => {
     telegramError: telegramResult.status === "rejected" ? errorMessage(telegramResult.reason) : "",
     eventTypes: eventTypesResult.status === "fulfilled" ? eventTypesResult.value : (null as EventTypesResponse | null),
     eventTypesError: eventTypesResult.status === "rejected" ? errorMessage(eventTypesResult.reason) : "",
+    affiliateMailbox: mailboxResult.status === "fulfilled" ? mailboxResult.value.mailbox : (null as AffiliateMailbox | null),
+    affiliateMailboxError: mailboxResult.status === "rejected" ? errorMessage(mailboxResult.reason) : "",
     editSite,
     newAccount,
     savedAccount,
@@ -138,6 +141,32 @@ export const action = async ({ request }: ActionFunctionArgs): Promise<SettingsA
         : { ok: false, intent, error: tested.message || "The connection test failed." };
     });
     return { ...result, section: "email" };
+  }
+
+  if (intent === "save_affiliate_mailbox") {
+    const result = await runAgentIntent(intent, async () => {
+      // Sent to the Task Agent (which keeps it in the Keychain) and never returned to the page.
+      const password = String(form.get("password") || "");
+      await saveAffiliateMailbox({
+        address: formString(form, "address"),
+        imap_host: formString(form, "imap_host"),
+        imap_port: formInt(form, "imap_port", "IMAP port"),
+        imap_username: formString(form, "imap_username"),
+        ...(password ? { password } : {}),
+      });
+      return { message: "Saved the affiliate mailbox." };
+    });
+    return { ...result, section: "affiliate_mailbox" };
+  }
+
+  if (intent === "test_affiliate_mailbox") {
+    const result = await runAgentIntent(intent, async () => {
+      const tested = await testAffiliateMailbox();
+      return tested.ok
+        ? { message: tested.message || "Connected. The agent can log in to this mailbox." }
+        : { ok: false, intent, error: tested.message || "The agent couldn't log in to this mailbox." };
+    });
+    return { ...result, section: "affiliate_mailbox" };
   }
 
   // Logins added or deleted inside an event type's card report back in that card.
@@ -393,6 +422,50 @@ function EmailSection({ email, result }: { email: EmailAccount; result?: Setting
           <Hidden values={{ intent: "test_email" }} />
           <button type="submit" className="sa-btn" disabled={busy || !configured} title={configured ? "Logs in to both servers; sends nothing" : "Save the address, servers and password first"}>
             {isSubmitting("test_email") ? "Testing… (up to a minute)" : "Test connection"}
+          </button>
+        </Form>
+      </div>
+    </s-section>
+  );
+}
+
+function AffiliateMailboxSection({ mailbox, result }: { mailbox: AffiliateMailbox; result?: SettingsActionResult }) {
+  const { busy, isSubmitting } = useBusy();
+  const configured = Boolean(mailbox.address && mailbox.imap_host && mailbox.imap_port && mailbox.has_password);
+  return (
+    <s-section heading="Affiliate mailbox">
+      <SectionResult result={result} section="affiliate_mailbox" />
+      <p className="sa-muted" style={{ marginBottom: 10 }}>
+        The inbox the agent gives when a site asks for an email address before it can share one of your affiliate links.
+        Read only: the agent uses it for sign-up codes and can&apos;t send from it.
+      </p>
+      <Form method="post" className="sa-stack">
+        <Hidden values={{ intent: "save_affiliate_mailbox" }} />
+        <div className="sa-grid-2">
+          <Field label="Email address"><input type="email" name="address" defaultValue={mailbox.address} autoComplete="off" required /></Field>
+          <Field label="Incoming mail server (IMAP)"><input type="text" name="imap_host" defaultValue={mailbox.imap_host} required /></Field>
+          <Field label="IMAP port" help="The number your mail provider gives beside the server name.">
+            <input type="number" name="imap_port" defaultValue={mailbox.imap_port ?? ""} min={1} max={65535} required />
+          </Field>
+          <Field label={<>Login name<span className="sa-muted"> (optional)</span></>} help="Only if the mailbox logs in with something other than its address.">
+            <input type="text" name="imap_username" defaultValue={mailbox.imap_username} autoComplete="off" />
+          </Field>
+          <PasswordField hasPassword={mailbox.has_password} />
+        </div>
+        <div className="sa-form-actions">
+          <button type="submit" className="sa-btn sa-btn-primary" disabled={busy}>
+            {isSubmitting("save_affiliate_mailbox") ? "Saving…" : "Save affiliate mailbox"}
+          </button>
+        </div>
+      </Form>
+      <div className="sa-spread" style={{ marginTop: 12 }}>
+        <span className="sa-small sa-muted">
+          {configured ? "The test logs in to the mailbox and reads nothing." : "Save the address, server, port and password before testing."}
+        </span>
+        <Form method="post" className="sa-inline-form" preventScrollReset>
+          <Hidden values={{ intent: "test_affiliate_mailbox" }} />
+          <button type="submit" className="sa-btn" disabled={busy || !configured}>
+            {isSubmitting("test_affiliate_mailbox") ? "Testing… (up to a minute)" : "Test the mailbox"}
           </button>
         </Form>
       </div>
@@ -1053,6 +1126,9 @@ export default function AgentSettings() {
       )}
       {data.email ? <EmailSection email={data.email} result={result} /> : (
         <s-section heading="Email account and site logins"><LoadError error={data.accountsError} /></s-section>
+      )}
+      {data.affiliateMailbox ? <AffiliateMailboxSection mailbox={data.affiliateMailbox} result={result} /> : (
+        <s-section heading="Affiliate mailbox"><LoadError error={data.affiliateMailboxError} /></s-section>
       )}
       <EventTypesSection
         data={data.eventTypes}

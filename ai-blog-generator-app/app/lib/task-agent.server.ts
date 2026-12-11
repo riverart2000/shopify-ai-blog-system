@@ -4,6 +4,7 @@
  */
 import { seg } from "./task-agent.shared";
 import type {
+  AffiliateLinkResponse, AffiliateLinkSaveResponse, AffiliateLinksResponse, AffiliateMailboxResponse, AffiliateMailboxTestResponse,
   AgentActionResult, EventTypeInput, EventTypeSaveResponse, EventTypeTestResponse, EventTypesResponse, JobActionResponse,
   MessageResponse,
 } from "./task-agent.types";
@@ -179,6 +180,39 @@ export function testEventTypeEmail(key: string): Promise<EventTypeTestResponse> 
   return taFetch<EventTypeTestResponse>(`/event-types/${seg(key)}/test-email`, { method: "POST", timeoutMs: 60_000 });
 }
 
+// ------------------------------------------------------------------ affiliate links
+
+/** Every affiliate link, and the "how often" choices the agent offers. */
+export function listAffiliateLinks(): Promise<AffiliateLinksResponse> {
+  return taFetch<AffiliateLinksResponse>("/affiliate/links");
+}
+
+/** One link with its notebook: brief, notes, posts and listings, sign-ups by day, outside places. */
+export function getAffiliateLink(id: number): Promise<AffiliateLinkResponse> {
+  return taFetch<AffiliateLinkResponse>(`/affiliate/links/${seg(id)}`);
+}
+
+/** Pause or resume a link, or change how often it runs. */
+export function updateAffiliateLink(id: number, body: { status?: "active" | "paused"; how_often?: string }): Promise<AffiliateLinkSaveResponse> {
+  return taFetch<AffiliateLinkSaveResponse>(`/affiliate/links/${seg(id)}`, { body });
+}
+
+export function getAffiliateMailbox(): Promise<AffiliateMailboxResponse> {
+  return taFetch<AffiliateMailboxResponse>("/affiliate/mailbox");
+}
+
+/** Leave `password` out to keep the saved one. */
+export function saveAffiliateMailbox(body: {
+  address: string; imap_host: string; imap_port: number; imap_username: string; password?: string;
+}): Promise<AffiliateMailboxResponse> {
+  return taFetch<AffiliateMailboxResponse>("/affiliate/mailbox", { body });
+}
+
+/** Logs in to the mailbox (IMAP) and reads nothing. */
+export function testAffiliateMailbox(): Promise<AffiliateMailboxTestResponse> {
+  return taFetch<AffiliateMailboxTestResponse>("/affiliate/mailbox/test", { method: "POST", timeoutMs: 60_000 });
+}
+
 // ------------------------------------------------------------------ form helpers
 
 export function formString(form: FormData, key: string): string {
@@ -198,6 +232,20 @@ export function formInt(form: FormData, key: string, label: string): number {
     throw new TaskAgentError(`${label} must be a whole number (got “${raw}”).`, { type: "validation" });
   }
   return value;
+}
+
+/** The New task form's blanks (`field:<name>` inputs) → `{name: value}`. */
+export function formFieldValues(form: FormData): Record<string, string> {
+  const values: Record<string, string> = {};
+  for (const [key, value] of form.entries()) {
+    if (!key.startsWith("field:") || typeof value !== "string") continue;
+    const name = key.slice(6);
+    // Textareas submit line breaks as \r\n; keep them, as plain \n.
+    const text = value.replace(/\r\n?/g, "\n").trim();
+    // Tick boxes send one entry per ticked box (after an empty one that marks the field): join them with commas.
+    values[name] = name in values ? [values[name], text].filter(Boolean).join(",") : text;
+  }
+  return values;
 }
 
 /** Cancel / retry one job: the shared action for the overview, task list and task pages. */
