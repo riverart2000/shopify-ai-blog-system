@@ -519,6 +519,17 @@ class ShoppableSettings(_Model):
     days: int = Field(45, ge=7, le=365)  # how far back "recently posted" goes
 
 
+class ReadyPostSettings(_Model):
+    """Ready-made posts (text written outside the engine) and "ask": which Models-page models they use, and
+    how many ready-made posts a channel takes a day.
+    An empty id means "not set": no picture is made, and "ask" answers with an error naming the setting.
+    No number means "not set" too: a ready-made post is refused with an error naming the setting."""
+    models_store_id: str = ""     # whose Models page the two models are on; empty = the brand's own
+    image_model_id: str = ""
+    ask_model_id: str = ""
+    posts_per_channel_per_day: int | None = Field(None, ge=0)   # ready-made posts only, on top of the brand's own
+
+
 class EngineSettings(_Model):
     enabled: bool = False
     publisher: Literal["postiz", "dry_run"] = "postiz"
@@ -541,6 +552,7 @@ class EngineSettings(_Model):
     founder_books: FounderBooksSettings = Field(default_factory=FounderBooksSettings)
     listings: ListingsSettings = Field(default_factory=ListingsSettings)
     shoppable: ShoppableSettings = Field(default_factory=ShoppableSettings)
+    ready_posts: ReadyPostSettings = Field(default_factory=ReadyPostSettings)
 
 
 def _deep_merge(base: dict, patch: dict) -> dict:

@@ -32,7 +32,7 @@ import hashlib
 import logging
 import re
 import time
-from datetime import datetime, timedelta, timezone
+from datetime import date, datetime, timedelta, timezone
 from typing import Any
 from zoneinfo import ZoneInfo
 
@@ -43,12 +43,13 @@ from ..activity import record
 from ..context import load_store_context
 from ..errors import SocialEngineError, ValidationError, describe
 from ..jobs.queue import enqueue
-from ..models import profile_for
+from ..models import READY_TEXT, caption_limit, profile_for, ready_day
 from ..scheduling.allowance import (
     AllowanceWindow, ProblemRule, ProblemRules, load_rules, note_used_up, relax_windows, window_for, windows_for,
 )
 from ..scheduling.fill import channel_cap
 from ..scheduling.slots import SlotPlanner
+from .ready_post import time_on_day
 
 logger = logging.getLogger("ai_blog_server.social_engine.pipeline")
 
@@ -269,9 +270,7 @@ def _text_limit(target: dict, channel: dict | None):
     """(caption limit, how Postiz counts it) for this channel version."""
     from ..ai.text import measure_for
 
-    limit = profile_for(target["provider"]).max_length
-    own = int((channel or {}).get("max_length") or 0)
-    return (min(limit, own) if own > 0 else limit), measure_for(target["provider"])
+    return caption_limit(target["provider"], (channel or {}).get("max_length")), measure_for(target["provider"])
 
 
 async def _fix_text(sctx, rules: ProblemRules, target: dict, channel: dict, *, kind: str, instruction: str,
@@ -481,7 +480,9 @@ async def handle_failed_target(store_id: str, target_id: str, *, allow_ai: bool 
                              f"{provider} post needs you: {cause}, and it was refused again after {fixes} automatic "
                              f"fix{'' if fixes == 1 else 'es'}.", level="error")
             return {"response": "needs_person", "cause": cause, "reason": "fixes used up"}
-        fixed = await _fix_text(sctx, rules, target, channel, kind=fix_kind, instruction=instruction)
+        # A ready-made post goes out as it was written (its link included) or not at all.
+        fixed = ("its text was written outside the engine" if post["content_type"] == READY_TEXT
+                 else await _fix_text(sctx, rules, target, channel, kind=fix_kind, instruction=instruction))
         if isinstance(fixed, str):
             await _note_once(store_id, post, note_key + ":unfixable",
                              f"{provider} post needs you: {cause}. It was not fixed automatically: {fixed}."
@@ -513,7 +514,17 @@ async def handle_failed_target(store_id: str, target_id: str, *, allow_ai: bool 
 
     start = await _retry_start(response, now=now, wait_minutes=wait_minutes, window=window,
                                schedule=sctx.settings.schedule)
-    when = await free_moment(store_id, channel, start, window=window, rules=rules, settings=sctx.settings)
+    its_day = ready_day(post)
+    if its_day:   # a ready-made post goes again on the day it was made for, or stays failed
+        when = await time_on_day(sctx, channel, date.fromisoformat(its_day), earliest=start)
+        if when is None:
+            await _note_once(store_id, post, note_key + ":day_over",
+                             f"{provider}: {cause}. It was not sent again: a ready-made post only goes out on the "
+                             f"day it was made for ({its_day}), and that day has no time left.{learned}",
+                             level="error")
+            return {"response": "needs_person", "cause": cause, "reason": "no time left on its day"}
+    else:
+        when = await free_moment(store_id, channel, start, window=window, rules=rules, settings=sctx.settings)
     if not await _requeue(store_id, post, target, when, from_status="failed", count=(RETRIES_KEY, made + 1)):
         return {"response": "skipped", "reason": "changed meanwhile"}
     await record(
@@ -577,7 +588,7 @@ async def _clean_scheduled_markup(store_id: str, targets: list[dict]) -> int:
         for target in targets:
             post = await post_store.get_post(store_id, target["post_id"], with_children=False)
             changed = repair.without_markup(target)
-            if not post or not changed:
+            if not post or not changed or post["content_type"] == READY_TEXT:   # a ready-made post is never rewritten
                 continue
             try:
                 await publisher.delete_post(target["external_id"])
@@ -638,18 +649,29 @@ async def protect_scheduled(store_id: str) -> dict[str, Any]:
                 continue
             window = windows[channel_id]
             due = _utc(target["scheduled_at"])
-            slot = None
-            if not window.used_up_at(due):   # same day, earlier, inside the allowance and the channel's own rules
-                slot = planner.next_slot([channel_id], day=due.astimezone(planner.tz).date())
-            if slot is not None:
-                when = int(slot.timestamp())
-            else:
-                when = await free_moment(store_id, channel, _utc(max(int(target["scheduled_at"]), now + lead)),
-                                         window=window, rules=rules, settings=sctx.settings,
-                                         skip_target_ids=risk_ids)
             post = await post_store.get_post(store_id, target["post_id"], with_children=False)
             if not post:
                 continue
+            its_day = ready_day(post)
+            slot = None
+            if its_day:   # a ready-made post moves within the day it was made for, or stays where it is
+                when = await time_on_day(sctx, channel, date.fromisoformat(its_day), earliest=_utc(now + lead),
+                                         skip_target_id=target["id"])
+                if when is None:
+                    await _note_once(
+                        store_id, post, f"protect:{target['id']}",
+                        f"{target['provider']}: its daily allowance may run out before {_local(int(due.timestamp()), zone)}, "
+                        f"but a ready-made post only goes out on the day it was made for ({its_day}) and that day "
+                        "has no safer time, so it stays where it is.", level="warning")
+                    continue
+            elif not window.used_up_at(due):   # same day, earlier, inside the allowance and the channel's own rules
+                slot = planner.next_slot([channel_id], day=due.astimezone(planner.tz).date())
+            if slot is not None:
+                when = int(slot.timestamp())
+            elif not its_day:
+                when = await free_moment(store_id, channel, _utc(max(int(target["scheduled_at"]), now + lead)),
+                                         window=window, rules=rules, settings=sctx.settings,
+                                         skip_target_ids=risk_ids)
             try:
                 await publisher.delete_post(target["external_id"])
             except SocialEngineError as exc:

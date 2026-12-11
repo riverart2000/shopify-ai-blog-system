@@ -16,7 +16,9 @@ from services.social_engine.errors import ValidationError
 from services.social_engine.health import run_doctor
 from services.social_engine.jobs.queue import enqueue
 from services.social_engine.jobs.worker import worker_health
-from services.social_engine.models import CONTENT_TYPE_LABELS, FORMAT_SIZES, PROVIDER_PROFILES, profile_for
+from services.social_engine.models import (
+    CONTENT_TYPE_LABELS, FORMAT_SIZES, PROVIDER_PROFILES, READY_TEXT, caption_limit, profile_for,
+)
 from services.social_engine.scheduling.fill import daily_fill_status
 from services.social_engine.settings import (
     ensure_webhook_token, load_settings, public_settings, save_settings,
@@ -38,6 +40,10 @@ def _channel_view(channel: dict) -> dict:
             "has_post_analytics": profile.has_post_analytics, "title_max": profile.title_max,
         },
         "needs_setup": channel["provider"] == "pinterest" and not (channel.get("default_settings") or {}).get("board"),
+        # What a ready-made post has to respect (the Task Agent reads these).
+        "max_length": caption_limit(channel["provider"], channel.get("max_length")),
+        "supports_comments": profile.supports_comments,
+        "media_required": profile.media == "required",
     }
 
 
@@ -139,7 +145,8 @@ async def get_settings(store_id: str = "") -> dict[str, Any]:
     return {
         "store_id": sid,
         "settings": public_settings(settings),
-        "content_types": CONTENT_TYPE_LABELS,
+        # The app builds its type pickers from this list, and a ready-made post can't be chosen there.
+        "content_types": {key: label for key, label in CONTENT_TYPE_LABELS.items() if key != READY_TEXT},
         "formats": {k: list(v) for k, v in FORMAT_SIZES.items()},
         "providers": {k: {"label": p.label, "max_length": p.max_length} for k, p in PROVIDER_PROFILES.items()},
         "rules": rule_catalog(),

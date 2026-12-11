@@ -552,6 +552,19 @@ def test_a_writer_answering_in_html_gives_plain_text():
 
 
 @pytest.mark.asyncio
+async def test_a_ready_made_post_is_never_rewritten_after_a_refusal(se_db):
+    """Its text came from outside the engine (pipeline/ready_post.py): it goes out as written or not at all."""
+    await _channels(se_db)
+    post_id, target_id = await _failed(se_db, provider="x", channel="x", caption=TAGGED,
+                                       message="The platform rejected this post (no message from Postiz).")
+    await post_store.update_post(se_db, post_id, rule_type="ready", content_type="ready_text")
+    outcome = await problems.handle_failed_target(se_db, target_id, allow_ai=False)
+    assert outcome["response"] == "needs_person" and "outside the engine" in outcome["reason"]
+    target = await post_store.get_target(target_id)
+    assert target["status"] == "failed" and target["caption"] == TAGGED
+
+
+@pytest.mark.asyncio
 async def test_a_post_refused_without_a_reason_is_cleaned_of_tags_instead_of_sent_again_as_it_was(se_db):
     await _channels(se_db)
     post_id, target_id = await _failed(se_db, provider="x", channel="x", caption=TAGGED,
@@ -677,3 +690,159 @@ async def test_failures_that_are_not_the_channels_fault_never_switch_it_off(se_d
     assert (await problems.handle_failed_target(se_db, quota, allow_ai=False))["response"] == "wait_for_reset"
     assert (await config_store.get_channel(se_db, "x"))["enabled"]
     assert (await config_store.get_channel(se_db, "yt"))["enabled"]
+
+
+# ------------------------------------------- a ready-made post keeps its day
+
+def _london(day, hour: int) -> int:
+    return int(datetime(day.year, day.month, day.day, hour, tzinfo=LONDON).timestamp())
+
+
+def _london_day(ts: int):
+    return datetime.fromtimestamp(int(ts), LONDON).date()
+
+
+async def _ready(store_id: str, post_id: str, day) -> None:
+    """Make the post a ready-made one (pipeline/ready_post.py) made for `day`."""
+    post = await post_store.get_post(store_id, post_id, with_children=False)
+    await post_store.update_post(store_id, post_id, rule_type="ready", content_type="ready_text",
+                                 options={**post["options"], "ready_day": day.isoformat()})
+
+
+async def _youtube_post(store_id: str, when: int, *, status: str, external_id: str = "") -> tuple[str, str]:
+    post_id, _ = await post_store.create_post(store_id, {
+        "content_type": "single_product", "product_ids": [], "status": status, "scheduled_at": when,
+        "options": {"channel_ids": ["yt"], "channel_times": {"yt": when}},
+    })
+    [target_id] = await post_store.replace_targets(store_id, post_id, [
+        {"channel_id": "yt", "provider": "youtube", "caption": "Hello", "scheduled_at": when},
+    ])
+    if external_id:
+        await post_store.update_target(target_id, status="scheduled", external_id=external_id)
+    return post_id, target_id
+
+
+@pytest.mark.asyncio
+async def test_a_failed_ready_made_post_is_never_sent_again_on_another_day(se_db, tmp_path, monkeypatch):
+    path = tmp_path / "rules_with_next_day.json"
+    path.write_text(json.dumps({**RULES, "rules": [*RULES["rules"], {
+        "key": "come_back_tomorrow", "label": "The network asked for a day's wait", "providers": [],
+        "match": ["come back tomorrow"], "response": "retry_next_day"}]}))
+    monkeypatch.setenv(allowance.RULES_FILE_ENV, str(path))
+    await _channels(se_db)
+    await save_settings(se_db, {"schedule": {"timezone": "Europe/London"}})
+    today = datetime.now(LONDON).date()
+
+    _, ordinary = await _failed(se_db, provider="instagram", channel="ig", message="please come back tomorrow")
+    assert (await problems.handle_failed_target(se_db, ordinary, allow_ai=False))["response"] == "retry_next_day"
+    moved = await post_store.get_target(ordinary)                  # an ordinary post goes again the next day
+    assert moved["status"] == "pending" and _london_day(moved["scheduled_at"]) > today
+
+    post_id, target_id = await _failed(se_db, provider="facebook", channel="fb", message="please come back tomorrow")
+    before = await post_store.get_target(target_id)
+    await _ready(se_db, post_id, _london_day(before["scheduled_at"]))
+    outcome = await problems.handle_failed_target(se_db, target_id, allow_ai=False)
+    assert outcome["response"] == "needs_person" and outcome["reason"] == "no time left on its day"
+    kept = await post_store.get_target(target_id)
+    assert (kept["status"], kept["scheduled_at"]) == ("failed", before["scheduled_at"])
+    assert (await post_store.get_post(se_db, post_id))["status"] == "failed"
+    assert await _publish_jobs(post_id) == []
+
+
+@pytest.mark.asyncio
+async def test_a_failed_ready_made_post_goes_again_on_its_own_day(se_db):
+    """Made for the day after tomorrow and refused when it was sent for scheduling: it goes again on that day,
+    not an hour from now."""
+    await _channels(se_db)
+    await save_settings(se_db, {"schedule": {"timezone": "Europe/London"}})
+    its_day = (datetime.now(LONDON) + timedelta(days=2)).date()
+    post_id, target_id = await _failed(se_db, provider="facebook", channel="fb", message="Please try again later")
+    await post_store.update_target(target_id, scheduled_at=_london(its_day, 14))
+    await _ready(se_db, post_id, its_day)
+
+    outcome = await problems.handle_failed_target(se_db, target_id, allow_ai=False)
+    assert outcome["response"] == "retry_later"
+    target = await post_store.get_target(target_id)
+    assert target["status"] == "pending" and _london_day(target["scheduled_at"]) == its_day
+    assert len(await _publish_jobs(post_id)) == 1
+
+
+@pytest.mark.asyncio
+async def test_a_scheduled_ready_made_post_is_never_moved_to_another_day(se_db, monkeypatch):
+    import services.social_engine.publishers as publishers
+
+    await _channels(se_db)
+    # The brand posts in the evening only, after YouTube's safe hours (until about 18:00 UK): no safe time the same day.
+    await save_settings(se_db, {"schedule": {"timezone": "Europe/London", "window_start": "19:00", "window_end": "21:00"}})
+    fake = _FakePublisher()
+    monkeypatch.setattr(publishers, "get_publisher", lambda *a, **k: fake)
+    tomorrow = (datetime.now(LONDON) + timedelta(days=1)).date()
+    risky = _london(tomorrow, 20)
+    _, ordinary = await _youtube_post(se_db, risky, status="scheduled", external_id="ext-ordinary")
+    ready_post, ready = await _youtube_post(se_db, risky, status="scheduled", external_id="ext-ready")
+    await _ready(se_db, ready_post, tomorrow)
+
+    result = await problems.protect_scheduled(se_db)
+    assert result["moved"] == 1 and fake.deleted == ["ext-ordinary"]
+    moved = await post_store.get_target(ordinary)                  # an ordinary post waits for the next safe hours
+    assert moved["status"] == "pending" and _london_day(moved["scheduled_at"]) > tomorrow
+    kept = await post_store.get_target(ready)
+    assert (kept["status"], kept["scheduled_at"], kept["external_id"]) == ("scheduled", risky, "ext-ready")
+
+
+@pytest.mark.asyncio
+async def test_a_scheduled_ready_made_post_moves_to_a_safe_time_on_its_own_day(se_db, monkeypatch):
+    import services.social_engine.publishers as publishers
+
+    await _channels(se_db)
+    # The brand's own post of the day is taken: its planner has no room tomorrow, but a ready-made post comes on top.
+    await save_settings(se_db, {"schedule": {"timezone": "Europe/London", "posts_per_channel_per_day": 1}})
+    fake = _FakePublisher()
+    monkeypatch.setattr(publishers, "get_publisher", lambda *a, **k: fake)
+    tomorrow = (datetime.now(LONDON) + timedelta(days=1)).date()
+    await _youtube_post(se_db, _london(tomorrow, 10), status="approved")
+    ready_post, ready = await _youtube_post(se_db, _london(tomorrow, 20), status="scheduled", external_id="ext-ready")
+    await _ready(se_db, ready_post, tomorrow)
+
+    assert (await problems.protect_scheduled(se_db))["moved"] == 1 and fake.deleted == ["ext-ready"]
+    target = await post_store.get_target(ready)
+    assert target["status"] == "pending" and _london_day(target["scheduled_at"]) == tomorrow
+    window = await allowance.window_for("youtube", "yt")
+    assert window.allows(datetime.fromtimestamp(target["scheduled_at"], tz=timezone.utc))
+
+
+@pytest.mark.asyncio
+async def test_publishing_never_moves_a_ready_made_post_into_another_day(se_db, monkeypatch):
+    import services.social_engine.publishers as publishers
+    from services.social_engine.pipeline.publish import publish_post
+    from services.social_engine.publishers.base import PublishedTarget
+
+    class _Sends(_FakePublisher):
+        async def create_posts(self, request):
+            return [PublishedTarget(target_id=t.target_id, channel_id=t.channel_id, external_id=f"ext-{t.target_id}")
+                    for t in request.targets]
+
+    monkeypatch.setattr(publishers, "get_publisher", lambda *a, **k: _Sends())
+    await _channels(se_db)
+    await save_settings(se_db, {"schedule": {"timezone": "Europe/London"}})
+    tomorrow = (datetime.now(LONDON) + timedelta(days=1)).date()
+    evening = _london(tomorrow, 20)        # after YouTube's safe hours: the next opening is the morning after
+    night = _london(tomorrow, 3)           # before they open: the next opening is the same morning
+
+    ordinary_post, ordinary = await _youtube_post(se_db, evening, status="approved")
+    assert (await publish_post(se_db, ordinary_post))["created"] == 1
+    assert _london_day((await post_store.get_target(ordinary))["scheduled_at"]) > tomorrow   # as it always was
+
+    late_post, late = await _youtube_post(se_db, evening, status="approved")
+    await _ready(se_db, late_post, tomorrow)
+    assert await publish_post(se_db, late_post) == {"status": "failed", "created": 0}
+    target = await post_store.get_target(late)
+    assert (target["status"], target["error_type"], target["scheduled_at"]) == ("failed", "Expired", evening)
+    assert (await post_store.get_post(se_db, late_post))["status"] == "failed"
+
+    early_post, early = await _youtube_post(se_db, night, status="approved")
+    await _ready(se_db, early_post, tomorrow)
+    assert (await publish_post(se_db, early_post))["created"] == 1
+    target = await post_store.get_target(early)
+    assert target["status"] == "scheduled" and _london_day(target["scheduled_at"]) == tomorrow
+    assert (await allowance.window_for("youtube", "yt")).allows(datetime.fromtimestamp(target["scheduled_at"], tz=timezone.utc))

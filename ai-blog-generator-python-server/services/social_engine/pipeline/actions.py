@@ -6,7 +6,9 @@ a small dict for the API. Long work is queued as jobs, never done inline.
 from __future__ import annotations
 
 import time
+from datetime import datetime
 from typing import Any
+from zoneinfo import ZoneInfo
 
 from db.social_engine import config_store
 from db.social_engine import posts as post_store
@@ -15,7 +17,7 @@ from ..activity import record
 from ..context import load_store_context
 from ..errors import NotFoundError, ValidationError
 from ..jobs.queue import enqueue
-from ..models import EDITABLE_POST_STATUSES, ContentType
+from ..models import EDITABLE_POST_STATUSES, READY_TEXT, ContentType, ready_day
 from ..scheduling.allowance import windows_for
 from ..scheduling.slots import SlotPlanner
 from .publish import refresh_post_status
@@ -26,6 +28,17 @@ async def _require_post(store_id: str, post_id: str) -> dict:
     if not post:
         raise NotFoundError(f"Post {post_id} was not found.")
     return post
+
+
+async def _keep_ready_day(store_id: str, post: dict, when: int) -> None:
+    """A ready-made post goes out on the day it was made for: whoever sent it counts its posts by that day."""
+    day = ready_day(post)
+    if not day:
+        return
+    zone = ZoneInfo((await load_store_context(store_id)).settings.schedule.timezone)
+    if datetime.fromtimestamp(int(when), zone).date().isoformat() != day:
+        raise ValidationError(f"This ready-made post can only go out on the day it was made for ({day}). "
+                              "Cancel it if it should not go out then.")
 
 
 async def approve(store_id: str, post_id: str, *, by: str = "merchant") -> dict[str, Any]:
@@ -73,6 +86,8 @@ async def reject(store_id: str, post_id: str, *, reason: str = "", by: str = "me
 
 async def regenerate(store_id: str, post_id: str, *, brief: str | None = None, angle: str | None = None) -> dict:
     post = await _require_post(store_id, post_id)
+    if post["content_type"] == READY_TEXT:
+        raise ValidationError("This post's text was written outside the engine, so it can't be regenerated.")
     if post["status"] not in EDITABLE_POST_STATUSES and post["status"] != "rejected":
         raise ValidationError(f"Posts that are '{post['status']}' can't be regenerated.")
     fields: dict[str, Any] = {}
@@ -110,6 +125,8 @@ async def edit(
         raise ValidationError(f"Posts that are '{post['status']}' can't be edited here.")
     if scheduled_at is not None and scheduled_at < int(time.time()) + 120:
         raise ValidationError("Pick a time at least two minutes from now.")
+    if scheduled_at is not None:
+        await _keep_ready_day(store_id, post, scheduled_at)
     for target in post["targets"]:
         if target["status"] not in ("pending", "failed"):
             continue
@@ -174,6 +191,7 @@ async def publish_now(store_id: str, post_id: str) -> dict[str, Any]:
     post = await _require_post(store_id, post_id)
     if post["status"] not in ("pending_approval", "approved", "failed"):
         raise ValidationError(f"Posts that are '{post['status']}' can't be published now.")
+    await _keep_ready_day(store_id, post, int(time.time()))
     await post_store.update_post(store_id, post_id, publish_mode="now")
     if post["status"] == "approved":
         job_id, _ = await enqueue("post.publish", {"post_id": post_id}, store_id=store_id,

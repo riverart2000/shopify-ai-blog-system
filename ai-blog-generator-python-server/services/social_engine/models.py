@@ -50,6 +50,20 @@ CONTENT_TYPE_LABELS: dict[str, str] = {
     ContentType.FOUNDER_CLIP: "Founder clip",
 }
 
+# A post whose text was written outside the engine (pipeline/ready_post.py). Not a ContentType member and
+# left out of the `content_types` the app's pickers list: nobody can choose it for a post or a campaign.
+READY_TEXT = "ready_text"
+CONTENT_TYPE_LABELS[READY_TEXT] = "Ready-made post"
+READY_DAY_KEY = "ready_day"   # post options: the local day a ready-made post was made for
+
+
+def ready_day(post: dict) -> str:
+    """The day (YYYY-MM-DD, the brand's time zone) a ready-made post was made for; "" for any other post.
+
+    Whoever sent it counts its posts by that day, so it goes out on that day or not at all: every step that
+    gives a post a new time checks this first."""
+    return str((post.get("options") or {}).get(READY_DAY_KEY) or "") if post.get("content_type") == READY_TEXT else ""
+
 VIDEO_CONTENT_TYPES = frozenset({ContentType.PRODUCT_VIDEO, ContentType.AI_VIDEO,
                                  ContentType.FOUNDER_VIDEO, ContentType.FOUNDER_CLIP})
 MULTI_PRODUCT_CONTENT_TYPES = frozenset({
@@ -253,3 +267,10 @@ GENERIC_PROFILE = ProviderProfile("generic", "Other", 500, hashtags_max=3, hasht
 
 def profile_for(provider: str) -> ProviderProfile:
     return PROVIDER_PROFILES.get((provider or "").strip().lower(), GENERIC_PROFILE)
+
+
+def caption_limit(provider: str, own: int | None = None) -> int:
+    """The longest text a channel takes: its own limit (as Postiz reports it) when tighter than the network's."""
+    limit = profile_for(provider).max_length
+    own = int(own or 0)
+    return min(limit, own) if own > 0 else limit

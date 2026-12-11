@@ -124,16 +124,20 @@ def fallback_applies(exc: SocialEngineError) -> bool:
     return not isinstance(exc, (ConfigurationError, ValidationError))
 
 
-async def fallback_image(sctx: StoreContext, *, prompt: str, post_id: str) -> tuple[str, str]:
-    """Generate the image with the Models-page image model (e.g. Grok). Returns (path, source tag)."""
+async def fallback_image(sctx: StoreContext, *, prompt: str, post_id: str, model_id: str = "",
+                         models_store_id: str = "") -> tuple[str, str]:
+    """Generate the image with the Models-page image model (e.g. Grok). Returns (path, source tag).
+
+    The brand's backup image model unless `model_id` names another; `models_store_id` is the store whose Models
+    page that model must be on (default: the brand's own), for a brand that borrows another brand's models."""
     import db
     from providers import ModelRecord, ProviderError, get_image_provider
 
     from ..errors import ConfigurationError, ExternalServiceError
 
-    model_id = sctx.settings.postiz.image_fallback_model_id.strip()
+    model_id = model_id or sctx.settings.postiz.image_fallback_model_id.strip()
     row = await db.get_model(model_id)
-    if not row or str(row.get("store_id") or "") != sctx.store_id:
+    if not row or str(row.get("store_id") or "") != (models_store_id or sctx.store_id):
         raise ConfigurationError(f"Backup image model '{model_id}' does not exist for this store.")
     if row.get("model_type") != "image":
         raise ConfigurationError(f"Backup model '{row.get('name')}' is not an image model.")

@@ -63,7 +63,10 @@ class SlotPlanner:
         now: datetime | None = None,
         rng: random.Random | None = None,
         windows: dict[str, AllowanceWindow] | None = None,
+        brand_volume: bool = True,
     ) -> None:
+        """`brand_volume=False`: for posts that come on top of the brand's own (ready-made posts). Only the
+        network's own daily limit counts, not the brand's or the channel's posts per day."""
         self.schedule = schedule
         self.tz = ZoneInfo(schedule.timezone)
         self.now = (now or datetime.now(timezone.utc)).astimezone(timezone.utc)
@@ -72,10 +75,11 @@ class SlotPlanner:
         for channel in channels:
             cadence = channel.get("cadence") or {}
             provider = str(channel.get("provider") or "")
-            cap = cadence.get("max_per_day")
+            network_cap = schedule.daily_caps.get(provider, 100)
+            cap = cadence.get("max_per_day") if brand_volume else network_cap
             if cap is None:
                 # Store-wide daily volume, never above the network's own limit.
-                cap = min(schedule.posts_per_channel_per_day, schedule.daily_caps.get(provider, 100))
+                cap = min(schedule.posts_per_channel_per_day, network_cap)
             gap = cadence.get("min_gap_minutes")
             if gap is None:
                 gap = schedule.min_gap_minutes

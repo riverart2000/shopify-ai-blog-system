@@ -179,7 +179,7 @@ class DryRunPublisher:
     async def create_posts(self, post: OutboundPost) -> list[PublishedTarget]:
         now = self._now()
         plan = build_create_payload(
-            post, short_links=post.short_links or self.settings.short_links,
+            post, short_links=self.settings.short_links if post.short_links is None else post.short_links,
             tag_posts=self.settings.tag_posts, now=now,
         )
         state = "DRAFT" if post.mode == "draft" else "QUEUE"

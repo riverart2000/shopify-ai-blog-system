@@ -74,7 +74,7 @@ class OutboundPost:
     mode: PublishMode
     targets: list[OutboundTarget]
     tags: list[str] = field(default_factory=list)
-    short_links: bool = False
+    short_links: bool | None = None   # None = the brand's setting; False keeps links exactly as written
 
 
 @dataclass

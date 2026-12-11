@@ -380,7 +380,7 @@ class PostizPublisher:
     async def create_posts(self, post: OutboundPost) -> list[PublishedTarget]:
         plan = build_create_payload(
             post,
-            short_links=post.short_links or self.settings.short_links,
+            short_links=self.settings.short_links if post.short_links is None else post.short_links,
             tag_posts=self.settings.tag_posts,
             now=utc_now(),
         )

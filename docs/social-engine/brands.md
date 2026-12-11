@@ -84,3 +84,49 @@ is its share of the account's monthly allowance. Keep the sum within the plan (P
 * API: `GET /api/social-engine/brands`, `POST /api/social-engine/brands/active {"store_id": "..."}`.
 * Postiz sends its "post published" webhook to one address, Bio Luxe Lab's. Other brands' posts get their
   status from the reconcile job, which runs every ten minutes.
+
+## Ready-made posts
+
+Something else can write a post and hand it to a brand to send. The Task Agent does this for affiliate
+links, through the Joe Bains brand. The engine sends the text exactly as written: it writes no caption, adds
+no tracking to the link, never shortens the link and never rewrites the post. It still does what it owns:
+it checks the profile's limits, picks a free time, makes the picture and talks to Postiz.
+
+* `POST /api/social-engine/ready-posts` with `{store_id, channel_id, text, first_comment, image_prompt, day,
+  dedupe_key}`. Only `channel_id` and `text` are required. `day` is `YYYY-MM-DD` in the brand's time zone
+  (empty = today). The answer is `{ok, post_id, scheduled_at, picture, warnings}`. When that day has no time
+  left, or the profile already has its ready-made posts for that day (`posts_per_channel_per_day` below),
+  the answer is `{ok: false, reason: "no_time", message}` and nothing is created. Sending the same
+  `dedupe_key` again returns the first post and creates nothing, so a retry never posts twice.
+* The post is refused when the profile isn't connected and switched on, the text is longer than the profile
+  takes, a first comment is sent to a network without comments, or the network needs a picture and there is
+  none. `GET /api/social-engine/channels` shows each profile's `max_length`, `supports_comments` and
+  `media_required`.
+* The time is inside the brand's posting window, on one of its posting days, and keeps the usual gap from
+  the profile's other posts. Ready-made posts come on top of the brand's own: the brand's
+  `schedule.posts_per_channel_per_day` doesn't limit them and they don't use up the brand's daily posts.
+  Their own daily number (`ready_posts.posts_per_channel_per_day`) and the network's own daily limit
+  (`schedule.daily_caps`) do apply. A failed ready-made post still counts toward its day's number; a
+  cancelled one doesn't.
+* A ready-made post goes out on the day it was made for or not at all. If it fails it is sent again only
+  at a time on that same day; a late one, or one waiting at a time the network won't take, moves only within
+  that day. When the day has no time left the post ends as failed with the reason, and its time in the app
+  can only be changed to another time on that day ("Publish now" works on that day only).
+* The post shows in the app's lists and calendar and can be cancelled like any other. It can't be
+  regenerated, and a failed one is never fixed by rewriting its text. "Ready-made post" isn't offered where
+  a post type is chosen (Studio, campaigns).
+* `POST /api/social-engine/ask` with `{store_id, question, system}` returns `{answer, model}`: one answer
+  from a text model, for ideas and sharper wording.
+
+Settings, in the brand file under `settings.ready_posts`:
+
+| Setting | What it is |
+| --- | --- |
+| `image_model_id` | The image model for pictures (an id from the Models page). Empty: posts go without a picture. |
+| `ask_model_id` | The text model that answers `ask`. Empty: `ask` answers with an error naming this setting. |
+| `models_store_id` | Whose Models page those two models are on. Empty: the brand's own. |
+| `posts_per_channel_per_day` | How many ready-made posts one profile takes per day (Joe Bains: 1). Required: without it a ready-made post is refused with an error naming this setting. |
+
+A brand that isn't a Shopify store has no Models page of its own, so it borrows another brand's: Joe Bains
+uses Bio Luxe Lab's (`"models_store_id": "store_1"`). Only ready-made posts and `ask` may borrow; a brand's
+backup image and fallback text models must still be its own.

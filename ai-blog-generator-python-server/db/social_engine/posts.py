@@ -330,7 +330,7 @@ async def list_targets(
     async with connect() as conn:
         async with conn.execute(
             f"""SELECT t.*, p.content_type, p.title AS post_title, p.status AS post_status,
-                       p.campaign_id, p.product_ids_json, p.template_key
+                       p.campaign_id, p.product_ids_json, p.template_key, p.rule_type
                 FROM social_post_targets t JOIN social_planned_posts p ON p.id=t.post_id
                 WHERE {' AND '.join(clauses)}
                 ORDER BY COALESCE(t.scheduled_at, 0) ASC LIMIT ?""",
@@ -342,12 +342,18 @@ async def list_targets(
 CAPACITY_STATUSES = ("pending", "publishing", "uncertain", "draft", "scheduled", "published")
 
 
-async def capacity_targets(store_id: str, scheduled_from: int, scheduled_to: int) -> list[dict]:
+async def capacity_targets(
+    store_id: str, scheduled_from: int, scheduled_to: int, *, include_ready: bool = False,
+) -> list[dict]:
     """Every slot taken in a period, for the slot planner: channel versions sent or waiting to be sent, plus
-    posts planned but not generated yet. Versions of a cancelled or rejected post hold no slot."""
+    posts planned but not generated yet. Versions of a cancelled or rejected post hold no slot.
+
+    Ready-made posts (rule type "ready") come on top of the brand's own posts, so they hold no slot unless
+    `include_ready` is set, which only the planner of a ready-made post does."""
     targets = await list_targets(store_id, statuses=CAPACITY_STATUSES, scheduled_from=scheduled_from,
                                  scheduled_to=scheduled_to, limit=5000)
-    held = [t for t in targets if t["post_status"] not in ("cancelled", "rejected")]
+    held = [t for t in targets if t["post_status"] not in ("cancelled", "rejected")
+            and (include_ready or t["rule_type"] != "ready")]
     return held + await _planned_channel_times(store_id, scheduled_from=scheduled_from, scheduled_to=scheduled_to)
 
 

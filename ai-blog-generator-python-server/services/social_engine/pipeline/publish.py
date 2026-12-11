@@ -30,7 +30,7 @@ from ..errors import (
     is_retryable,
 )
 from ..jobs.queue import enqueue
-from ..models import CONTENT_TYPE_LABELS, profile_for
+from ..models import CONTENT_TYPE_LABELS, profile_for, ready_day
 from ..scheduling.allowance import windows_for
 
 logger = logging.getLogger("ai_blog_server.social_engine.pipeline")
@@ -177,7 +177,9 @@ async def publish_post(store_id: str, post_id: str) -> dict[str, Any]:
         mode = post.get("publish_mode") or "schedule"
         windows = await windows_for(pending)   # is there room on the network at that time?
         held_back: set[str] = set()
-        for target in pending:
+        zone = ZoneInfo(sctx.settings.schedule.timezone)
+        its_day = ready_day(post)   # a ready-made post goes out on the day it was made for or not at all
+        for target in list(pending):
             when = int(target.get("scheduled_at") or 0)
             if mode == "now":
                 when = now
@@ -185,11 +187,20 @@ async def publish_post(store_id: str, post_id: str) -> dict[str, Any]:
                 when = now + _MIN_LEAD_SECONDS
             window = windows.get(target["channel_id"])
             # "Publish now" is the owner's call unless the allowance is known to be gone for today.
-            if window and mode != "draft" and (
+            no_room = bool(window and mode != "draft" and (
                 window.used_up_at(_utc(when)) or (mode != "now" and not window.allows(_utc(when)))
-            ):
-                moved = int(window.next_open(_utc(when)).timestamp())
-                zone = ZoneInfo(sctx.settings.schedule.timezone)
+            ))
+            moved = int(window.next_open(_utc(when)).timestamp()) if no_room else when
+            if its_day and _utc(moved).astimezone(zone).date().isoformat() != its_day:
+                reason = (f"Not sent: a ready-made post only goes out on the day it was made for ({its_day}), and "
+                          f"the earliest it could now go is {_utc(moved).astimezone(zone):%a %d %b %H:%M}.")
+                await post_store.transition_target(target["id"], from_statuses=("pending",), to_status="failed",
+                                                   error_type="Expired", error_message=reason)
+                await record(store_id, "post", post_id, f"{target['provider']}: {reason}", level="error",
+                             stage="publish")
+                pending.remove(target)
+                continue
+            if no_room:
                 await record(
                     store_id, "post", post_id,
                     f"{target['provider']}: no room at {_utc(when).astimezone(zone):%a %H:%M} "
@@ -202,6 +213,8 @@ async def publish_post(store_id: str, post_id: str) -> dict[str, Any]:
             if when != target.get("scheduled_at"):
                 await post_store.update_target(target["id"], scheduled_at=when)
             target["scheduled_at"] = when
+        if not pending:   # only ever a ready-made post whose day is over
+            return {"status": await refresh_post_status(store_id, post_id), "created": 0}
         if mode == "now" and post.get("scheduled_at") != now:
             # Lists and the calendar show the post when it actually went out.
             await post_store.update_post(store_id, post_id, scheduled_at=now)
@@ -242,7 +255,10 @@ async def publish_post(store_id: str, post_id: str) -> dict[str, Any]:
             request = OutboundPost(
                 post_id=post_id, group=post_id,
                 mode=group_mode if group_mode in ("schedule", "now", "draft") else "schedule",
-                targets=outbound, tags=tags, short_links=sctx.settings.postiz.short_links,
+                targets=outbound, tags=tags,
+                # A ready-made post carries its link exactly as written (pipeline/ready_post.py).
+                short_links=False if (post.get("options") or {}).get("raw_links")
+                else sctx.settings.postiz.short_links,
             )
             for target in group:
                 await post_store.transition_target(target["id"], from_statuses=("pending",), to_status="publishing")

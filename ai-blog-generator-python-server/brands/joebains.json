@@ -200,6 +200,12 @@
     },
     "ai": {
       "writer": "postiz"
+    },
+    "ready_posts": {
+      "models_store_id": "store_1",
+      "image_model_id": "282ef548-fcfa-4487-804c-a24ed21bf3f5",
+      "ask_model_id": "22bf66a3-a7c8-4971-aa54-3cf93ea4029f",
+      "posts_per_channel_per_day": 1
     }
   },
   "campaigns": [
