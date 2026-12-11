@@ -1,8 +1,8 @@
 {%- doc -%}
   Outputs the position (1, 2 or 3) of the product option shoppers should not see, or nothing.
   The option is named in the theme setting "Option hidden from shoppers" and matched without
-  regard to capitals or surrounding spaces. It is hidden only while it has a single value:
-  with several values the shopper's choice decides the variant, so it stays visible.
+  regard to capitals or surrounding spaces. It is hidden whatever its number of values: on a
+  product with several, the shopper buys the value the theme has selected.
 
   @param {object} product - The product whose options are checked.
 
@@ -15,7 +15,7 @@
   if hidden_name != blank
     for product_option in product.options_with_values
       assign option_name = product_option.name | strip | downcase
-      if option_name == hidden_name and product_option.values.size == 1
+      if option_name == hidden_name
         echo product_option.position
         break
       endif

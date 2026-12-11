@@ -7,7 +7,7 @@
       "type": "text",
       "id": "hidden_option_name",
       "label": "Option hidden from shoppers",
-      "info": "Hidden on the product page, quick add and cart while the product has a single value for it. Leave empty to show every option.",
+      "info": "Hidden on the product page, quick add and cart. On a product with several values for it, the shopper buys the selected one. Leave empty to show every option.",
       "default": "Ships From"
     }
   },

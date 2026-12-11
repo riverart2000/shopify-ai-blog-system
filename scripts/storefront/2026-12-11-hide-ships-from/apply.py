@@ -2,9 +2,9 @@
 """Hide the "Ships From" option from shoppers, on a copy of the live theme.
 
 The option stays in Shopify and in the page: the theme only stops showing it on the product
-page, in quick add, in the sticky buy bar and in cart lines, and only for products that have
-a single value for it. Products with several values keep the selector and are listed in
-needs-review.md. The option's name is a theme setting (Theme settings → Variant pickers).
+page, in quick add, in the sticky buy bar and in cart lines. On a product with several values
+the shopper buys the value the theme has selected (its first variant in stock); those products
+are listed in needs-review.md with that value and the choices that have no stock under it. The option's name is a theme setting (Theme settings → Variant pickers).
 
 Dry run (default) checks every edit against the source theme and writes the review list.
 --apply duplicates the source theme (once; later runs reuse the copy) and edits the copy.
@@ -40,7 +40,7 @@ EDITS = [
      """<form class="variant-picker__form">
       """ + POSITION.replace("PRODUCT", "product_resource") + """
       {%- for product_option in"""),
-    # A single-value option is plain text in this theme (no input); with swatches it is a fieldset.
+    # The three ways the theme draws an option: plain text (one value), buttons, dropdown.
     ("snippets/variant-main-picker.liquid",
      """data-testid="variant-option-single"
           >""",
@@ -55,6 +55,13 @@ EDITS = [
             {{ option_id_attribute }}
             """ + HIDDEN + """
           >"""),
+    ("snippets/variant-main-picker.liquid",
+     '<div class="variant-option variant-option--dropdowns">',
+     '<div class="variant-option variant-option--dropdowns" ' + HIDDEN + '>'),
+    # The bar names an out-of-stock choice from the ticked buttons: leave the hidden option out.
+    ("assets/sticky-add-to-cart.js",
+     "variantPicker.querySelectorAll('input:checked')",
+     "variantPicker.querySelectorAll('.variant-option:not([hidden]) input:checked')"),
     ("snippets/variant-picker-styles.liquid",
      """  .variant-option + .variant-option {
     margin-top: var(--padding-lg);
@@ -118,8 +125,7 @@ def edited(name, text):
 def with_setting(text):
     schema, s = json.loads(text), PLAN["setting"]
     group = next(g for g in schema if g.get("name") == s["group"])
-    if not any(x.get("id") == s["definition"]["id"] for x in group["settings"]):
-        group["settings"].append(s["definition"])
+    group["settings"] = [x for x in group["settings"] if x.get("id") != s["definition"]["id"]] + [s["definition"]]
     return json.dumps(schema, indent=2, ensure_ascii=False) + "\n"
 
 
@@ -141,7 +147,7 @@ def target_theme():
 def theme():
     target = target_theme()
     read_from = target or GID + PLAN["source_theme_id"]   # dry run before the copy exists: check against the source
-    print("Theme", read_from.split("/")[-1], "(the copy)" if target else "(source; the copy is made with --apply)")
+    print("Theme", read_from.split("/")[-1], "" if target else "(source; the copy is made with --apply)")
     names = sorted({e[0] for e in EDITS}) + ["config/settings_schema.json"]
     nodes = gql("""query($t:ID!,$f:[String!]){ theme(id:$t){ files(filenames:$f, first:20){
       nodes{ filename body{ ... on OnlineStoreThemeFileBodyText{content} } } } } }""",
@@ -167,32 +173,48 @@ def theme():
 
 
 def review():
-    """List the products that have the option: hidden (one value) or still shown (several)."""
-    wanted, cursor, one, several, near = PLAN["setting"]["definition"]["default"].strip().lower(), None, [], [], []
+    """List the products where hiding the option also hides a real choice (several values)."""
+    wanted, cursor, one, several, near = PLAN["setting"]["definition"]["default"].strip().lower(), None, 0, [], []
     while True:
-        page = gql("""query($c:String){ products(first:100, after:$c){ pageInfo{hasNextPage endCursor}
-          nodes{ handle title status options{ name values } } } }""", {"c": cursor})["products"]
+        page = gql("""query($c:String){ products(first:50, after:$c){ pageInfo{hasNextPage endCursor}
+          nodes{ handle title status options{ name values }
+            variants(first:250){ nodes{ availableForSale selectedOptions{ name value } } } } } }""", {"c": cursor})["products"]
         for p in page["nodes"]:
             for o in p["options"]:
                 name = o["name"].strip().lower()
-                if name == wanted:
-                    (one if len(o["values"]) == 1 else several).append((p, o))
+                if name == wanted and len(o["values"]) == 1:
+                    one += 1
+                elif name == wanted:
+                    several.append((p, o))
                 elif "ship" in name or "warehouse" in name:
                     near.append((p, o))
         if not page["pageInfo"]["hasNextPage"]:
             break
         cursor = page["pageInfo"]["endCursor"]
-    lines = [f"# \"{PLAN['setting']['definition']['default']}\" option: products to review", "",
-             f"Written by `apply.py` on {time.strftime('%Y-%m-%d')}. {len(one)} products have one value (hidden from shoppers), "
-             f"{len(several)} have several (selector still shown; decide per product which warehouses to keep).", "",
-             "## Several values: selector still shown", "", "| Product | Status | Values |", "|---|---|---|"]
-    lines += [f"| [{p['title']}](https://{DOMAIN}/products/{p['handle']}) | {p['status'].lower()} | {', '.join(o['values'])} |"
-              for p, o in sorted(several, key=lambda x: (x[0]["status"], x[0]["title"]))]
+
+    def row(p, o):
+        # By stock only: a market that does not sell the first variant gets its own first one.
+        variants = [({s["name"]: s["value"] for s in v["selectedOptions"]}, v["availableForSale"]) for v in p["variants"]["nodes"]]
+        rest = lambda opts: " / ".join(v for k, v in opts.items() if k != o["name"]) or "the product"
+        chosen = next((opts[o["name"]] for opts, ok in variants if ok), None)
+        buyable = {rest(opts) for opts, ok in variants if ok and opts[o["name"]] == chosen}
+        lost = sorted({rest(opts) for opts, ok in variants if ok} - buyable)
+        return (f"| [{p['title']}](https://{DOMAIN}/products/{p['handle']}) | {p['status'].lower()} | {', '.join(o['values'])} "
+                f"| {chosen or 'nothing in stock'} | {'; '.join(lost) or 'none'} |")
+
+    name = PLAN["setting"]["definition"]["default"]
+    lines = [f"# \"{name}\" option: products to review", "",
+             f"Written by `apply.py` on {time.strftime('%Y-%m-%d')}. The option is hidden on every product. {one} products have one value, "
+             f"so nothing changes for the shopper. {len(several)} have several: there the shopper can no longer choose and buys the "
+             "selected value, the product's first variant in stock. Choices in stock only under another value cannot be bought "
+             "until the product's variants are tidied (keep one value per product).", "",
+             "## Several values", "", "| Product | Status | Values | Shopper gets | In stock only under another value |", "|---|---|---|---|---|"]
+    lines += [row(p, o) for p, o in sorted(several, key=lambda x: (x[0]["status"], x[0]["title"]))]
     lines += ["", "## Similar option names that are not hidden", "", "| Product | Status | Option | Values |", "|---|---|---|---|"]
     lines += [f"| [{p['title']}](https://{DOMAIN}/products/{p['handle']}) | {p['status'].lower()} | {o['name']} | {', '.join(o['values'])} |"
               for p, o in near] or ["| none | | | |"]
     (HERE / PLAN["review_file"]).write_text("\n".join(lines) + "\n")
-    print(f"Products with the option: {len(one)} hidden (one value), {len(several)} to review (several values), "
+    print(f"Products with the option: {one} with one value, {len(several)} to review (several values), "
           f"{len(near)} with a similar name. List: {PLAN['review_file']}")
 
 
