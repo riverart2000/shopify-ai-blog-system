@@ -1,0 +1,35 @@
+{%- comment -%}
+  Christmas offer line above the buy button: the price with the code, and a link that applies it.
+  Hides itself once the code has ended. Gift cards are skipped: Shopify takes no discount codes on them.
+  __PLACEHOLDERS__ are filled in by apply.py from plan.json and from the discount code in Shopify.
+{%- endcomment -%}
+{%- assign blx_now = 'now' | date: '%s' | plus: 0 -%}
+{%- if blx_now < __ENDS_UNIX__ and product.gift_card? == false -%}
+  {%- liquid
+    assign blx_price = product.selected_or_first_available_variant.price
+    assign blx_saving = blx_price | times: __PERCENT__ | divided_by: 100.0 | round
+    assign blx_offer_price = blx_price | minus: blx_saving
+  -%}
+  <a class="blx-christmas-offer" data-product-id="{{ product.id }}" href="/discount/__CODE__?redirect={{ product.url | url_encode }}">
+    <span aria-hidden="true">🎄</span>
+    <span>Christmas offer: <strong>{{ blx_offer_price | money }}</strong> with code <strong class="blx-christmas-offer__code">__CODE__</strong> (__PERCENT__% off). <span class="blx-christmas-offer__cta">Apply code</span></span>
+  </a>
+  <style>
+    .blx-christmas-offer { display: flex; gap: 0.6rem; align-items: center; margin-block: 0.5rem; padding: 0.7rem 0.9rem; border-radius: 8px; background: __BACKGROUND__; color: __TEXT__; font-size: 0.9rem; line-height: 1.45; text-decoration: none; }
+    .blx-christmas-offer:hover, .blx-christmas-offer:focus-visible { color: __TEXT__; }
+    .blx-christmas-offer__code { color: __ACCENT__; letter-spacing: 0.04em; }
+    .blx-christmas-offer__cta { text-decoration: underline; text-underline-offset: 2px; white-space: nowrap; }
+  </style>
+  <script type="module">
+    // The price depends on the chosen option. When the theme re-renders the product it hands the new
+    // page to listeners of Shopify's product select event (its own price block does the same): take the new line from it.
+    import { StandardEvents } from '@shopify/events';
+    document.addEventListener(StandardEvents.productSelect, (event) => {
+      event.promise?.then(({ detail }) => {
+        const shown = document.querySelector('.blx-christmas-offer');
+        const fresh = detail?.html?.querySelector('.blx-christmas-offer');
+        if (shown && fresh && fresh.dataset.productId === shown.dataset.productId) shown.replaceWith(fresh);
+      });
+    });
+  </script>
+{%- endif -%}

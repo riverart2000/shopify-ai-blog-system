@@ -1,0 +1,156 @@
+{
+  "snapshot_dir": "themes/live-snapshots/2026-12-12-christmas",
+  "offer": {
+    "code": "CHRISTMAS26",
+    "apply_link": "https://bioluxelab.com/discount/__CODE__?redirect=__PATH__"
+  },
+  "gift_card": {
+    "handle": "gift-card",
+    "title": "Bio Luxe Lab Gift Card",
+    "product_type": "Gift Card",
+    "option_name": "Amount",
+    "amounts": [
+      10,
+      25,
+      50,
+      100
+    ],
+    "amount_label": "£__AMOUNT__",
+    "image_file": "gift-card.png",
+    "image_alt": "Bio Luxe Lab gift card in deep green and gold",
+    "description_html": "<p>Not sure what they would choose? Let them pick. A Bio Luxe Lab gift card can be spent on anything in the shop, from singing bowls and sleep masks to massage tools and yoga kit.</p><ul><li>Sent by email after checkout, with the gift card code inside</li><li>Forward the email, or print it and pop it in a card</li><li>Nothing to wrap and nothing to post</li></ul><p>Discount codes cannot be used when buying a gift card.</p>",
+    "channel": "Online Store"
+  },
+  "gifts": {
+    "collection": "gift-ideas",
+    "remove": [
+      "30-200-pieces-of-womens-hair-accessories-basic-headband-headband-tie-ponytail-holder-simple-and-fashionable-nylon",
+      "ultra-space-saving-self-compression-organizer-upgrades-saver-vacuum-storage-bags-for-comforter-clothing",
+      "ems-abdominal-muscle-stimulator-hip-trainer-electric-stimulator-home-gym-muscle-toner-slimming-massager",
+      "1pair-no-tie-shoe-laces-quick-locks-shoelaces-without-ties-elastic-laces-sneakers-kids-adult-boot-shoelace-for-shoes",
+      "6-pack-no-tie-shoelace-locks-spring-loaded-easy-install-for-athletic-and-casual-shoes",
+      "3pairs-6pairs-insoles-patch-heel-pads-for-sport-shoes-back-sticker-adjustable-size-antiwear-feet-pad-cushion-insert-insole",
+      "1pair-2pairs-4pairs-high-elasticity-latex-sport-insoles-soft-shoe-pads-arch-support-orthotic-insoles-breathable-deodorant-insole",
+      "new-metal-lock-lazy-laces-for-kids-and-adult-one-size-fits-all-shoe-no-tie-shoelaces-elastic-shoe-laces-sneakers-shoelace",
+      "gel-silicone-skin-softening-silicone-heel-protectors-heel-cups-spurs-cracked-heel-sleeve-socks-feet-care-skin-repair-cushion-new",
+      "anti-snoring-band-open-mouth-breathing-corrective-anti-snoring-chin-rest-sleep-open-mouth-rest",
+      "anti-snoring-band-stop-snore-chin-strap-sleep-support-aid-tools-snoring-protection-jaw-belt-open-mouth-breathing-corrective-rest"
+    ],
+    "first": [
+      "bronze-lotus-singing-bowl-set",
+      "30-level-massage-gun-fascia-deep-muscle-relax-body-neck-massager-electric-fitness-equipment-noise-reduction-male-female",
+      "sculpted-contour-sleep-mask",
+      "gift-card",
+      "natural-labradorite-pendant-necklace",
+      "classic-7-chakra-beads-bracelet-natural-stone-yoga-meditation-reiki-healing-balance-relieve-anxiety-bracelets-bangles-gift",
+      "small-14cm-wooden-foot-roller-care-reflexology-relax-spa-gift-massager-tool-for-foot-massage-relief",
+      "handmade-suar-wood-yoga-pose-sculpture",
+      "colorful-chakra-wall-tapestry-yoga-meditation-wall-hanging-for-bedroom-home-decor-black-wall-art-decor-with-spiritual-energy",
+      "6-8-10-12mm-natural-blue-chalcedony-jasper-jade-bracelets-classic-men-women-buddha-bracelets-minimalist-yoga-meditation-jewelry",
+      "heated-eye-massager-bluetooth",
+      "nature-onyx-bracelet-with-stone-for-men-natural-stone-shiny-black-obisidian-handmade-bracelet-yoga-meditation-jewelry",
+      "heated-eye-mask-eye-mask-for-dry-eyes-with-3-heat-levels-hot-compress-warm-compress-heating-pad-for-sleep-dark-circles",
+      "mask-for-sleep-headphones-bluetooth-3d-eye-mask-music-play-sleeping-headphones-with-built-in-hd-speaker",
+      "yoga-mat-anti-skid-sports-fitness-eva-comfort-foam-4mm-thick-yoga-mat-for-exercise-yoga-and-pilates-gymnastics-mat",
+      "6-inch-steel-tongue-drum-11-notes",
+      "acupressure-mat-and-pillow-set",
+      "jade-roller-and-gua-sha-set",
+      "yoga-wheel-back-stretch",
+      "natural-volcanic-stone-elastic-beaded-bracelet",
+      "handmade-brass-singing-bowl-tibetan-meditation-instrument-for-sound-healing-yoga-stress-relief",
+      "10-4-7-3cm-color-meditation-cards-36-monochrome-watercolour-cards-perfect-medium-for-a-journey-of-self-discovery",
+      "3-inch-steel-tongue-drum-6-notes",
+      "white-silicone-4-7-8-count-light",
+      "electric-foot-massager-heated-vibration-cordless-ankle-wrap-portable-leg-care-relaxation-pad-for-home-office-women-seniors",
+      "7-colors-led-facial-mask-light-therapy-red-light-facial-mask-for-anti-aging-rejuvenation-brighten-skin-beauty-device",
+      "htmck-7-color-led-light-therapy-face-mask-at-home-photon-beauty-mask-skin-renewal-acne-treatment-anti-wrinkle-skincare-dev",
+      "under-eye-red-light-therapy-glasses-led-eye-massager-for-dark-circles-puffiness-wrinkles-eye-strain-relief-red-light-therapy",
+      "bluetooth-sleep-headband",
+      "yoga-man-figurine-minimalist-home-decor-statue-spiritual-accent-for-living-room-desktop-bar-gym-interiors-3d-printed",
+      "meditation-cards-50x-positive-affirmation-cards-stress-relief-practice-tools-with-motivational-messages-for-women-men-friends",
+      "yoga-chakra-canvas-wall-art",
+      "handmade-yoga-owl-natural-stone-beaded-strand-charm-bracelets-men-women-jewelry-bracelet-bangles-buddha-best-gift-pulsera-hombre",
+      "conductive-indoor-grounding-mat",
+      "ice-mask-gel-bead-ice-bag-facial-mask-facial-fatigue-relief-cold-and-hot-mask-facial-mask-companion",
+      "hot-cold-therapy-gel-ice-cap-migraine-relief-hat-headache-cooling-wrap-sleep-eye-mask-for-puffy-eyes-tension-stress-relaxation",
+      "1-2pcs-octopus-head-massager-stainless-steel-head-relaxer-brain-massage-claw-for-relaxation-relieves-fatigue-soul-extractor",
+      "scalp-massage-comb-with-red-light-electric-hair-scalp-massager-with-3-modes-rechargeable-6ml-serum-applicator-tool",
+      "infinity-cube-flip-adhd-toys-anxiety-toy-fingertips-for-game-puzzle-antistress-magic-finger-fidget-autism-hand-gifts-children",
+      "cool-silver-fidget-cube-lightweight-ultra-durable-sensory-stress-relief-anti-anxiety-toy-exquisite-decompression-gift-for-adults"
+    ]
+  },
+  "lead_photos": {
+    "natural-labradorite-pendant-necklace": "gid://shopify/MediaImage/75153845911897",
+    "classic-7-chakra-beads-bracelet-natural-stone-yoga-meditation-reiki-healing-balance-relieve-anxiety-bracelets-bangles-gift": "gid://shopify/MediaImage/75153839358297",
+    "6-inch-steel-tongue-drum-11-notes": "gid://shopify/MediaImage/78118068879705"
+  },
+  "theme": {
+    "announcement": {
+      "file": "sections/header-group.json",
+      "section": "announcement_bar_modern",
+      "block_id": "announcement_christmas",
+      "text": "🎄 Christmas offer: __PERCENT__% off everything with code __CODE__ · Tap to apply",
+      "link_path": "/collections/gift-ideas"
+    },
+    "homepage": {
+      "file": "templates/index.json",
+      "hero": {
+        "section": "slideshow_XCTb9P",
+        "overlay_color": "#00000066",
+        "heading_color": "#fbf7ee",
+        "slides": {
+          "slide_jKdqAe": {
+            "heading": "Give the gift of wellbeing",
+            "text": "__PERCENT__% off everything this Christmas with code __CODE__.",
+            "button": "Shop Christmas gifts",
+            "link_path": "/collections/gift-ideas"
+          },
+          "slide_AKp8rW": {
+            "heading": "Gifts they will use every day",
+            "text": "Customer favourites for rest, recovery and calm. __PERCENT__% off with code __CODE__.",
+            "button": "Shop top-rated picks",
+            "link_path": "/collections/top-rated-picks"
+          },
+          "slide_9ym6Lh": {
+            "heading": "Can't decide? Give a gift card",
+            "text": "Sent by email after checkout. They choose what they love.",
+            "button": "Send a gift card", "needs_gift_card": true,
+            "link": "shopify://products/gift-card"
+          }
+        }
+      },
+      "gift_row": {
+        "section": "featured_products",
+        "collection": "gift-ideas"
+      },
+      "gift_feature": {
+        "section": "gift_feature",
+        "texts": {
+          "gift_eyebrow": "<p>Christmas offer</p>",
+          "gift_heading": "<h2>__PERCENT__% off every gift with code __CODE__</h2>",
+          "gift_body": "<p>From singing bowls to sleep masks and massage tools, our gift collection is chosen for moments of rest and everyday wellbeing. Use code __CODE__ at checkout before __ENDS__.</p>"
+        },
+        "button": {
+          "block_id": "gift_btn",
+          "label": "Shop gifts with __PERCENT__% off",
+          "link_path": "/collections/gift-ideas"
+        }
+      }
+    },
+    "product_offer": {
+      "templates": [
+        "templates/product.json",
+        "templates/product.kit-evening.json",
+        "templates/product.kit-pilates.json",
+        "templates/product.kit-recovery.json"
+      ],
+      "block_id": "christmas_offer",
+      "liquid_file": "christmas-offer.liquid",
+      "colors": {
+        "background": "#123528",
+        "text": "#f0ede6",
+        "accent": "#e8cf7a"
+      }
+    }
+  }
+}
