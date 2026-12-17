@@ -110,6 +110,35 @@ on a schedule until you pause it, and keeps a notebook per link so each run carr
 - **Pause, resume, how often:** the Affiliate links page in the admin app (or `POST /api/affiliate/links/{id}`).
   Pausing the whole worker also stops runs from starting. An ended link starts again when you queue it again.
 
+## Mentions engine (`find_mentions`, daily)
+
+Gets other sites to mention Bio Luxe Lab. Design: `docs/superpowers/specs/2026-12-17-mentions-and-deal-sites-design.md`.
+Settings: `config/mentions.json` (every key required). Code: `task_agent/mentions.py` (settings, notebook tables
+`mention_pitches` / `mention_blocked` / `mention_seen`, the info@ mailbox), `tasks/mentions.py` (the daily run),
+`telegram/mentions.py` (cards). The Social Engine side is `routes/social_engine/mentions.py` (catalogue with £/$
+prices, the shop's claim check, backlinks to SEO Growth, visits by UTM).
+
+- **Daily, after `run_hour`** (Europe/London), the worker queues one `find_mentions` job (key `mentions:<date>`), but
+  only once the info@ password is saved. Save and test it with `uv run task-agent mentions-mailbox` (prompts; never
+  shows it). The command lists the folders; put the Sent folder's exact name in `sender.sent_folder`.
+- **Requests in:** HARO and SourceBottle digests that reach info@ (Joe signs up in person — HARO's terms don't
+  allow bots on accounts; the agent only reads the emails), and `#journorequest` / `#prrequest` on Bluesky's public
+  search (read only; never posts). Not X: its rules ban scripting the site. Guides: Brave search for UK and US
+  gift guides and "best X" roundups that publish a contact for suggestions.
+- **Pitches:** up to `pitches_per_day`, each 1–3 products. Code checks every pitch (the products and prices are
+  real for that market, no made-up percent or review figures, no links in the text, the shop's claim check, the
+  address is on the page or in the request, not a blocked address or a place written to in `place_gap_days`) and
+  adds the tracked links (`utm_source=<site>&utm_medium=pitch`), the signature and the opt-out line.
+- **Joe decides every email** on Telegram: **Send** emails it from info@ (copy in Sent), **Skip**, or reply to the card
+  with new text (checked again, then a new card). Cards for services that take answers on their own page say where
+  to paste and have **Done** instead of Send. Unanswered cards expire after `card_days`. One follow-up after
+  `follow_up_days`, also by card. Replies come as a Telegram note with a suggested answer; Joe answers from info@.
+  "Not interested"/"unsubscribe" blocks that address for good. Sent pitches show as `contacted` on SEO Growth.
+- **Weekly review** gets one line: pitches sent, replies, live, and visits from pitches and coupon sites.
+
+The standing coupon-site code (20%, 12 months) and its submission to RetailMeNot, CouponFollow and SimplyCodes is a
+one-off job, not code: see the design's Part 1.
+
 ## Commands
 ```bash
 cd task-agent
@@ -120,6 +149,7 @@ uv run task-agent worker                  # run forever (one job at a time)
 uv run task-agent jobs                    # list jobs
 uv run task-agent show 1                  # steps + result for job 1
 uv run task-agent picture 5 <address|file> # give promotion 5 its event picture (unfinished posts get it)
+uv run task-agent mentions-mailbox         # save + test the info@ password the mentions engine sends from
 uv run pytest                             # offline tests (fake model, no internet)
 ```
 

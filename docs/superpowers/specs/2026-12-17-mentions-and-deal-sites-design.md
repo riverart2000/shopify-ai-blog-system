@@ -1,6 +1,7 @@
 # Mentions engine and deal sites (Task Agent)
 
-Status: Joe said to start (2026-12-17) and answered the open questions the same day. Design waiting for Joe's approval.
+Status: Joe approved the design (2026-12-17). Built on branch `mentions-engine`; plan:
+`docs/superpowers/plans/2026-12-17-mentions-and-deal-sites.md`. Setup steps (mailbox, sign-ups, coupon code) below.
 
 ## Why
 

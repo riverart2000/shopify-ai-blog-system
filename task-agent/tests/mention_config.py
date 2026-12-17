@@ -10,6 +10,7 @@ CONFIG = {
     "store_id": "store_1",
     "shop_url": "https://bioluxelab.com",
     "run_hour": 8,
+    "check_seconds": 300,
     "timezone": "Europe/London",
     "pitches_per_day": 3,
     "card_days": 3,

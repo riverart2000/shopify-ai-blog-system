@@ -2,6 +2,7 @@
   "store_id": "store_1",
   "shop_url": "https://bioluxelab.com",
   "run_hour": 8,
+  "check_seconds": 300,
   "timezone": "Europe/London",
   "pitches_per_day": 3,
   "card_days": 3,
@@ -25,13 +26,29 @@
   },
   "opt_out_line": "If you'd rather I didn't get in touch again, just reply and say so and I won't.",
   "follow_up_text": "Just checking my note below reached you. No worries at all if it isn't a fit this time.",
-  "opt_out_words": ["unsubscribe", "remove me", "stop emailing", "not interested", "no thanks", "take me off"],
-  "digest_senders": ["helpareporter.com", "sourcebottle.com"],
+  "opt_out_words": [
+    "unsubscribe",
+    "remove me",
+    "stop emailing",
+    "not interested",
+    "no thanks",
+    "take me off"
+  ],
+  "digest_senders": [
+    "helpareporter.com",
+    "sourcebottle.com"
+  ],
   "bluesky": {
     "search_url": "https://api.bsky.app/xrpc/app.bsky.feed.searchPosts",
-    "queries": ["#journorequest", "#prrequest"],
+    "queries": [
+      "#journorequest",
+      "#prrequest"
+    ],
     "days": 3,
     "limit": 50
   },
-  "limits": {"max_steps": 60, "max_minutes": 45}
+  "limits": {
+    "max_steps": 60,
+    "max_minutes": 45
+  }
 }

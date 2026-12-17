@@ -73,6 +73,7 @@ class MentionsConfig(BaseModel):
     store_id: str = Field(min_length=1)
     shop_url: str = Field(pattern=r"^https://")
     run_hour: int = Field(ge=0, le=23)
+    check_seconds: int = Field(ge=30)  # how often the worker checks whether today's run is due
     timezone: str
     pitches_per_day: int = Field(ge=0)
     card_days: int = Field(ge=1)

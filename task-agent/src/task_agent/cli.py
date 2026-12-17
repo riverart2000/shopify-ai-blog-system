@@ -6,12 +6,14 @@ run-once                          run ready jobs now, then exit
 worker                            run forever, one job at a time
 jobs [--status S]                 list jobs
 show <id>                         one job with its steps and result
+mentions-mailbox [--stdin]        save and test the info@ password the mentions engine sends from
 """
 
 from __future__ import annotations
 
 import argparse
 import asyncio
+import getpass
 import json
 import logging
 import sys
@@ -20,6 +22,7 @@ from datetime import datetime
 import structlog
 from pydantic import ValidationError
 
+from task_agent import mentions
 from task_agent.config import get_settings
 from task_agent.db import JobStore
 from task_agent.promotion import MAX_IMAGE_BYTES, set_picture
@@ -100,6 +103,20 @@ def cmd_show(job_id: int) -> None:
         print("\nResult:\n" + json.dumps(job.result, indent=2))
 
 
+def cmd_mentions_mailbox(from_stdin: bool) -> None:
+    """Save the info@ password in the Keychain and log in to IMAP and SMTP. The password is never shown."""
+    password = (sys.stdin.readline() if from_stdin else getpass.getpass("info@ mailbox password: ")).strip()
+    if not password:
+        sys.exit("No password given.")
+    box = mentions.Mailbox(mentions.load_config())
+    box.save_password(password)
+    try:
+        folders = box.test()
+    except Exception as exc:  # a login refused or the server unreachable: say which, never the password
+        sys.exit(f"Saved, but the mailbox test failed: {type(exc).__name__}: {str(exc).replace(password, '***')}")
+    print("IMAP ok, SMTP ok. Folders:\n" + folders)
+
+
 def main(argv: list[str] | None = None) -> None:
     parser = argparse.ArgumentParser(prog="task-agent", description="Background task agents (one job at a time)")
     parser.add_argument("--json-logs", action="store_true", help="JSON log lines (for launchd/n8n)")
@@ -122,6 +139,8 @@ def main(argv: list[str] | None = None) -> None:
     j.add_argument("--status")
     s = sub.add_parser("show", help="Show one job")
     s.add_argument("job_id", type=int)
+    box = sub.add_parser("mentions-mailbox", help="Save and test the info@ mailbox password the mentions engine uses")
+    box.add_argument("--stdin", action="store_true", help="read the password from one line of stdin (no prompt)")
     pic = sub.add_parser("picture", help="Give a promotion its event picture (its unfinished posts get it)")
     pic.add_argument("promotion_id", type=int)
     pic.add_argument("source", help="The picture's web address, or a picture file on this Mac")
@@ -154,6 +173,8 @@ def main(argv: list[str] | None = None) -> None:
         cmd_jobs(args.status)
     elif args.cmd == "show":
         cmd_show(args.job_id)
+    elif args.cmd == "mentions-mailbox":
+        cmd_mentions_mailbox(args.stdin)
     elif args.cmd == "picture":
         folder = settings.path(settings.db_path).parent / "promotions" / str(args.promotion_id)
         path, posts = asyncio.run(set_picture(store(), folder, args.promotion_id, args.source))

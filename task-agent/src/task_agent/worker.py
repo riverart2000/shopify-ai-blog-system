@@ -10,6 +10,7 @@ import re
 import signal
 from datetime import datetime, timedelta
 from urllib.parse import urlsplit
+from zoneinfo import ZoneInfo
 
 import httpx
 import structlog
@@ -33,7 +34,7 @@ from pydantic_ai import (
 )
 from pydantic_ai.models import Model
 
-from task_agent import affiliate, runtime
+from task_agent import affiliate, mentions, runtime
 from task_agent.accounts import AccountStore, host_matches, prefill
 from task_agent.affiliate import AffiliateError
 from task_agent.audit import AuditLog, StepRecorder
@@ -42,9 +43,11 @@ from task_agent.chrome import make_browser
 from task_agent.config import Settings
 from task_agent.db import Job, JobStore, now
 from task_agent.llm import build_model, model_settings
+from task_agent.mentions import MentionsError
 from task_agent.promotion import WAIT_FOR_JOE
 from task_agent.tasks import TASKS, Finish, JobDeps
 from task_agent.tasks.affiliate import PROMOTE_LINK, SCHEDULE, TEMPLATE_KEY, notebook
+from task_agent.tasks.mentions import FIND_MENTIONS
 from task_agent.tasks.research import normalize_url
 from task_agent.templates import TemplateError, TemplateStore
 from task_agent.tools.browser import NeedsJoe
@@ -294,6 +297,7 @@ class Worker:
         self.model = model
         self.current: Job | None = None
         self._lock = None  # the open lock file, once this worker is the one for its database
+        self._mentions_skip: tuple[str, str] | None = None  # the last reason the mentions run was skipped
         self.accounts = AccountStore(store, settings.path(settings.profiles_dir))
         # One shared browser for every agent, the login tabs and Telegram's "Done" buttons.
         self.browser = browser or make_browser(settings, self.accounts.shared_profile)
@@ -384,6 +388,41 @@ class Worker:
                 queued.append(job_id)
         return queued
 
+    def queue_due_mentions(self, at: datetime | None = None) -> int | None:
+        """Queue today's mentions run once it's past run_hour (one per day: the job's key), but only when the
+        info@ mailbox password is saved. Returns the new job, or None."""
+        try:
+            config = mentions.load_config()
+        except MentionsError as exc:
+            self._mentions_skipped("settings", str(exc))
+            return None
+        local = (at or now()).astimezone(ZoneInfo(config.timezone))
+        if local.hour < config.run_hour:
+            return None
+        day = local.date().isoformat()
+        key = f"mentions:{day}"
+        with self.store._connect() as db:
+            if db.execute("SELECT 1 FROM agent_jobs WHERE idempotency_key = ?", (key,)).fetchone():
+                return None
+        if not mentions.Mailbox(config).has_password():
+            self._mentions_skipped(day, "the info@ mailbox password isn't saved (task-agent mentions-mailbox)")
+            return None
+        job_id, created = self.store.enqueue(
+            FIND_MENTIONS.type,
+            f"Find mentions {day}",
+            {"day": day},
+            FIND_MENTIONS.tool_names,
+            created_by="mentions-schedule",
+            idempotency_key=key,
+        )
+        return job_id if created else None
+
+    def _mentions_skipped(self, when: str, reason: str) -> None:
+        """Log why the run wasn't queued once per day and reason, not on every check."""
+        if self._mentions_skip != (when, reason):
+            self._mentions_skip = (when, reason)
+            log.warning("mentions.skipped", reason=reason)
+
     def heartbeat(self) -> None:
         job = self.current
         self.store.heartbeat(job.id if job else None, job.title if job else None)
@@ -405,6 +444,19 @@ class Worker:
             next_run_time=datetime.now(),
         )
         scheduler.add_job(self.heartbeat, "interval", seconds=10, next_run_time=datetime.now())
+        try:
+            mention_seconds = mentions.load_config().check_seconds
+        except MentionsError as exc:
+            log.error("mentions.schedule_off", error=str(exc), hint="fix config/mentions.json, then restart")
+        else:
+            scheduler.add_job(
+                self.queue_due_mentions,
+                "interval",
+                seconds=mention_seconds,
+                max_instances=1,
+                coalesce=True,
+                next_run_time=datetime.now(),
+            )
         try:
             check_seconds = affiliate.load_config().check_seconds
         except AffiliateError as exc:
