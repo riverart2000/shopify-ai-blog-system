@@ -64,7 +64,7 @@ OUTCOMES = {
 
 
 async def mark_pasted(store: JobStore, settings: Any, pitch_id: int) -> str:
-    """Joe tapped Done on a paste card: he put the text on the service's own page. Nothing is emailed."""
+    """Joe tapped Done on a paste card: the text went onto the service's own page. Nothing is emailed."""
     book = notebook(store)
     pitch = book.get(pitch_id)
     if pitch["contact_email"]:
