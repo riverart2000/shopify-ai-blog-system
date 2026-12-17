@@ -231,6 +231,55 @@ CREATE TABLE IF NOT EXISTS affiliate_results (
     PRIMARY KEY (link_id, day)
 );
 
+-- The mentions engine's notebook (task_agent.mentions).
+CREATE TABLE IF NOT EXISTS mention_pitches (
+    id              INTEGER PRIMARY KEY AUTOINCREMENT,
+    job_id          INTEGER NOT NULL,
+    parent_id       INTEGER REFERENCES mention_pitches (id),  -- a follow-up's first email
+    kind            TEXT NOT NULL DEFAULT 'pitch' CHECK (kind IN ('pitch', 'follow_up')),
+    source          TEXT NOT NULL CHECK (source IN ('request', 'guide')),
+    request_key     TEXT NOT NULL DEFAULT '',
+    place_name      TEXT NOT NULL,
+    place_url       TEXT NOT NULL,
+    domain          TEXT NOT NULL,
+    contact_email   TEXT NOT NULL DEFAULT '',
+    answer_url      TEXT NOT NULL DEFAULT '',  -- the service's own answer page, when it takes no email
+    market          TEXT NOT NULL CHECK (market IN ('GB', 'US')),
+    products_json   TEXT NOT NULL DEFAULT '[]',
+    subject         TEXT NOT NULL,
+    draft           TEXT NOT NULL,             -- the model's text (or Joe's); code adds links and signature
+    why             TEXT NOT NULL DEFAULT '',
+    status          TEXT NOT NULL DEFAULT 'waiting' CHECK (status IN
+                    ('waiting', 'sending', 'sent', 'skipped', 'expired', 'replied', 'declined', 'live')),
+    last_error      TEXT NOT NULL DEFAULT '',
+    message_id      TEXT NOT NULL DEFAULT '',
+    backlink_id     TEXT NOT NULL DEFAULT '',
+    reply_kind      TEXT NOT NULL DEFAULT '',
+    reply_summary   TEXT NOT NULL DEFAULT '',
+    reply_suggested TEXT NOT NULL DEFAULT '',
+    live_url        TEXT NOT NULL DEFAULT '',
+    created_at      TEXT NOT NULL,
+    decided_at      TEXT,
+    sent_at         TEXT,
+    replied_at      TEXT,
+    updated_at      TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_mention_pitches_status ON mention_pitches (status, created_at);
+CREATE INDEX IF NOT EXISTS idx_mention_pitches_message ON mention_pitches (message_id);
+
+CREATE TABLE IF NOT EXISTS mention_blocked (
+    value      TEXT PRIMARY KEY,  -- an address or a whole domain that said no
+    reason     TEXT NOT NULL DEFAULT '',
+    created_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS mention_seen (
+    key        TEXT PRIMARY KEY,  -- a request or guide already looked at (e.g. "haro:<subject>", a URL)
+    job_id     INTEGER NOT NULL,
+    done       INTEGER NOT NULL DEFAULT 0,
+    created_at TEXT NOT NULL
+);
+
 CREATE TABLE IF NOT EXISTS worker_state (
     id                INTEGER PRIMARY KEY CHECK (id = 1),
     last_seen_at      TEXT NOT NULL,
