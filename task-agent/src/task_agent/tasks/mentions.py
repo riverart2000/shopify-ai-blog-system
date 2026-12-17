@@ -218,6 +218,12 @@ def pitch_problems(draft: PitchDraft | dict, catalogue: dict[str, dict], config:
     return problems
 
 
+async def check_text(client: SocialClient, config: MentionsConfig, text: str) -> list[str]:
+    """The shop's own claim check (the one Social Autopilot captions pass). Raises SocialError if unreachable."""
+    checked = await client.post("/mentions/check-text", {"store_id": config.store_id, "text": text})
+    return [str(issue) for issue in (checked or {}).get("issues") or []]
+
+
 async def check_mention_plan(ctx: RunContext[JobDeps], plan: MentionPlan) -> MentionPlan:
     """Every pitch is checked by code. The first time, the model is told every problem and tries again; after that
     the pitches that still fail are dropped (and logged), so one bad pitch doesn't lose the good ones."""
@@ -258,10 +264,7 @@ async def check_mention_plan(ctx: RunContext[JobDeps], plan: MentionPlan) -> Men
             problems.append(f"{domain} appears twice in this plan")
         places.add(domain)
         try:
-            checked = await client.post(
-                "/mentions/check-text", {"store_id": config.store_id, "text": f"{pitch.subject}\n{pitch.body}"}
-            )
-            problems.extend(checked.get("issues") or [])
+            problems.extend(await check_text(client, config, f"{pitch.subject}\n{pitch.body}"))
         except SocialError as exc:
             problems.append(f"the wording couldn't be checked ({exc})")
         if problems:

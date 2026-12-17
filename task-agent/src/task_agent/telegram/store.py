@@ -114,6 +114,20 @@ class TelegramStore:
         with self.store._connect() as db:
             db.execute("UPDATE telegram_sent SET closed = 1 WHERE kind = ? AND ref = ?", (kind, ref))
 
+    def card_for_message(self, kind: str, chat_id: int, message_id: int) -> str | None:
+        """The ref of the open card of this kind that is this Telegram message, if any."""
+        with self.store._connect() as db:
+            row = db.execute(
+                "SELECT ref FROM telegram_sent WHERE kind = ? AND chat_id = ? AND message_id = ? AND closed = 0",
+                (kind, chat_id, message_id),
+            ).fetchone()
+        return str(row["ref"]) if row else None
+
+    def forget(self, kind: str, ref: str) -> None:
+        """Drop the record of a card, so it is sent again (e.g. after its text changed)."""
+        with self.store._connect() as db:
+            db.execute("DELETE FROM telegram_sent WHERE kind = ? AND ref = ?", (kind, ref))
+
     # ── proposed actions (run only after Joe presses Confirm) ──────────────
 
     def propose(self, chat_id: int, kind: str, params: dict[str, Any], summary: str) -> int:

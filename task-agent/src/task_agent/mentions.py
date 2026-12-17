@@ -22,6 +22,7 @@ from email.utils import formataddr, make_msgid, parseaddr, parsedate_to_datetime
 from pathlib import Path
 from typing import Any
 
+import structlog
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
 from task_agent.affiliate import RunLimits
@@ -29,6 +30,8 @@ from task_agent.db import JobStore, iso, now
 from task_agent.event_types import _body_text
 from task_agent.keychain import get_secret, has_secret, set_secret
 from task_agent.tls import tls_context
+
+log = structlog.get_logger(__name__)
 
 ROOT = Path(__file__).resolve().parents[2]
 SECRET = "mentions:mailbox"  # Keychain entry for info@'s password (IMAP and SMTP use the same one)
@@ -110,9 +113,8 @@ def compose(draft: str, products: list[dict], place_domain: str, config: Mention
     """The email as sent: the model's draft, then code's product links, signature and opt-out line."""
     links = [f"{p['title']}: {tracked(p['url'], place_domain, config.utm_medium)}" for p in products]
     signature = [config.sender.name, config.sender.title, config.sender.site]
-    return "\n\n".join(
-        [draft.strip(), "\n".join(links), "\n".join(line for line in signature if line), config.opt_out_line]
-    )
+    parts = [draft.strip(), "\n".join(links), "\n".join(line for line in signature if line), config.opt_out_line]
+    return "\n\n".join(part for part in parts if part)
 
 
 def domain_of(value: str) -> str:
@@ -367,6 +369,14 @@ class MentionStore:
             else:
                 db.execute("DELETE FROM mention_seen WHERE job_id = ? AND done = 0", (job_id,))
 
+    def replied(self) -> list[dict[str, Any]]:
+        """Pitches that got an answer (Joe gets one note per reply, tracked on the Telegram side)."""
+        with self.store._connect() as db:
+            rows = db.execute(
+                "SELECT * FROM mention_pitches WHERE replied_at IS NOT NULL AND reply_kind != '' ORDER BY replied_at"
+            ).fetchall()
+        return [_pitch(r) for r in rows]
+
     # ── the weekly line ───────────────────────────────────────────────────
 
     def week(self, at: datetime) -> dict[str, int]:
@@ -454,9 +464,15 @@ class Mailbox:
         with self._smtp() as smtp:
             smtp.login(self.sender.address, password)
             smtp.send_message(message)
-        with self._imap() as imap:  # a copy in Sent, so Joe sees the thread in the mail app
-            imap.login(self.sender.address, password)
-            imap.append(self.sender.sent_folder, r"(\Seen)", imaplib.Time2Internaldate(time.time()), message.as_bytes())
+        try:  # a copy in Sent, so Joe sees the thread in the mail app; the email has gone either way
+            with self._imap() as imap:
+                imap.login(self.sender.address, password)
+                imap.append(
+                    self.sender.sent_folder, r"(\Seen)", imaplib.Time2Internaldate(time.time()), message.as_bytes()
+                )
+        except (imaplib.IMAP4.error, OSError) as exc:
+            error = f"{type(exc).__name__}: {exc}"
+            log.warning("mentions.sent_copy_failed", folder=self.sender.sent_folder, error=error)
 
     async def recent(self, days: int) -> list[dict[str, Any]]:
         """Messages in the inbox from the last `days`, left unread."""

@@ -1033,6 +1033,7 @@ async def test_weekly_review_has_affiliate_section(store, settings, links, engin
     engine.get(f"{SE}/analytics/weekly-review").mock(
         return_value=httpx.Response(200, json={"text": "Shop review", "actions": []})
     )
+    engine.get(f"{SE}/mentions/visits").mock(return_value=httpx.Response(200, json={"rows": []}))  # quiet week
     assert await bot.notifier.weekly_review(bot.api(), 4242, force=True)
     assert sent[0] == "Shop review" and len(sent) == 2
     assert sent[1].startswith("Affiliate links this week") and "Example Panel" in sent[1] and "1 post" in sent[1]

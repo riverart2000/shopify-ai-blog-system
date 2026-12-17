@@ -255,6 +255,7 @@ async def test_weekly_review_goes_out_once_and_only_the_autopilots_action_gets_c
     monkeypatch.setattr(bot.ctx.settings, "telegram_summary_hour", 0)
     monkeypatch.setattr(bot.ctx.settings, "telegram_ads_weekday", datetime.now(bot.ctx.tz).weekday())
     review = tg.get(f"{SE}/analytics/weekly-review")
+    tg.get(f"{SE}/mentions/visits").mock(return_value=httpx.Response(200, json={"rows": []}))  # quiet week
     review.mock(return_value=httpx.Response(503, json={"detail": "Shopify is down"}))
     api = bot.api()
     with pytest.raises(SocialError):

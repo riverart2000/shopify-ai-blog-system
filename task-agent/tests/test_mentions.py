@@ -191,3 +191,25 @@ async def test_send_builds_headers(config, monkeypatch):
     folder, raw = FakeIMAP.appended[0]
     assert folder == "Sent"
     assert email.message_from_bytes(raw)["Message-ID"] == message_id
+
+
+class BrokenIMAP(FakeIMAP):
+    def append(self, folder, flags, when, raw):
+        raise mentions.imaplib.IMAP4.error("APPEND failed: no such folder")
+
+
+@pytest.mark.asyncio
+async def test_sent_copy_failure_still_counts_as_sent(config, monkeypatch):
+    """The email went out over SMTP; failing to file a copy in Sent must not make it look unsent (a resend)."""
+    monkeypatch.setattr(mentions.smtplib, "SMTP_SSL", FakeSMTP)
+    monkeypatch.setattr(mentions.imaplib, "IMAP4_SSL", BrokenIMAP)
+    FakeSMTP.sent.clear()
+    box = mentions.Mailbox(config)
+    box.save_password("secret")
+    message_id = await box.send("editor@mag.co.uk", "Sleep gadgets", "Hello")
+    assert FakeSMTP.sent and FakeSMTP.sent[0]["Message-ID"] == message_id
+
+
+def test_compose_without_products_has_no_empty_block(config):
+    text = mentions.compose("Just checking.", [], "mag.co.uk", config)
+    assert "\n\n\n" not in text and text.startswith("Just checking.\n\nJoe Bains")

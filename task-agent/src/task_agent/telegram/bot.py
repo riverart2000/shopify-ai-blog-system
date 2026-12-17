@@ -19,6 +19,7 @@ from task_agent.config import Settings
 from task_agent.db import JobStore, now
 from task_agent.promotion import target_done, target_skip
 from task_agent.social import SocialClient
+from task_agent.telegram import mentions as mentions_tg
 from task_agent.telegram.actions import BotContext, execute
 from task_agent.telegram.assistant import AssistantDeps, answer
 from task_agent.telegram.client import TelegramAPI, TelegramError
@@ -147,7 +148,24 @@ class TelegramBot:
         if not text:
             await api.send_message(chat["id"], "I can only read text messages for now.")
             return
+        replied_to = (message.get("reply_to_message") or {}).get("message_id")
+        if replied_to and (pitch := self.tg.card_for_message(mentions_tg.CARD, chat["id"], replied_to)):
+            await self.edit_pitch(api, chat["id"], int(pitch), text)  # a reply to a pitch card rewrites the pitch
+            return
         await self.handle_text(api, chat["id"], text)
+
+    async def edit_pitch(self, api: TelegramAPI, chat_id: int, pitch_id: int, text: str) -> None:
+        """Joe's text replaces the pitch (after the shop's claim check); the old card goes, a new one is sent."""
+        result = await mentions_tg.edit_pitch(self.ctx.store, self.ctx.settings, pitch_id, text)
+        await api.send_message(chat_id, result)
+        if not result.startswith("Pitch updated"):
+            return
+        card = self.tg.sent(mentions_tg.CARD, str(pitch_id))
+        if card:
+            with contextlib.suppress(TelegramError):
+                await api.finish_card(card["chat_id"], card["message_id"], "✏️ Changed — see the new card below")
+            self.tg.forget(mentions_tg.CARD, str(pitch_id))
+        await self.notifier.mention_cards(api, chat_id)
 
     # ── text: commands and questions ───────────────────────────────────────
 
@@ -226,11 +244,32 @@ class TelegramBot:
                     await finish("⏭ " + result)
             elif kind == "act":
                 await self._confirm(int(ref), choice == "y", finish)
+            elif kind == "mention":
+                await self._mention_button(api, callback, int(ref), choice, finish)
             else:
                 await api.answer_callback(callback["id"], "That button has expired.")
         except Exception as exc:
             log.warning("telegram button %s failed: %s", callback.get("data"), exc)
             await finish(f"❌ Didn't work: {str(exc)[:200]}")
+
+    async def _mention_button(
+        self, api: TelegramAPI, callback: dict[str, Any], pitch_id: int, choice: str, finish: Any
+    ) -> None:
+        """Send / Done / Skip on a pitch card. A failed send leaves the card as it is, so Joe can try again."""
+        if choice == "skip":
+            result = mentions_tg.skip_pitch(self.ctx.store, pitch_id)
+        elif choice == "done":
+            result = await mentions_tg.mark_pasted(self.ctx.store, self.ctx.settings, pitch_id)
+        elif choice == "send":
+            result = await mentions_tg.send_pitch(self.ctx.store, self.ctx.settings, pitch_id)
+        else:
+            await api.answer_callback(callback["id"], "That button has expired.")
+            return
+        if result in ("Sent", "Marked as sent", "Skipped"):
+            self.tg.close_card(mentions_tg.CARD, str(pitch_id))
+            await finish(("⏭ " if result == "Skipped" else "✅ ") + result)
+        else:
+            await api.answer_callback(callback["id"], result)
 
     async def _confirm(self, action_id: int, confirmed: bool, finish: Any) -> None:
         action = self.tg.action(action_id)

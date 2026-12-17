@@ -11,9 +11,11 @@ from typing import TYPE_CHECKING, Any
 
 from task_agent.affiliate import AffiliateError
 from task_agent.db import iso, now
+from task_agent.mentions import MentionsError
 from task_agent.promotion import KIND_LABELS, PromotionStore
 from task_agent.social import SocialError
 from task_agent.tasks import affiliate as affiliate_tasks
+from task_agent.telegram import mentions as mentions_tg
 from task_agent.telegram.client import TelegramAPI, TelegramError
 
 if TYPE_CHECKING:
@@ -76,6 +78,8 @@ class Notifier:
             self.task_updates,
             self.promotion_updates,
             self.affiliate_notices,
+            self.mention_cards,
+            self.mention_replies,
             self.social_errors,
             self.morning,
             self.weekly_review,
@@ -305,6 +309,67 @@ class Notifier:
             self.tg.set("summary_date", today)
         return True
 
+    # ── mentions engine (task_agent.mentions) ───────────────────────────────
+
+    async def mention_cards(self, api: TelegramAPI, chat: int) -> None:
+        """One card per waiting pitch (sent once); cards whose pitch was decided elsewhere or expired are closed."""
+        try:
+            book = mentions_tg.notebook(self.ctx.store)
+        except MentionsError:
+            return  # the mentions settings file is missing or wrong: nothing to show
+        for pitch in book.waiting():
+            ref = str(pitch["id"])
+            if self.tg.sent(mentions_tg.CARD, ref):
+                continue
+            message = await api.send_message(
+                chat, mentions_tg.card_text(pitch, book.config)[:4000], mentions_tg.card_buttons(pitch)
+            )
+            self.tg.mark_sent(mentions_tg.CARD, ref, chat, message["message_id"])
+        for card in self.tg.open_cards(mentions_tg.CARD):
+            try:
+                pitch = book.get(int(card["ref"]))
+            except (MentionsError, ValueError):
+                self.tg.close_card(mentions_tg.CARD, card["ref"])
+                continue
+            if pitch["status"] in ("waiting", "sending"):
+                continue
+            with contextlib.suppress(TelegramError):
+                outcome = mentions_tg.OUTCOMES.get(pitch["status"], pitch["status"])
+                await api.finish_card(card["chat_id"], card["message_id"], f"{outcome} — {pitch['place_name']}")
+            self.tg.close_card(mentions_tg.CARD, card["ref"])
+
+    async def mention_replies(self, api: TelegramAPI, chat: int) -> None:
+        """One note per reply a pitch got (summary, suggested answer); Joe answers from the info@ mailbox."""
+        try:
+            book = mentions_tg.notebook(self.ctx.store)
+        except MentionsError:
+            return
+        for pitch in book.replied():
+            ref = f"{pitch['id']}:{pitch['replied_at']}"
+            if self.tg.sent(mentions_tg.REPLY, ref):
+                continue
+            message = await api.send_message(chat, mentions_tg.reply_note(pitch)[:4000])
+            self.tg.mark_sent(mentions_tg.REPLY, ref, chat, message["message_id"])
+
+    async def mentions_week(self) -> str:
+        """The weekly review's mentions line; visits are left out when Shopify can't be read."""
+        try:
+            book = mentions_tg.notebook(self.ctx.store)
+        except MentionsError:
+            return ""
+        counts = book.week(now())
+        try:
+            data = await self.ctx.social.get(
+                "/mentions/visits",
+                store_id=book.config.store_id,
+                days=7,
+                mediums=f"{book.config.utm_medium},{book.config.deal_medium}",
+            )
+            visits = list((data or {}).get("rows") or [])
+        except SocialError:
+            visits = None
+        return mentions_tg.week_line(counts, visits)
+
     # ── weekly review ───────────────────────────────────────────────────────
 
     async def weekly_review(self, api: TelegramAPI, chat: int, *, force: bool = False) -> bool:
@@ -331,6 +396,8 @@ class Notifier:
             await api.send_message(chat, f"Confirm? {action['text']}", confirm_buttons(action_id))
         if affiliate_week := self.affiliate_week():
             await api.send_message(chat, affiliate_week)
+        if mentions_week := await self.mentions_week():
+            await api.send_message(chat, mentions_week)
         return True
 
     # ── weekly ad shortlist ─────────────────────────────────────────────────
