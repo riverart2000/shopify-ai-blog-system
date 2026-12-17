@@ -136,8 +136,9 @@ prices, the shop's claim check, backlinks to SEO Growth, visits by UTM).
   "Not interested"/"unsubscribe" blocks that address for good. Sent pitches show as `contacted` on SEO Growth.
 - **Weekly review** gets one line: pitches sent, replies, live, and visits from pitches and coupon sites.
 
-The standing coupon-site code (20%, 12 months) and its submission to RetailMeNot, CouponFollow and SimplyCodes is a
-one-off job, not code: see the design's Part 1.
+The standing coupon-site code is **BIOLUXE20** (20% off everything, until 17 Dec 2027). RetailMeNot, CouponFollow and
+SimplyCodes only take codes for stores already in their lists, and Bio Luxe Lab isn't, so it wasn't submitted: see
+the design's Part 1.
 
 ## Commands
 ```bash

@@ -80,6 +80,12 @@ sites and keeping code-hunters from leaving checkout empty-handed. That is worth
 - No UK voucher sites: they need an affiliate network, and Joe decided not to join one for now (revisit when
   sales grow).
 
+**Outcome (2026-12-17).** The code **BIOLUXE20** exists in Shopify: "Coupon sites 20% (Social Autopilot)", 20% off
+everything, live until 17 Dec 2027 (renew it then). None of the three sites took it: each submit form only accepts
+codes for a store already in its own list, and Bio Luxe Lab isn't in any of them. So nothing was submitted. The code
+is kept, ready to offer as a reader discount when a journalist or guide asks for one, and for the coupon sites if
+the shop gets listed later (they add stores they see shoppers searching for).
+
 ### Part 2: mentions engine
 
 **A daily run** (`find_mentions`, queued by the same scheduler check once a day at a set hour from the settings
