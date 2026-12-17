@@ -277,6 +277,7 @@ CREATE TABLE IF NOT EXISTS mention_seen (
     key        TEXT PRIMARY KEY,  -- a request or guide already looked at (e.g. "haro:<subject>", a URL)
     job_id     INTEGER NOT NULL,
     done       INTEGER NOT NULL DEFAULT 0,
+    data       TEXT NOT NULL DEFAULT '{}',  -- what the finish hook needs about it (a reply's pitch and sender)
     created_at TEXT NOT NULL
 );
 

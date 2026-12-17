@@ -5,6 +5,7 @@ pitches and reads replies and request digests. The daily run itself is tasks/men
 
 Design: docs/superpowers/specs/2026-12-17-mentions-and-deal-sites-design.md
 """
+
 from __future__ import annotations
 
 import asyncio
@@ -97,9 +98,7 @@ def load_config(path: Path | None = None) -> MentionsConfig:
     try:
         return MentionsConfig.model_validate(data)
     except ValidationError as exc:
-        problems = "; ".join(
-            f"{'.'.join(str(p) for p in error['loc'])}: {error['msg']}" for error in exc.errors()
-        )
+        problems = "; ".join(f"{'.'.join(str(p) for p in error['loc'])}: {error['msg']}" for error in exc.errors())
         raise MentionsError(f"The mentions settings file {path} needs fixing: {problems}") from exc
 
 
@@ -111,8 +110,9 @@ def compose(draft: str, products: list[dict], place_domain: str, config: Mention
     """The email as sent: the model's draft, then code's product links, signature and opt-out line."""
     links = [f"{p['title']}: {tracked(p['url'], place_domain, config.utm_medium)}" for p in products]
     signature = [config.sender.name, config.sender.title, config.sender.site]
-    return "\n\n".join([draft.strip(), "\n".join(links), "\n".join(line for line in signature if line),
-                        config.opt_out_line])
+    return "\n\n".join(
+        [draft.strip(), "\n".join(links), "\n".join(line for line in signature if line), config.opt_out_line]
+    )
 
 
 def domain_of(value: str) -> str:
@@ -137,11 +137,25 @@ class MentionStore:
                 """INSERT INTO mention_pitches (job_id, parent_id, kind, source, request_key, place_name, place_url,
                    domain, contact_email, answer_url, market, products_json, subject, draft, why, status, created_at,
                    updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'waiting', ?, ?)""",
-                (job_id, pitch.get("parent_id"), pitch.get("kind", "pitch"), pitch["source"],
-                 pitch.get("request_key", ""), pitch["place_name"], pitch["place_url"], domain_of(pitch["domain"]),
-                 pitch.get("contact_email", ""), pitch.get("answer_url", ""), pitch["market"],
-                 json.dumps(pitch["products"]), pitch["subject"], pitch["draft"], pitch.get("why", ""),
-                 stamp, stamp),
+                (
+                    job_id,
+                    pitch.get("parent_id"),
+                    pitch.get("kind", "pitch"),
+                    pitch["source"],
+                    pitch.get("request_key", ""),
+                    pitch["place_name"],
+                    pitch["place_url"],
+                    domain_of(pitch["domain"]),
+                    pitch.get("contact_email", ""),
+                    pitch.get("answer_url", ""),
+                    pitch["market"],
+                    json.dumps(pitch["products"]),
+                    pitch["subject"],
+                    pitch["draft"],
+                    pitch.get("why", ""),
+                    stamp,
+                    stamp,
+                ),
             )
             return int(cur.lastrowid or 0)
 
@@ -168,8 +182,15 @@ class MentionStore:
 
     def mark_sent(self, pitch_id: int, message_id: str, backlink_id: str = "") -> None:
         stamp = iso(now())
-        self._update(pitch_id, status="sent", message_id=message_id, backlink_id=backlink_id, sent_at=stamp,
-                     decided_at=stamp, last_error="")
+        self._update(
+            pitch_id,
+            status="sent",
+            message_id=message_id,
+            backlink_id=backlink_id,
+            sent_at=stamp,
+            decided_at=stamp,
+            last_error="",
+        )
 
     def release(self, pitch_id: int, error: str) -> None:
         with self.store._connect() as db:
@@ -190,11 +211,17 @@ class MentionStore:
     def expire_old(self, at: datetime) -> list[int]:
         cutoff = iso(at - timedelta(days=self.config.card_days))
         with self.store._connect() as db:
-            ids = [r[0] for r in db.execute(
-                "SELECT id FROM mention_pitches WHERE status = 'waiting' AND created_at < ? ORDER BY id", (cutoff,),
-            ).fetchall()]
-            db.executemany("UPDATE mention_pitches SET status = 'expired', updated_at = ? WHERE id = ?",
-                           [(iso(at), i) for i in ids])
+            ids = [
+                r[0]
+                for r in db.execute(
+                    "SELECT id FROM mention_pitches WHERE status = 'waiting' AND created_at < ? ORDER BY id",
+                    (cutoff,),
+                ).fetchall()
+            ]
+            db.executemany(
+                "UPDATE mention_pitches SET status = 'expired', updated_at = ? WHERE id = ?",
+                [(iso(at), i) for i in ids],
+            )
         return ids
 
     def due_follow_ups(self, at: datetime) -> list[dict[str, Any]]:
@@ -208,12 +235,31 @@ class MentionStore:
             ).fetchall()
         return [_pitch(r) for r in rows if not self.is_blocked(r["contact_email"] or r["domain"])]
 
+    def guides_to_check(self, at: datetime) -> list[dict[str, Any]]:
+        """Guide pitches sent within place_gap_days that aren't live yet (is the shop on the page now?)."""
+        cutoff = iso(at - timedelta(days=self.config.place_gap_days))
+        with self.store._connect() as db:
+            rows = db.execute(
+                "SELECT * FROM mention_pitches WHERE source = 'guide' AND kind = 'pitch' AND status IN ('sent', "
+                "'replied') AND sent_at >= ? ORDER BY id",
+                (cutoff,),
+            ).fetchall()
+        return [_pitch(r) for r in rows]
+
     def add_follow_up(self, parent: dict[str, Any]) -> int:
         subject = parent["subject"] if parent["subject"].lower().startswith("re:") else f"Re: {parent['subject']}"
-        return self.add_pitch(parent["job_id"], {
-            **parent, "kind": "follow_up", "parent_id": parent["id"], "subject": subject,
-            "draft": self.config.follow_up_text, "products": [], "why": "No answer to the first email.",
-        })
+        return self.add_pitch(
+            parent["job_id"],
+            {
+                **parent,
+                "kind": "follow_up",
+                "parent_id": parent["id"],
+                "subject": subject,
+                "draft": self.config.follow_up_text,
+                "products": [],
+                "why": "No answer to the first email.",
+            },
+        )
 
     def by_message_id(self, ids: Iterable[str]) -> dict[str, dict[str, Any]]:
         wanted = [i.strip() for i in ids if i and i.strip()]
@@ -221,14 +267,23 @@ class MentionStore:
             return {}
         with self.store._connect() as db:
             rows = db.execute(
-                f"SELECT * FROM mention_pitches WHERE message_id IN ({','.join('?' * len(wanted))})", wanted,
+                f"SELECT * FROM mention_pitches WHERE message_id IN ({','.join('?' * len(wanted))})",
+                wanted,
             ).fetchall()
         return {r["message_id"]: _pitch(r) for r in rows}
 
     def record_reply(self, pitch_id: int, kind: str, summary: str, suggested: str, live_url: str) -> None:
-        status = {"no": "declined", "live": "live"}.get(kind, "replied")
-        self._update(pitch_id, status=status, reply_kind=kind, reply_summary=summary[:1000],
-                     reply_suggested=suggested[:2000], live_url=live_url, replied_at=iso(now()))
+        """`kind` is the reply note's (interested, question, declined, published, sample_request, ...)."""
+        status = {"declined": "declined", "published": "live"}.get(kind, "replied")
+        self._update(
+            pitch_id,
+            status=status,
+            reply_kind=kind,
+            reply_summary=summary[:1000],
+            reply_suggested=suggested[:2000],
+            live_url=live_url,
+            replied_at=iso(now()),
+        )
 
     def _update(self, pitch_id: int, **values: Any) -> None:
         values["updated_at"] = iso(now())
@@ -240,16 +295,19 @@ class MentionStore:
 
     def block(self, value: str, reason: str) -> None:
         with self.store._connect() as db:
-            db.execute("INSERT OR IGNORE INTO mention_blocked (value, reason, created_at) VALUES (?, ?, ?)",
-                       (value.strip().lower(), reason[:300], iso(now())))
+            db.execute(
+                "INSERT OR IGNORE INTO mention_blocked (value, reason, created_at) VALUES (?, ?, ?)",
+                (value.strip().lower(), reason[:300], iso(now())),
+            )
 
     def is_blocked(self, email_or_domain: str) -> bool:
         value = email_or_domain.strip().lower()
         if not value:
             return False
         with self.store._connect() as db:
-            row = db.execute("SELECT 1 FROM mention_blocked WHERE value IN (?, ?)",
-                             (value, domain_of(value))).fetchone()
+            row = db.execute(
+                "SELECT 1 FROM mention_blocked WHERE value IN (?, ?)", (value, domain_of(value))
+            ).fetchone()
         return row is not None
 
     # ── pacing ────────────────────────────────────────────────────────────
@@ -277,18 +335,29 @@ class MentionStore:
 
     # ── requests already looked at ────────────────────────────────────────
 
-    def offer(self, job_id: int, keys: list[str]) -> list[str]:
-        """The keys this job may work on: new ones (now held by it) and ones it already holds."""
+    def offer(self, job_id: int, keys: list[str], data: dict[str, dict] | None = None) -> list[str]:
+        """The keys this job may work on: new ones (now held by it, with their `data`) and ones it already holds."""
         stamp = iso(now())
         free: list[str] = []
         with self.store._connect() as db:
             for key in dict.fromkeys(keys):
-                db.execute("INSERT OR IGNORE INTO mention_seen (key, job_id, done, created_at) VALUES (?, ?, 0, ?)",
-                           (key, job_id, stamp))
+                db.execute(
+                    "INSERT OR IGNORE INTO mention_seen (key, job_id, done, data, created_at) VALUES (?, ?, 0, ?, ?)",
+                    (key, job_id, json.dumps((data or {}).get(key) or {}), stamp),
+                )
                 row = db.execute("SELECT job_id, done FROM mention_seen WHERE key = ?", (key,)).fetchone()
                 if row["job_id"] == job_id and not row["done"]:
                     free.append(key)
         return free
+
+    def offered(self, job_id: int, prefix: str) -> dict[str, dict]:
+        """What this job was offered whose key starts with `prefix`, with the data saved for each."""
+        with self.store._connect() as db:
+            rows = db.execute(
+                "SELECT key, data FROM mention_seen WHERE job_id = ? AND key LIKE ? AND done = 0",
+                (job_id, prefix.replace("%", "") + "%"),
+            ).fetchall()
+        return {r["key"]: json.loads(r["data"] or "{}") for r in rows}
 
     def settle(self, job_id: int, done: bool) -> None:
         """A finished run keeps its keys; a failed one lets the next run look at them again."""
@@ -303,11 +372,13 @@ class MentionStore:
     def week(self, at: datetime) -> dict[str, int]:
         cutoff = iso(at - timedelta(days=7))
         with self.store._connect() as db:
-            sent = db.execute("SELECT COUNT(*) FROM mention_pitches WHERE kind = 'pitch' AND sent_at >= ?",
-                              (cutoff,)).fetchone()[0]
+            sent = db.execute(
+                "SELECT COUNT(*) FROM mention_pitches WHERE kind = 'pitch' AND sent_at >= ?", (cutoff,)
+            ).fetchone()[0]
             replies = db.execute("SELECT COUNT(*) FROM mention_pitches WHERE replied_at >= ?", (cutoff,)).fetchone()[0]
-            live = db.execute("SELECT COUNT(*) FROM mention_pitches WHERE status = 'live' AND replied_at >= ?",
-                              (cutoff,)).fetchone()[0]
+            live = db.execute(
+                "SELECT COUNT(*) FROM mention_pitches WHERE status = 'live' AND replied_at >= ?", (cutoff,)
+            ).fetchone()[0]
         return {"sent": int(sent), "replies": int(replies), "live": int(live)}
 
 
@@ -385,8 +456,7 @@ class Mailbox:
             smtp.send_message(message)
         with self._imap() as imap:  # a copy in Sent, so Joe sees the thread in the mail app
             imap.login(self.sender.address, password)
-            imap.append(self.sender.sent_folder, r"(\Seen)", imaplib.Time2Internaldate(time.time()),
-                        message.as_bytes())
+            imap.append(self.sender.sent_folder, r"(\Seen)", imaplib.Time2Internaldate(time.time()), message.as_bytes())
 
     async def recent(self, days: int) -> list[dict[str, Any]]:
         """Messages in the inbox from the last `days`, left unread."""
@@ -416,14 +486,16 @@ class Mailbox:
                 if received < since:
                     continue
                 from_addr = parseaddr(str(message.get("From", "")))[1].lower()
-                found.append({
-                    "message_id": str(message.get("Message-ID", "")).strip(),
-                    "in_reply_to": str(message.get("In-Reply-To", "")).strip(),
-                    "references": str(message.get("References", "")).split(),
-                    "from_addr": from_addr,
-                    "from_domain": domain_of(from_addr),
-                    "subject": str(message.get("Subject", ""))[:300],
-                    "date": received.astimezone(UTC),
-                    "text": _body_text(message)[:20_000],
-                })
+                found.append(
+                    {
+                        "message_id": str(message.get("Message-ID", "")).strip(),
+                        "in_reply_to": str(message.get("In-Reply-To", "")).strip(),
+                        "references": str(message.get("References", "")).split(),
+                        "from_addr": from_addr,
+                        "from_domain": domain_of(from_addr),
+                        "subject": str(message.get("Subject", ""))[:300],
+                        "date": received.astimezone(UTC),
+                        "text": _body_text(message)[:20_000],
+                    }
+                )
         return found

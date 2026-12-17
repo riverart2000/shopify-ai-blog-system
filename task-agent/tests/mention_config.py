@@ -1,4 +1,5 @@
 """A full mentions settings dict for tests (config/mentions.json's shape, test values)."""
+
 from __future__ import annotations
 
 import copy
@@ -20,9 +21,15 @@ CONFIG = {
     "utm_medium": "pitch",
     "deal_medium": "deal",
     "sender": {
-        "name": "Joe Bains", "title": "Founder, Bio Luxe Lab", "site": "bioluxelab.com",
-        "address": "info@bioluxelab.com", "imap_host": "mail.test", "imap_port": 993, "smtp_host": "mail.test",
-        "smtp_port": 465, "sent_folder": "Sent",
+        "name": "Joe Bains",
+        "title": "Founder, Bio Luxe Lab",
+        "site": "bioluxelab.com",
+        "address": "info@bioluxelab.com",
+        "imap_host": "mail.test",
+        "imap_port": 993,
+        "smtp_host": "mail.test",
+        "smtp_port": 465,
+        "sent_folder": "Sent",
     },
     "opt_out_line": "If you'd rather not hear from me again, just say so and I won't write again.",
     "follow_up_text": "Just checking this reached you. No worries if it isn't a fit.",

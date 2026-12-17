@@ -1,4 +1,5 @@
 """Mentions engine: settings, pitch text, the notebook and the info@ mailbox."""
+
 from __future__ import annotations
 
 import email
@@ -24,17 +25,27 @@ def notebook(store, config):
 
 def _pitch(**changes) -> dict:
     return {
-        "source": "request", "request_key": "haro:1", "place_name": "Mag", "place_url": "https://mag.co.uk/x",
-        "domain": "mag.co.uk", "contact_email": "editor@mag.co.uk", "answer_url": "", "market": "GB",
+        "source": "request",
+        "request_key": "haro:1",
+        "place_name": "Mag",
+        "place_url": "https://mag.co.uk/x",
+        "domain": "mag.co.uk",
+        "contact_email": "editor@mag.co.uk",
+        "answer_url": "",
+        "market": "GB",
         "products": [{"product_id": "1", "title": "Lamp", "url": "https://bioluxelab.com/products/lamp"}],
-        "subject": "Re: sleep gadgets", "draft": "Hello", "why": "fits", **changes,
+        "subject": "Re: sleep gadgets",
+        "draft": "Hello",
+        "why": "fits",
+        **changes,
     }
 
 
 def _age(store, pitch_id: int, column: str, days: float) -> None:
     with store._connect() as db:
-        db.execute(f"UPDATE mention_pitches SET {column} = ? WHERE id = ?",
-                   (iso(now() - timedelta(days=days)), pitch_id))
+        db.execute(
+            f"UPDATE mention_pitches SET {column} = ? WHERE id = ?", (iso(now() - timedelta(days=days)), pitch_id)
+        )
 
 
 def test_config_requires_every_key(tmp_path):
@@ -47,8 +58,10 @@ def test_config_requires_every_key(tmp_path):
 
 
 def test_compose_adds_links_signature_and_opt_out(config):
-    products = [{"title": "Lamp", "url": "https://bioluxelab.com/products/lamp"},
-                {"title": "Mat", "url": "https://bioluxelab.com/products/mat?variant=2"}]
+    products = [
+        {"title": "Lamp", "url": "https://bioluxelab.com/products/lamp"},
+        {"title": "Mat", "url": "https://bioluxelab.com/products/mat?variant=2"},
+    ]
 
     text = compose("Hi Sam,\n\nA short note.", products, "example.com", config)
 
@@ -57,7 +70,7 @@ def test_compose_adds_links_signature_and_opt_out(config):
     assert text.endswith(config.opt_out_line)
     lines = text.splitlines()
     i = lines.index("Joe Bains")
-    assert lines[i + 1:i + 3] == ["Founder, Bio Luxe Lab", "bioluxelab.com"]
+    assert lines[i + 1 : i + 3] == ["Founder, Bio Luxe Lab", "bioluxelab.com"]
     assert text.startswith("Hi Sam,")
 
 

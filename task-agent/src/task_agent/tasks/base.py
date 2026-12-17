@@ -36,6 +36,7 @@ class JobDeps:
     payload: Any = None  # the job's validated payload, for tools that need it (e.g. the event image)
     failed_actions: list[str] = field(default_factory=list)  # page actions failing in a row (to catch a stuck job)
     event_images: list[str] = field(default_factory=list)  # pictures on the event's own pages, found by code
+    context: dict[str, Any] = field(default_factory=dict)  # data a task's prepare step hands to its checks
 
     @property
     def owner(self) -> str:
