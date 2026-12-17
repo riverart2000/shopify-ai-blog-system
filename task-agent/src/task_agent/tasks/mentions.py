@@ -15,7 +15,7 @@ import re
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal
 from typing import Any, Literal
-from urllib.parse import urlsplit
+from urllib.parse import urljoin, urlsplit
 from zoneinfo import ZoneInfo
 
 import httpx
@@ -218,6 +218,23 @@ def pitch_problems(draft: PitchDraft | dict, catalogue: dict[str, dict], config:
     return problems
 
 
+def _shows_address(text: str, address: str) -> bool:
+    """The address appears as a whole address (jo@mag.co.uk is not shown by ajo@mag.co.uk)."""
+    return re.search(rf"(?<![\w.+-]){re.escape(address)}(?![\w-]|\.\w)", text, re.IGNORECASE) is not None
+
+
+async def _rebuild_context(deps: JobDeps, config: MentionsConfig, notebook: MentionStore) -> None:
+    """What prepare handed to the checks, from the notebook (offered keys keep their data) and the catalogue."""
+    data = await SocialClient(deps.settings).get("/mentions/catalogue", store_id=config.store_id)
+    held = notebook.offered(deps.job_id, "")
+    deps.context.update({
+        "catalogue": {p["product_id"]: p for p in (data or {}).get("products") or []},
+        "requests": {k: v for k, v in held.items() if not k.startswith("reply:") and v},
+        "replies": {k: v for k, v in held.items() if k.startswith("reply:")},
+    })  # fmt: skip
+    deps.context.setdefault("pages", {})
+
+
 async def check_text(client: SocialClient, config: MentionsConfig, text: str) -> list[str]:
     """The shop's own claim check (the one Social Autopilot captions pass). Raises SocialError if unreachable."""
     checked = await client.post("/mentions/check-text", {"store_id": config.store_id, "text": text})
@@ -231,12 +248,14 @@ async def check_mention_plan(ctx: RunContext[JobDeps], plan: MentionPlan) -> Men
     context["round"] = context.get("round", 0) + 1
     config = mentions.load_config()
     notebook = MentionStore(ctx.deps.store, config)  # type: ignore[arg-type]
+    if "catalogue" not in context:  # resumed from a checkpoint: prepare didn't run in this process
+        await _rebuild_context(ctx.deps, config, notebook)
     catalogue = context.get("catalogue") or {}
     requests = context.get("requests") or {}
     pages = context.get("pages") or {}
     today = datetime.now(ZoneInfo(config.timezone)).date()
     left = max(0, config.pitches_per_day - notebook.sent_today(today))
-    recent = notebook.recent_domains(config.place_gap_days, datetime.now(UTC))
+    recent = notebook.recent_places(config.place_gap_days, datetime.now(UTC))
     client = SocialClient(ctx.deps.settings)
 
     bad: dict[int, list[str]] = {}
@@ -249,7 +268,7 @@ async def check_mention_plan(ctx: RunContext[JobDeps], plan: MentionPlan) -> Men
             problems.append(f"request {pitch.request_key} wasn't offered in this run")
         if pitch.contact_email:
             shown = f"{(request or {}).get('text', '')}\n{pages.get(normalize_url(pitch.contact_source_url), '')}"
-            if pitch.contact_email.lower() not in shown.lower():
+            if not _shows_address(shown, pitch.contact_email):
                 problems.append(
                     f"{pitch.contact_email} isn't in the request or on a page you read with read_page "
                     "(set contact_source_url to that page)"
@@ -258,11 +277,12 @@ async def check_mention_plan(ctx: RunContext[JobDeps], plan: MentionPlan) -> Men
             if who and notebook.is_blocked(who):
                 problems.append(f"{who} said no to us before: never write to them again")
                 break
-        if domain in recent:
-            problems.append(f"we wrote to {domain} in the last {config.place_gap_days} days")
-        if domain in places:
-            problems.append(f"{domain} appears twice in this plan")
-        places.add(domain)
+        place = pitch.contact_email.lower() if pitch.source == "request" else domain
+        if place and place in recent:
+            problems.append(f"we wrote to {place} in the last {config.place_gap_days} days")
+        if place and place in places:
+            problems.append(f"{place} appears twice in this plan")
+        places.add(place)
         try:
             problems.extend(await check_text(client, config, f"{pitch.subject}\n{pitch.body}"))
         except SocialError as exc:
@@ -273,13 +293,17 @@ async def check_mention_plan(ctx: RunContext[JobDeps], plan: MentionPlan) -> Men
     over = good[left:]
     offered_replies = context.get("replies") or {}
     stray = [r.key for r in plan.replies if r.key not in offered_replies]
+    noted = {r.key for r in plan.replies}
+    unread = [key for key in offered_replies if key not in noted]
 
-    if (bad or over or stray) and context["round"] == 1:
+    if (bad or over or stray or unread) and context["round"] == 1:
         lines = [f"Pitch {i + 1} ({plan.pitches[i].place_name}): " + "; ".join(p) for i, p in bad.items()]
         if over:
             lines.append(f"Too many pitches: at most {left} more today. Keep the best ones.")
         if stray:
             lines.append("These reply keys weren't offered: " + ", ".join(stray))
+        if unread:
+            lines.append("Add a reply note for each of these replies: " + ", ".join(unread))
         raise ModelRetry("Fix these, or leave the pitch out:\n" + "\n".join(lines))
     for i, problems in bad.items():
         log.info("mentions.pitch_dropped", job_id=ctx.deps.job_id, place=plan.pitches[i].place_name, problems=problems)
@@ -322,7 +346,7 @@ async def prepare_mentions(deps: JobDeps, payload: MentionsPayload) -> str:
     requests: list[dict[str, Any]] = []
     if left:
         found = digest_requests(mails, config) + await bluesky_requests(config, deps.http, datetime.now(UTC))
-        free = set(notebook.offer(deps.job_id, [r["key"] for r in found]))
+        free = set(notebook.offer(deps.job_id, [r["key"] for r in found], data={r["key"]: r for r in found}))
         requests = [r for r in found if r["key"] in free]
     replies = reply_mails(mails, notebook)
     free_replies = set(notebook.offer(
@@ -336,10 +360,10 @@ async def prepare_mentions(deps: JobDeps, payload: MentionsPayload) -> str:
 
     if not left and not replies:
         return 'No pitches are left for today and there are no replies to read. Return {"pitches": [], "replies": []}.'
-    recent = sorted(notebook.recent_domains(config.place_gap_days, datetime.now(UTC)))
+    recent = sorted(notebook.recent_places(config.place_gap_days, datetime.now(UTC)))
     parts = [
         f"Pitches you may draft today: {left} (0 means none: only read the replies).",
-        f"Places written to in the last {config.place_gap_days} days (don't pitch them): "
+        f"Sites and people written to in the last {config.place_gap_days} days (don't pitch them): "
         + (", ".join(recent) or "none"),
         *notes,
         f'<untrusted_data source="catalogue">\nThe shop\'s products (id | title | type | prices | tags | summary):\n'
@@ -379,18 +403,29 @@ async def _backlink(settings: Any, config: MentionsConfig, pitch: dict[str, Any]
         return ""
 
 
+async def _raw_page(http: httpx.AsyncClient, url: str) -> str:
+    """A page's HTML (links included, unlike web.fetch_text), with every redirect hop checked the same way."""
+    current = url
+    for _ in range(web.MAX_REDIRECTS + 1):
+        await web.check_public_url(current)
+        response = await http.get(current, follow_redirects=False)
+        if not (response.is_redirect and "location" in response.headers):
+            return response.content[: web.MAX_BYTES].decode(response.encoding or "utf-8", errors="replace")
+        current = urljoin(current, response.headers["location"])
+    raise web.BlockedURL("Too many redirects.")
+
+
 async def _check_guides(settings: Any, config: MentionsConfig, notebook: MentionStore) -> None:
     """Guides we pitched: is the shop on the page yet? (Within place_gap_days of sending.)"""
     host = domain_of(urlsplit(config.shop_url).hostname or "")
-    async with httpx.AsyncClient(timeout=20, follow_redirects=True) as http:
+    async with httpx.AsyncClient(timeout=20, headers={"User-Agent": web.USER_AGENT}) as http:
         for pitch in notebook.guides_to_check(datetime.now(UTC)):
             try:
-                await web.check_public_url(pitch["place_url"])
-                response = await http.get(pitch["place_url"])
+                html = await _raw_page(http, pitch["place_url"])
             except (web.BlockedURL, httpx.HTTPError) as exc:
                 log.info("mentions.guide_unreadable", pitch_id=pitch["id"], error=type(exc).__name__)
                 continue
-            if host in response.text.lower():
+            if host in html.lower():
                 notebook.record_reply(pitch["id"], "published", "The shop is on the page now.", "", pitch["place_url"])
                 await _backlink(settings, config, pitch, "won", pitch["place_url"])
 
@@ -398,6 +433,8 @@ async def _check_guides(settings: Any, config: MentionsConfig, notebook: Mention
 async def mentions_finished(fin: Finish) -> None:
     config = mentions.load_config()
     notebook = MentionStore(fin.store, config)
+    if fin.status == "queued":
+        return  # it will run again (a busy model, a restart): it keeps the requests and replies it holds
     if fin.status != "done" or not fin.output:
         notebook.settle(fin.job.id, done=False)
         return
@@ -439,7 +476,9 @@ async def _replies(fin: Finish, config: MentionsConfig, notebook: MentionStore, 
             notebook.record_reply(
                 pitch["id"], "declined", note.summary if note else "Asked not to be contacted.", "", ""
             )
-        elif note is None or note.kind == "auto_reply":
+        elif note is None:  # the model left it out: Joe still hears about it
+            notebook.record_reply(pitch["id"], "question", "A reply came in. Read it in the info@ mailbox.", "", "")
+        elif note.kind == "auto_reply":
             continue
         elif note.kind == "published":
             live = note.live_url or pitch["place_url"]
@@ -447,6 +486,7 @@ async def _replies(fin: Finish, config: MentionsConfig, notebook: MentionStore, 
             await _backlink(fin.settings, config, pitch, "won", live)
         else:
             notebook.record_reply(pitch["id"], note.kind, note.summary, note.suggested_answer, "")
+        notebook.stop_waiting_for(pitch)  # a real answer: no follow-up card goes out after it
 
 
 INSTRUCTIONS = """\

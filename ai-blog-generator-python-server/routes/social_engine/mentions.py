@@ -2,6 +2,7 @@
 shop's own claim check (the one promo text passes), backlink records for SEO Growth, and visits by UTM medium."""
 from __future__ import annotations
 
+import logging
 from typing import Any
 
 from fastapi import APIRouter, Depends, HTTPException
@@ -19,9 +20,12 @@ from services.social_engine.settings import load_settings
 
 from .common import require_api_key, resolve_store_id
 
+logger = logging.getLogger("ai_blog_server.social_engine.mentions")
+
 router = APIRouter(prefix="/api/social-engine/mentions", dependencies=[Depends(require_api_key)])
 
 SUMMARY_CHARS = 400
+US_PRICE_BATCH = 50  # products per Shopify price query: the whole catalogue in one query is over its cost limit
 
 
 @router.get("/catalogue")
@@ -31,7 +35,14 @@ async def catalogue(store_id: str = "") -> dict[str, Any]:
     rows = [r for r in await product_store.list_products(sid, available_only=True, limit=1000)
             if str(r["product_id"]) not in excluded]
     us_rows = [r for r in rows if "US" in (r.get("markets") or [])]
-    usd = await markets.us_prices(await load_store_context(sid), us_rows) if us_rows else {}
+    usd: dict[str, dict] = {}
+    sctx = await load_store_context(sid) if us_rows else None
+    for start in range(0, len(us_rows), US_PRICE_BATCH):
+        batch = us_rows[start:start + US_PRICE_BATCH]
+        try:
+            usd.update(await markets.us_prices(sctx, batch))
+        except Exception:  # those products are pitched in pounds only; the agent never guesses a dollar price
+            logger.warning("mentions.us_prices_failed", exc_info=True, extra={"products": len(batch)})
     products = []
     for r in rows:
         pid = str(r["product_id"])

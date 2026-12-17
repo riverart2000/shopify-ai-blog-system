@@ -265,9 +265,9 @@ class TelegramBot:
         else:
             await api.answer_callback(callback["id"], "That button has expired.")
             return
-        if result in ("Sent", "Marked as sent", "Skipped"):
+        if result.startswith(("Sent", "Marked as sent", "Skipped")):
             self.tg.close_card(mentions_tg.CARD, str(pitch_id))
-            await finish(("⏭ " if result == "Skipped" else "✅ ") + result)
+            await finish(("⏭ " if result.startswith("Skipped") else "✅ ") + result)
         else:
             await api.answer_callback(callback["id"], result)
 

@@ -69,8 +69,12 @@ async def mark_pasted(store: JobStore, settings: Any, pitch_id: int) -> str:
     pitch = book.get(pitch_id)
     if pitch["contact_email"]:
         return "This one goes by email: tap Send"
-    if book.claim_for_send(pitch_id) is None:
+    pitch = book.claim_for_send(pitch_id)
+    if pitch is None:
         return "Already handled"
+    if reason := book.why_not_send(pitch):
+        book.decide(pitch_id, "skipped")
+        return f"Skipped — {reason}"
     book.mark_sent(pitch_id, "")
     await _save_backlink(settings, book, book.get(pitch_id))
     return "Marked as sent"
@@ -84,6 +88,9 @@ async def send_pitch(store: JobStore, settings: Any, pitch_id: int) -> str:
     pitch = book.claim_for_send(pitch_id)
     if pitch is None:
         return "Already handled"
+    if reason := book.why_not_send(pitch):  # since the card was made, they said no or the thread got an answer
+        book.decide(pitch_id, "skipped")
+        return f"Skipped — {reason}"
     subject, reply_to = pitch["subject"], ""
     if pitch["parent_id"]:
         parent = book.get(pitch["parent_id"])

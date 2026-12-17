@@ -213,3 +213,49 @@ async def test_sent_copy_failure_still_counts_as_sent(config, monkeypatch):
 def test_compose_without_products_has_no_empty_block(config):
     text = mentions.compose("Just checking.", [], "mag.co.uk", config)
     assert "\n\n\n" not in text and text.startswith("Just checking.\n\nJoe Bains")
+
+
+def test_pasted_answers_get_no_follow_up(store, notebook):
+    pasted = notebook.add_pitch(1, _pitch(contact_email="", answer_url="https://sourcebottle.com/answer/1"))
+    notebook.claim_for_send(pasted)
+    notebook.mark_sent(pasted, "")
+    _age(store, pasted, "sent_at", 8)
+    assert notebook.due_follow_ups(now()) == []
+
+
+def test_expiry_never_touches_a_pitch_being_sent(store, notebook):
+    pitch_id = notebook.add_pitch(1, _pitch())
+    _age(store, pitch_id, "created_at", 10)
+    notebook.claim_for_send(pitch_id)
+    notebook.expire_old(now())
+    assert notebook.get(pitch_id)["status"] == "sending"
+
+
+class DigestIMAP(FakeIMAP):
+    """One HARO digest, long, in both a plain and an HTML part."""
+
+    def select(self, mailbox="INBOX", readonly=False):
+        return "OK", [b"1"]
+
+    def search(self, charset, *criteria):
+        return "OK", [b"1"]
+
+    def fetch(self, num, parts):
+        msg = email.message.EmailMessage()
+        msg["From"] = "HARO <requests@helpareporter.com>"
+        msg["Subject"] = "HARO digest"
+        msg["Message-ID"] = "<d1@helpareporter.com>"
+        msg["Date"] = "Thu, 17 Dec 2026 09:00:00 +0000"
+        plain = "\n\n".join(f"{n}) Request {n}: " + "y" * 900 for n in range(1, 41))
+        msg.set_content(plain)
+        msg.add_alternative("<html><body>" + plain.replace("\n", "<br>") + "</body></html>", subtype="html")
+        return "OK", [(b"1 (RFC822)", msg.as_bytes())]
+
+
+@pytest.mark.asyncio
+async def test_long_digest_read_whole_and_once(config, monkeypatch):
+    monkeypatch.setattr(mentions.imaplib, "IMAP4_SSL", DigestIMAP)
+    box = mentions.Mailbox(config)
+    box.save_password("secret")
+    [mail] = await box.recent(3)
+    assert "40) Request 40" in mail["text"] and mail["text"].count("1) Request 1:") == 1

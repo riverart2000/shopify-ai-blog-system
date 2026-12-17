@@ -33,6 +33,8 @@ from task_agent.tls import tls_context
 
 log = structlog.get_logger(__name__)
 
+MAIL_MAX_CHARS = 400_000  # a safety cap on one email's text, far above any digest; not a setting
+
 ROOT = Path(__file__).resolve().parents[2]
 SECRET = "mentions:mailbox"  # Keychain entry for info@'s password (IMAP and SMTP use the same one)
 STATUSES = ("waiting", "sending", "sent", "skipped", "expired", "replied", "declined", "live")
@@ -222,7 +224,7 @@ class MentionStore:
                 ).fetchall()
             ]
             db.executemany(
-                "UPDATE mention_pitches SET status = 'expired', updated_at = ? WHERE id = ?",
+                "UPDATE mention_pitches SET status = 'expired', updated_at = ? WHERE id = ? AND status = 'waiting'",
                 [(iso(at), i) for i in ids],
             )
         return ids
@@ -233,6 +235,7 @@ class MentionStore:
         with self.store._connect() as db:
             rows = db.execute(
                 """SELECT * FROM mention_pitches p WHERE kind = 'pitch' AND status = 'sent' AND sent_at < ?
+                   AND contact_email != ''
                    AND NOT EXISTS (SELECT 1 FROM mention_pitches f WHERE f.parent_id = p.id) ORDER BY id""",
                 (cutoff,),
             ).fetchall()
@@ -315,16 +318,40 @@ class MentionStore:
 
     # ── pacing ────────────────────────────────────────────────────────────
 
-    def recent_domains(self, days: int, at: datetime) -> set[str]:
-        """Places written to in the last `days` (any pitch that went out, or is waiting on Joe)."""
+    def recent_places(self, days: int, at: datetime) -> set[str]:
+        """Who was written to in the last `days` (sent, or waiting on Joe): for a guide its site, for a request the
+        writer's address (many requests share one service's site, e.g. bsky.app or helpareporter.com)."""
         cutoff = iso(at - timedelta(days=days))
         with self.store._connect() as db:
             rows = db.execute(
-                "SELECT DISTINCT domain FROM mention_pitches "
-                "WHERE created_at >= ? AND status NOT IN ('skipped', 'expired')",
+                "SELECT DISTINCT CASE WHEN source = 'request' THEN lower(contact_email) ELSE domain END FROM "
+                "mention_pitches WHERE kind = 'pitch' AND created_at >= ? AND status NOT IN ('skipped', 'expired')",
                 (cutoff,),
             ).fetchall()
-        return {r[0] for r in rows}
+        return {r[0] for r in rows if r[0]}
+
+    def stop_waiting_for(self, pitch: dict[str, Any]) -> None:
+        """The first email got an answer (or a no): its follow-up card, and any card to a blocked address, must
+        never go out."""
+        with self.store._connect() as db:
+            rows = db.execute(
+                "SELECT id, contact_email, domain FROM mention_pitches WHERE status = 'waiting' AND "
+                "(parent_id = ? OR lower(contact_email) = lower(?))",
+                (pitch["id"], pitch["contact_email"] or "\x00"),
+            ).fetchall()
+        for row in rows:
+            if row["id"] != pitch["id"]:
+                self.decide(row["id"], "skipped")
+
+    def why_not_send(self, pitch: dict[str, Any]) -> str:
+        """'' when this pitch may still go out; otherwise why not (said no since, or the thread was answered)."""
+        if pitch["contact_email"] and self.is_blocked(pitch["contact_email"]):
+            return f"{pitch['contact_email']} asked not to be contacted"
+        if self.is_blocked(pitch["domain"]) and pitch["source"] == "guide":
+            return f"{pitch['domain']} asked not to be contacted"
+        if pitch["parent_id"] and self.get(pitch["parent_id"])["status"] != "sent":
+            return "the first email already got an answer"
+        return ""
 
     def sent_today(self, today: date) -> int:
         """First pitches made today (shown to Joe or sent); follow-ups don't count."""
@@ -391,6 +418,18 @@ class MentionStore:
                 "SELECT COUNT(*) FROM mention_pitches WHERE status = 'live' AND replied_at >= ?", (cutoff,)
             ).fetchone()[0]
         return {"sent": int(sent), "replies": int(replies), "live": int(live)}
+
+
+def _mail_text(message: Any) -> str:
+    """The plain-text part when there is one (a HARO digest is long: read it whole, and only once, not plain + HTML);
+    otherwise the HTML as text. Digests are split and each request trimmed later (tasks.mentions)."""
+    part = message.get_body(preferencelist=("plain",))
+    if part is not None:
+        try:
+            return str(part.get_content())[:MAIL_MAX_CHARS]
+        except (LookupError, ValueError):
+            pass
+    return _body_text(message)[:MAIL_MAX_CHARS]
 
 
 def _pitch(row: Any) -> dict[str, Any]:
@@ -512,7 +551,7 @@ class Mailbox:
                         "from_domain": domain_of(from_addr),
                         "subject": str(message.get("Subject", ""))[:300],
                         "date": received.astimezone(UTC),
-                        "text": _body_text(message)[:20_000],
+                        "text": _mail_text(message),
                     }
                 )
         return found

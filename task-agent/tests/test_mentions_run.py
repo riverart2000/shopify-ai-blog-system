@@ -241,9 +241,9 @@ async def test_plan_rejects_blocked_and_recent_domain(store, settings, notebook,
     store2_notebook = notebook
     with store._connect() as db:
         db.execute("DELETE FROM mention_blocked")
-    store2_notebook.add_pitch(1, {**_row(), "domain": "mag.co.uk"})
+    store2_notebook.add_pitch(1, {**_row(), "domain": "mag.co.uk", "contact_email": "jo@mag.co.uk"})
     ctx = ctx_for(store, settings, queue(store), notebook)
-    with pytest.raises(ModelRetry, match="mag.co.uk"):
+    with pytest.raises(ModelRetry, match="jo@mag.co.uk"):
         await check_mention_plan(ctx, plan(draft()))
 
 
@@ -422,3 +422,92 @@ def test_find_mentions_is_registered_but_not_a_template_type():
     from task_agent.tasks import TEMPLATE_TYPES
 
     assert "find_mentions" in TASKS and "find_mentions" not in TEMPLATE_TYPES
+
+
+# ── review fixes ──────────────────────────────────────────────────────────
+
+
+def _bsky(n: int, email: str) -> dict:
+    return {"key": f"bsky:{n}", "source": "bluesky", "url": f"https://bsky.app/profile/w{n}/post/{n}",
+            "text": f"#journorequest sleep gadgets wanted, email {email}"}  # fmt: skip
+
+
+async def test_requests_from_one_service_are_keyed_on_the_recipient(store, settings, notebook, engine):
+    """Two Bluesky requests (both on bsky.app) to different writers are both fine; bsky.app is not 'a place'."""
+    notebook.add_pitch(1, {**_row(), "place_url": "https://bsky.app/profile/x/post/0", "domain": "bsky.app",
+                           "contact_email": "old@writer.com"})  # fmt: skip
+    ctx = ctx_for(store, settings, queue(store), notebook)
+    ctx.deps.context["requests"].update({"bsky:1": _bsky(1, "a@one.com"), "bsky:2": _bsky(2, "b@two.com")})
+    two = [draft(request_key=f"bsky:{n}", place_url=f"https://bsky.app/profile/w{n}/post/{n}", contact_email=e,
+                 place_name=f"Writer {n}") for n, e in ((1, "a@one.com"), (2, "b@two.com"))]  # fmt: skip
+    kept = await check_mention_plan(ctx, plan(*two))
+    assert [p.contact_email for p in kept.pitches] == ["a@one.com", "b@two.com"]
+
+
+async def test_contact_must_match_a_whole_address(store, settings, notebook, engine):
+    ctx = ctx_for(store, settings, queue(store), notebook, request="Pitch ajo@mag.co.uk by Friday.")
+    with pytest.raises(ModelRetry, match="jo@mag.co.uk isn't in the request"):
+        await check_mention_plan(ctx, plan(draft()))
+
+
+async def test_every_offered_reply_needs_a_note(store, settings, notebook, engine):
+    reply = {"key": "reply:<r1@mag>", "pitch_id": 1}
+    ctx = ctx_for(store, settings, queue(store), notebook, replies=[reply])
+    with pytest.raises(ModelRetry, match="reply:<r1@mag>"):
+        await check_mention_plan(ctx, plan())
+
+
+async def test_reply_without_a_note_still_reaches_joe(store, settings, notebook, engine):
+    pitch_id = notebook.add_pitch(1, {**_row(), "contact_email": "jo@mag.co.uk"})
+    notebook.mark_sent(pitch_id, "<p1@bioluxelab.com>")
+    reply = {"key": "reply:<r1@mag>", "pitch": notebook.get(pitch_id),
+             "mail": {"from_addr": "jo@mag.co.uk", "text": "Yes please, send details."}}  # fmt: skip
+    await finish_with_replies(store, settings, queue(store), plan(), [reply])
+    row = notebook.get(pitch_id)
+    assert row["status"] == "replied" and "info@" in row["reply_summary"]
+
+
+async def test_reply_skips_waiting_follow_up(store, settings, notebook, engine):
+    """A follow-up card made before the answer came in must not go out afterwards."""
+    pitch_id = notebook.add_pitch(1, {**_row(), "contact_email": "jo@mag.co.uk"})
+    notebook.mark_sent(pitch_id, "<p1@bioluxelab.com>")
+    nudge = notebook.add_follow_up(notebook.get(pitch_id))
+    reply = {"key": "reply:<r1@mag>", "pitch": notebook.get(pitch_id),
+             "mail": {"from_addr": "jo@mag.co.uk", "text": "Please remove me."}}  # fmt: skip
+    note = {"key": reply["key"], "kind": "declined", "summary": "no"}
+    await finish_with_replies(store, settings, queue(store), plan(replies=[note]), [reply])
+    assert notebook.get(nudge)["status"] == "skipped"
+
+
+async def test_resumed_run_rebuilds_its_context(store, settings, notebook, engine):
+    """After a restart the worker resumes from the checkpoint without running prepare: the checks still work."""
+    job_id = queue(store)
+    notebook.offer(job_id, ["haro:1"], data={"haro:1": {"key": "haro:1", "source": "digest", "text": REQUEST}})
+    deps = JobDeps(job_id, settings, None, store=store)  # type: ignore[arg-type]
+    kept = await check_mention_plan(SimpleNamespace(deps=deps), plan(draft()))
+    assert len(kept.pitches) == 1
+
+
+async def test_retry_later_keeps_offered_requests(store, settings, notebook, engine):
+    first = queue(store)
+    notebook.offer(first, ["haro:1"])
+    await finish(store, settings, first, None, status="queued")
+    assert notebook.offer(queue(store), ["haro:1"]) == []
+
+
+async def test_guide_check_refuses_a_redirect_to_the_local_network(store, settings, notebook, engine, monkeypatch):
+    async def public_only(url: str) -> None:
+        if "127.0.0.1" in url:
+            raise web.BlockedURL("local network")
+
+    monkeypatch.setattr(web, "check_public_url", public_only)
+    pitch_id = notebook.add_pitch(1, {**_row(), "source": "guide", "place_url": "https://guide.com/best",
+                                      "domain": "guide.com", "answer_url": "https://guide.com/submit"})  # fmt: skip
+    notebook.mark_sent(pitch_id, "")
+    engine.get("https://guide.com/best").mock(
+        return_value=httpx.Response(302, headers={"location": "http://127.0.0.1/admin"})
+    )
+    engine.get("http://127.0.0.1/admin").mock(return_value=httpx.Response(200, html="bioluxelab.com"))
+    await finish(store, settings, queue(store), plan())
+    assert notebook.get(pitch_id)["status"] == "sent"
+    assert not engine.routes[-1].called

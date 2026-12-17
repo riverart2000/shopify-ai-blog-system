@@ -283,3 +283,23 @@ async def test_weekly_line_counts_and_visits(bot, tg, notebook):
 async def test_weekly_line_left_out_of_a_quiet_week(bot, tg, notebook):
     tg.get(f"{SE}/mentions/visits").mock(return_value=httpx.Response(200, json={"rows": []}))
     assert await bot.notifier.mentions_week() == ""
+
+
+async def test_send_refuses_an_address_that_has_since_said_no(bot, tg, notebook, mailbox):
+    await link(bot)
+    pitch_id = add(notebook)
+    await bot.notifier.mention_cards(bot.api(), 4242)
+    notebook.block("jo@mag.co.uk", "asked to be removed")
+    await bot.handle_update(bot.api(), button(f"mention:{pitch_id}:send"))
+    assert mailbox.sent == [] and notebook.get(pitch_id)["status"] == "skipped"
+
+
+async def test_follow_up_not_sent_once_the_first_email_got_an_answer(bot, tg, notebook, mailbox):
+    await link(bot)
+    parent = add(notebook)
+    notebook.claim_for_send(parent)
+    notebook.mark_sent(parent, "<p@bioluxelab.com>")
+    nudge = notebook.add_follow_up(notebook.get(parent))
+    notebook.record_reply(parent, "interested", "wants photos", "send photos", "")
+    await bot.handle_update(bot.api(), button(f"mention:{nudge}:send"))
+    assert mailbox.sent == [] and notebook.get(nudge)["status"] == "skipped"

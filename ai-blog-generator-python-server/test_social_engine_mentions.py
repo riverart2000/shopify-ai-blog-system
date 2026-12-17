@@ -119,3 +119,25 @@ async def test_visits_query_uses_clean_mediums(se_db, monkeypatch):
     with pytest.raises(HTTPException) as err:
         await routes.visits(store_id="store_1", days=7, mediums="';")
     assert err.value.status_code == 422
+
+
+@pytest.mark.asyncio
+async def test_us_prices_asked_in_small_batches_and_a_failure_keeps_pounds(se_db, monkeypatch):
+    """One Shopify query per batch (a whole-catalogue query costs too much); a failed batch just has no dollars."""
+    ids = [str(n) for n in range(1, 2 + routes.US_PRICE_BATCH)]
+    for pid in ids:
+        await _product(pid)
+    await product_store.set_product_markets("store_1", {pid: ["GB", "US"] for pid in ids})
+    batches: list[int] = []
+
+    async def fake(sctx, products, **_):
+        batches.append(len(products))
+        if len(batches) == 2:
+            raise RuntimeError("Query cost is too high")
+        return {str(p["product_id"]): {"price_min": 39.0} for p in products}
+
+    monkeypatch.setattr(routes.markets, "us_prices", fake)
+    rows = {r["product_id"]: r for r in (await routes.catalogue(store_id="store_1"))["products"]}
+    assert max(batches) <= routes.US_PRICE_BATCH and len(batches) == 2
+    assert sum(1 for r in rows.values() if "USD" in r["prices"]) == routes.US_PRICE_BATCH
+    assert all("GBP" in r["prices"] for r in rows.values())
