@@ -11,6 +11,7 @@ from __future__ import annotations
 import asyncio
 import email
 import email.policy
+import html
 import imaplib
 import json
 import smtplib
@@ -114,7 +115,8 @@ def tracked(url: str, domain: str, medium: str) -> str:
 
 def compose(draft: str, products: list[dict], place_domain: str, config: MentionsConfig) -> str:
     """The email as sent: the model's draft, then code's product links, signature and opt-out line."""
-    links = [f"{p['title']}: {tracked(p['url'], place_domain, config.utm_medium)}" for p in products]
+    # shop titles can arrive HTML-escaped ("Men &amp; Women"); an email is plain text
+    links = [f"{html.unescape(p['title'])}: {tracked(p['url'], place_domain, config.utm_medium)}" for p in products]
     signature = [config.sender.name, config.sender.title, config.sender.site]
     parts = [draft.strip(), "\n".join(links), "\n".join(line for line in signature if line), config.opt_out_line]
     return "\n\n".join(part for part in parts if part)

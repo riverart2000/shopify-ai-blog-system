@@ -259,3 +259,9 @@ async def test_long_digest_read_whole_and_once(config, monkeypatch):
     box.save_password("secret")
     [mail] = await box.recent(3)
     assert "40) Request 40" in mail["text"] and mail["text"].count("1) Request 1:") == 1
+
+
+def test_compose_shows_product_titles_as_plain_text(config):
+    products = [{"id": "1", "title": "Knee Brace for Men &amp; Women", "url": "https://bioluxelab.com/products/brace"}]
+    text = mentions.compose("Hello there.", products, "mag.co.uk", config)
+    assert "Knee Brace for Men & Women: https://" in text and "&amp;" not in text
