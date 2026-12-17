@@ -284,7 +284,11 @@ async def opportunity_status(request: Request, payload: OpportunityStatusRequest
 @router.post("/backlinks")
 async def save_backlink(request: Request, payload: BacklinkRequest):
     _verify_backend_api_key(request)
-    sid = await _store_id(payload.store_id)
+    return await store_backlink(await _store_id(payload.store_id), payload)
+
+
+async def store_backlink(sid: str, payload: BacklinkRequest) -> dict:
+    """Check and save one backlink prospect (also used by the Task Agent's mentions engine)."""
     prospect_url = _clean_url(payload.prospect_url, "Prospect URL")
     target_url = _clean_url(payload.target_url, "Target URL")
     link_url = _clean_url(payload.link_url, "Live link URL")
