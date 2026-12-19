@@ -188,6 +188,10 @@ async def test_think_tags_and_fences_are_stripped(se_db):
     assert extract_json('Sure! Here [is] it: {"x": "a}b", "y": [1, 2]} hope that helps') == {"x": "a}b", "y": [1, 2]}
     with pytest.raises(ValueError):
         extract_json("no json here")
+    # Qwen4 quoting a caption without escaping the quotes (a real review reply).
+    quoted = '{"score": 9, "issues": ["omits the line ("New here? 10% off") on Threads"], "summary": "Clean."}'
+    assert extract_json(quoted) == {"score": 9, "issues": ['omits the line ("New here? 10% off") on Threads'],
+                                    "summary": "Clean."}
 
 
 # ---------------------------------------------------------------------------
@@ -722,6 +726,36 @@ async def test_review_rejects_low_score_critical_issues_and_failed_vision(sctx, 
     fake = FakeLLM(_review_handler({"score": 9, "critical_issues": []}, None)).install()
     await review_post(sctx, post={"id": "q", "content_type": "quote"}, captions=captions, products=[], texts=texts)
     assert "Ships" not in fake.prompt().split("CAPTIONS PER NETWORK")[0]
+    # The review gets the shared token budget: the model thinks first, and 900 tokens ran out.
+    assert json.loads(fake.requests[0].content)["max_tokens"] == sctx.settings.ai.max_tokens
+
+
+@pytest.mark.asyncio
+async def test_vision_ignores_claims_read_back_from_our_own_text(sctx, tmp_path):
+    """The vision model reads our drawn promo line or headline back as a "health claim"; text that passed the
+    caption guard isn't a new claim. Drawn text the guard blocks, and anything else it reads, still holds."""
+    from PIL import Image
+
+    image = tmp_path / "post.png"
+    Image.new("RGB", (64, 64)).save(image)
+    captions = _result(f"A gift for slower evenings. {PRODUCT_URL}")
+    post = {"id": "post_3", "content_type": "sale_promo"}
+    texts = {"promo_text": "Give the gift of wellbeing", "headline": "Cures insomnia",
+             "link_url": "https://bioluxelab.com/products/x"}
+
+    def vision(claims):
+        return {"product_visible": True, "text_legible": True, "has_text": True, "claims": claims, "issues": []}
+
+    FakeLLM(_review_handler({"score": 9, "critical_issues": []}, vision(["Give the gift of wellbeing"]))).install()
+    ours = await review_post(sctx, post=post, captions=captions, products=[MAGNESIUM], media_paths=[str(image)],
+                             texts=texts)
+    assert ours.approve and not ours.vision_critical
+
+    for claims in (["Cures insomnia"], ["Boosts immunity"], ["The gift of wellbeing for your immune system"]):
+        FakeLLM(_review_handler({"score": 9, "critical_issues": []}, vision(claims))).install()
+        held = await review_post(sctx, post=post, captions=captions, products=[MAGNESIUM], media_paths=[str(image)],
+                                 texts=texts)
+        assert held.vision_critical and not held.approve, claims
 
 
 async def _register_verifier(sctx, monkeypatch, reply):

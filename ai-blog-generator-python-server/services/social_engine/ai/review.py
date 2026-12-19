@@ -17,7 +17,7 @@ from ..errors import describe
 from ..models import ContentType
 from . import prompts
 from .base import CaptionResult, LLMRequest, ReviewResult
-from .guard import check_captions
+from .guard import check_captions, claim_issues
 from .llm import OpenAICompatibleProvider, get_router
 from .text import URL_RE, extract_json
 
@@ -102,10 +102,10 @@ def _plain(text: str) -> str:
 
 def not_product_name(claims: list[str], titles: list[str]) -> list[str]:
     """Drop "claims" that are only words from the product's own name ("Core Stability" on a balance board titled
-    "Yoga Balance Board – Core Stability & Sensory Training"): Gemma 31B reports the printed name as a claim.
-    A claim that says more than the name is kept."""
-    names = [_plain(title) for title in titles if title]
-    return [claim for claim in claims if not (_plain(claim) and any(_plain(claim) in name for name in names))]
+    "Yoga Balance Board – Core Stability & Sensory Training") or other text we drew: vision models report the
+    printed name as a claim. A claim that says more than the name is kept; whole words only."""
+    names = [f" {_plain(title)} " for title in titles if title]
+    return [claim for claim in claims if not (_plain(claim) and any(f" {_plain(claim)} " in name for name in names))]
 _QUOTED = re.compile(r'"((?:[^"\\]|\\.)*)"')
 
 
@@ -144,6 +144,7 @@ def _first_image(media_paths: list[str]) -> str:
 
 async def _vision_check(
     sctx: StoreContext, *, image: str, products: list[dict], headline: str, content_type: str, subject_id: str,
+    drawn: list[str],
 ) -> tuple[list[str], bool]:
     """Return (issues, critical). Never raises: failures become a note."""
     ai = sctx.settings.ai
@@ -182,7 +183,7 @@ async def _vision_check(
     if draft.has_text is not False and draft.text_legible is False:
         issues.append("Vision: text on the image is not legible.")
         critical = True
-    claims = not_product_name(draft.claims, [str(product.get("title") or "") for product in products])
+    claims = not_product_name(draft.claims, [str(product.get("title") or "") for product in products] + drawn)
     if claims:
         quoted = ", ".join(f'"{claim}"' for claim in claims[:3])
         issues.append(f"Vision: the image shows a health or body claim ({quoted}) — use another photo or product.")
@@ -250,8 +251,9 @@ async def review_post(
     router = get_router(sctx)
     draft, meta = await router.structured(
         "review",
+        # No max_tokens: the shared ai.max_tokens. The model thinks before it answers, and 900 ran out.
         LLMRequest(system=prompts.review_system(settings.voice), prompt=prompt, json_mode=True,
-                   temperature=settings.ai.decision_temperature, max_tokens=900),
+                   temperature=settings.ai.decision_temperature),
         ReviewDraft,
         ctx=sctx.call_context(subject_id),
         decision_type="review",
@@ -266,9 +268,15 @@ async def review_post(
     vision_critical = False
     image = _first_image(list(media_paths or []))
     if image:
+        # Text we drew that passes the same claim guard as the captions isn't a new claim when the vision model
+        # reads it back; a drawn line the guard blocks still counts.
+        health = settings.guards.health_claim_checks
+        drawn = [value for value in (texts or {}).values()
+                 if isinstance(value, str) and value.strip() and not URL_RE.search(value)
+                 and not any(issue.severity == "block" for issue in claim_issues(value, "", "the image", health=health))]
         vision_issues, vision_critical = await _vision_check(
-            sctx, image=image, products=products, headline=captions.headline,
-            content_type=str(post.get("content_type") or ""), subject_id=subject_id,
+            sctx, image=image, products=products, headline=str((texts or {}).get("headline") or captions.headline),
+            content_type=str(post.get("content_type") or ""), subject_id=subject_id, drawn=drawn,
         )
         issues.extend(vision_issues)
         if vision_critical:

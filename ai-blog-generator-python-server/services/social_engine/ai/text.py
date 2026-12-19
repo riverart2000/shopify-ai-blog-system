@@ -79,11 +79,38 @@ def _balanced_blocks(text: str, max_starts: int = 25) -> Iterable[str]:
         index = start + 1
 
 
+_CLOSES_STRING = re.compile(r"\s*(?:[,:}\]]|\Z)")
+_DECODER = json.JSONDecoder()
+
+
+def _escape_stray_quotes(text: str) -> str:
+    """Escape quotes inside a JSON string that don't end it: models write
+    ["omits the line ("New here?") that…"] without escaping the inner quotes.
+    Valid JSON comes back unchanged (a closing quote is always followed by , : } ] or the end)."""
+    out: list[str] = []
+    in_string = escaped = False
+    for pos, char in enumerate(text):
+        if in_string:
+            if escaped:
+                escaped = False
+            elif char == "\\":
+                escaped = True
+            elif char == '"':
+                if _CLOSES_STRING.match(text, pos + 1):
+                    in_string = False
+                else:
+                    out.append("\\")
+        elif char == '"':
+            in_string = True
+        out.append(char)
+    return "".join(out)
+
+
 def extract_json(text: str) -> Any:
     """Parse the first JSON object/array in a model reply.
 
-    Handles reasoning tags, ```json fences, prose around the JSON and trailing
-    commas. Raises ValueError when nothing parses.
+    Handles reasoning tags, ```json fences, prose around the JSON, trailing
+    commas and unescaped quotes inside strings. Raises ValueError when nothing parses.
     """
     cleaned = strip_reasoning(text)
     candidates = [match.group(1).strip() for match in _FENCE.finditer(cleaned)]
@@ -94,6 +121,15 @@ def extract_json(text: str) -> Any:
                 return json.loads(variant)
             except ValueError:
                 pass
+        # Before the block scan: with stray quotes it would return an inner [] instead of the object.
+        start = min((pos for pos in (candidate.find("{"), candidate.find("[")) if pos >= 0), default=-1)
+        if start >= 0:
+            fixed = _escape_stray_quotes(candidate[start:])
+            for variant in (fixed, _TRAILING_COMMA.sub(r"\1", fixed)):
+                try:
+                    return _DECODER.raw_decode(variant)[0]
+                except ValueError:
+                    pass
         for block in _balanced_blocks(candidate):
             for variant in (block, _TRAILING_COMMA.sub(r"\1", block)):
                 try:
