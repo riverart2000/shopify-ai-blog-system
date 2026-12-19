@@ -168,6 +168,11 @@ A stop or restart mid-job is safe: the job goes back in the queue and resumes fr
 Approve, ask and instruct from your phone. Set the bot token and your username on the **Settings** page,
 then send `/start` to the bot. Only that account can use it, locked to its permanent Telegram id on the first
 message. The bot runs inside the worker and long-polls Telegram, so no public address is needed.
+- **Two bots:** the shop bot (@Shopifyjb_bot) and the task bot (@Joebains_task_bot, token in the Keychain
+  `telegram:task_bot_token` or `TELEGRAM_TASK_BOT_TOKEN` in `.env`). Once Joe has sent the task bot a message, it
+  takes the conversation, task results and failures, "a site needs you" cards and promotion plans and reports; the
+  shop bot keeps posts, pitches, summaries and its commands, and points free text to the task bot. Until then the
+  shop bot does everything. Same owner for both; each keeps its own polling state (`task:` keys).
 - **Sends:** posts waiting for approval (with Approve/Reject buttons), failures, results of tasks
   queued from Telegram, and a summary every morning (`TELEGRAM_SUMMARY_HOUR`, default 08:00).
 - **Weekly review:** every Monday, just before the ad shortlist, last week against the week before, read from
