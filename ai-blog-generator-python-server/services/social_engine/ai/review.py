@@ -210,6 +210,7 @@ async def review_post(
     captions: CaptionResult,
     products: list[dict],
     media_paths: list[str] | None = None,
+    texts: dict[str, Any] | None = None,
 ) -> ReviewResult:
     """Score a generated post 0–10 and decide whether it can be auto-approved.
 
@@ -244,7 +245,7 @@ async def review_post(
         channel_texts=channel_texts or [f"[base]\n{captions.base_caption}"],
         guard_notes=guard_notes,
         language=settings.captions.language,
-        store_facts=_store_facts(settings),
+        store_facts=_store_facts(settings, texts or {}, has_products=bool(products)),
     )
     router = get_router(sctx)
     draft, meta = await router.structured(
@@ -327,10 +328,18 @@ async def _second_opinion(sctx: StoreContext, *, prompt: str, subject_id: str, t
     }
 
 
-def _store_facts(settings) -> list[str]:
+def _store_facts(settings, texts: dict[str, Any], *, has_products: bool) -> list[str]:
     facts: list[str] = []
+    # Lines the engine itself adds to captions: the reviewer must not call them invented.
+    code, discount = str(texts.get("coupon_code") or "").strip(), str(texts.get("discount_text") or "").strip()
+    if code or discount:
+        offer = " with code ".join(filter(None, [discount, code]))
+        facts.append(f'This post\'s promotion (a real discount set up in the store): "{offer}"')
+    ship_line = settings.captions.ship_lines.get(str(texts.get("market") or ""), "") if has_products else ""
+    if ship_line:
+        facts.append(f'Shipping line the store appends to product captions (true for this market): "{ship_line}"')
     signature = " ".join(settings.captions.signature.split())
-    if signature:
+    if signature and not code:  # promotions carry their own code instead of the standing offer
         facts.append(f'Standing offer line the store appends to every caption (a real, current offer): "{signature}"')
     cta = " ".join(settings.brand.cta_text.split())
     if cta:

@@ -522,8 +522,9 @@ async def generate_post(store_id: str, post_id: str, *, force: bool = False) -> 
 
         try:
             review = await review_post(
-                sctx, post={**post, "options": options}, captions=captions, products=products,
-                media_paths=[m.path for m in rendered if m.kind == "image"][:1],
+                # The products and texts the captions were written with: US posts show $ prices, promotions a code.
+                sctx, post={**post, "options": options}, captions=captions, products=shown_products,
+                media_paths=[m.path for m in rendered if m.kind == "image"][:1], texts=texts,
             )
             review_data["ai_review"] = vars(review)
         except Exception as exc:  # review is advisory; a failure must not lose the post

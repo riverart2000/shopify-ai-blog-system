@@ -709,6 +709,20 @@ async def test_review_rejects_low_score_critical_issues_and_failed_vision(sctx, 
     await review_post(sctx, post=post, captions=captions, products=[MAGNESIUM])
     assert "STORE FACTS" in fake.prompt() and "WELCOME10" in fake.prompt().split("CAPTIONS PER NETWORK")[0]
 
+    # A promotion's own code and the market's shipping line are the engine's lines too; the code replaces the
+    # standing offer, as it does in the caption.
+    await save_settings(sctx.store_id, {"captions": {"ship_lines": SHIP_LINES}})
+    sctx = await load_store_context(sctx.store_id, correlation_id="post_test")
+    fake = FakeLLM(_review_handler({"score": 9, "critical_issues": []}, None)).install()
+    texts = {"coupon_code": "CHRISTMAS26", "discount_text": "26% off everything", "market": "US"}
+    await review_post(sctx, post=post, captions=captions, products=[MAGNESIUM], texts=texts)
+    facts = fake.prompt().split("CAPTIONS PER NETWORK")[0]
+    assert '"26% off everything with code CHRISTMAS26"' in facts and SHIP_LINES["US"] in facts
+    assert "WELCOME10" not in facts and SHIP_LINES["GB"] not in facts
+    fake = FakeLLM(_review_handler({"score": 9, "critical_issues": []}, None)).install()
+    await review_post(sctx, post={"id": "q", "content_type": "quote"}, captions=captions, products=[], texts=texts)
+    assert "Ships" not in fake.prompt().split("CAPTIONS PER NETWORK")[0]
+
 
 async def _register_verifier(sctx, monkeypatch, reply):
     import providers
