@@ -69,22 +69,26 @@ class Notifier:
         self.ctx = bot.ctx
 
     async def tick(self, api: TelegramAPI) -> None:
-        _, chat = self.tg.owner()
-        if chat is None:
-            return
-        steps = (
-            self.post_cards,
-            self.need_cards,
-            self.task_updates,
-            self.promotion_updates,
-            self.affiliate_notices,
-            self.mention_cards,
-            self.mention_replies,
-            self.social_errors,
-            self.morning,
-            self.weekly_review,
-            self.ad_shortlist,
-        )
+        task_steps = (self.need_cards, self.task_updates, self.promotion_updates)
+        if self.tg.bot == "task":
+            if not self.tg.task_bot():
+                return
+            chat, steps = int(self.tg.get("task_chat_id")), task_steps
+        else:
+            _, chat = self.tg.owner()
+            if chat is None:
+                return
+            steps = (
+                self.post_cards,
+                *(() if self.tg.task_bot() else task_steps),  # with a task bot, its cards go there
+                self.affiliate_notices,
+                self.mention_cards,
+                self.mention_replies,
+                self.social_errors,
+                self.morning,
+                self.weekly_review,
+                self.ad_shortlist,
+            )
         for step in steps:
             try:
                 await step(api, chat)

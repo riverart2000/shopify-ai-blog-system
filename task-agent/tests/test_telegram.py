@@ -238,10 +238,21 @@ async def test_ad_shortlist_goes_out_once_a_week_and_never_repeats_a_video(bot, 
 
 async def test_ad_shortlist_says_where_each_product_is_sold(bot, tg, monkeypatch):
     await link(bot)
-    pick = {"post_id": "p_us", "title": "Bracelet", "watched": 50, "video_asset_id": "media_v1", "text": "Calm.",
-            "post_url": "", "link": "https://bioluxelab.com/products/b", "sold_in": "US only"}
-    tg.get(f"{SE}/analytics/ad-candidates").mock(return_value=httpx.Response(200, json={
-        "size": 2, "candidates": [pick, {**pick, "post_id": "p_any", "title": "Mat", "sold_in": ""}]}))
+    pick = {
+        "post_id": "p_us",
+        "title": "Bracelet",
+        "watched": 50,
+        "video_asset_id": "media_v1",
+        "text": "Calm.",
+        "post_url": "",
+        "link": "https://bioluxelab.com/products/b",
+        "sold_in": "US only",
+    }
+    tg.get(f"{SE}/analytics/ad-candidates").mock(
+        return_value=httpx.Response(
+            200, json={"size": 2, "candidates": [pick, {**pick, "post_id": "p_any", "title": "Mat", "sold_in": ""}]}
+        )
+    )
     tg.get(url__startswith=f"{SE}/media/").mock(return_value=httpx.Response(404, json={"detail": "gone"}))
     assert await bot.notifier.ad_shortlist(bot.api(), 4242, force=True) is True
     texts = [m["text"] for m in sent(tg, "sendMessage")]
@@ -351,3 +362,53 @@ async def test_promotion_plan_and_final_report_are_sent_once(bot, tg, store):
     await bot.notifier.promotion_updates(api, 4242)
     reports = [m["text"] for m in sent(tg, "sendMessage") if "finished" in m["text"]]
     assert len(reports) == 1 and "Live in 1 of 1" in reports[0] and "events/1" in reports[0]
+
+
+TASK_TOKEN = "456:task-token"
+TASK_TG = f"https://api.telegram.org/bot{TASK_TOKEN}"
+
+
+async def test_task_bot_takes_the_conversation_and_task_messages_once_joe_starts_it(bot, tg, store):
+    """Two bots, one owner: once Joe has messaged the task bot, task results and chat go there; posts stay."""
+    await link(bot)  # Joe linked the shop bot long ago
+    settings = bot.ctx.settings.model_copy(update={"telegram_task_bot_token": SecretStr(TASK_TOKEN)})
+    bot.tg.settings = settings  # both bots run with the same settings
+    task_bot = TelegramBot(store, settings, bot="task")
+    task_calls: list[tuple[str, dict]] = []
+    tg.route(url__startswith=TASK_TG).mock(
+        side_effect=lambda r: (
+            task_calls.append((r.url.path.rsplit("/", 1)[-1], json.loads(r.content or b"{}"))),
+            httpx.Response(200, json={"ok": True, "result": {"message_id": 900 + len(task_calls)}}),
+        )[1]
+    )
+    await bot.notifier.task_updates(bot.api(), 4242)  # first run only sets the starting point
+
+    # Before Joe starts the task bot it can't message him, so the shop bot keeps everything.
+    assert bot.tg.task_bot() is None
+    await task_bot.notifier.tick(task_bot.api())
+    assert task_calls == []
+
+    # Strangers are ignored; Joe's /start connects it (same owner, no new link) and sends its help.
+    await task_bot.handle_update(task_bot.api(), message("/start", user={"id": 7, "username": "x"}))
+    assert task_calls == []
+    await task_bot.handle_update(task_bot.api(), message("/start"))
+    assert "task agent" in task_calls[-1][1]["text"] and bot.tg.owner() == (42, 4242)
+    bot.tg.set("bot_username", "joe_bot")
+    task_bot.tg.set("bot_username", "joebains_task_bot")
+    assert bot.tg.task_bot() == "joebains_task_bot" and bot.tg.get("bot_username") == "joe_bot"  # kept apart
+
+    # A failed task is reported once, by the task bot only.
+    job_id, _ = store.enqueue("research", "Find venues", {"question": "where?"}, [])
+    store.claim_next()
+    store.fail(job_id, "Gave up after 3 attempts")
+    shop_before = len(sent(tg, "sendMessage"))
+    await bot.notifier.tick(bot.api())
+    await task_bot.notifier.tick(task_bot.api())
+    await task_bot.notifier.tick(task_bot.api())
+    assert [m for _, m in task_calls if "failed" in m.get("text", "")] != []
+    assert len([m for _, m in task_calls if "failed" in m.get("text", "")]) == 1
+    assert not [m for m in sent(tg, "sendMessage")[shop_before:] if "failed" in m["text"]]
+
+    # Chatting in the shop bot points to the task bot; its commands still work there.
+    await bot.handle_update(bot.api(), message("what's posting tomorrow?"))
+    assert "@joebains_task_bot" in sent(tg, "sendMessage")[-1]["text"]

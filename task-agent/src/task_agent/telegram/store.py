@@ -9,7 +9,9 @@ from task_agent.config import Settings
 from task_agent.db import JobStore, iso, now
 from task_agent.keychain import delete_secret, get_secret, set_secret
 
-TOKEN_SECRET = "telegram:bot_token"
+TOKEN_SECRET = "telegram:bot_token"  # the shop bot: posts, pitches, summaries
+TASK_TOKEN_SECRET = "telegram:task_bot_token"  # the task bot: conversation, tasks and their cards
+PER_BOT = {"update_offset", "bot_username", "last_error"}  # kept apart per bot; the rest is shared
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS telegram_state (key TEXT PRIMARY KEY, value TEXT NOT NULL);
@@ -30,20 +32,30 @@ CREATE TABLE IF NOT EXISTS telegram_history (
 
 
 class TelegramStore:
-    def __init__(self, store: JobStore, settings: Settings) -> None:
+    def __init__(self, store: JobStore, settings: Settings, *, bot: str = "shop") -> None:
         self.store = store
         self.settings = settings
+        self.bot = bot
         with store._connect() as db:
             db.executescript(SCHEMA)
 
     # ── token and owner ────────────────────────────────────────────────────
 
-    def token(self) -> str:
+    def token(self, bot: str | None = None) -> str:
+        task = (bot or self.bot) == "task"
         try:
-            saved = get_secret(TOKEN_SECRET)
+            saved = get_secret(TASK_TOKEN_SECRET if task else TOKEN_SECRET)
         except Exception:  # a locked Keychain must not crash the worker
             saved = None
-        return saved or self.settings.telegram_bot_token.get_secret_value()
+        fallback = self.settings.telegram_task_bot_token if task else self.settings.telegram_bot_token
+        return saved or fallback.get_secret_value()
+
+    def task_bot(self) -> str | None:
+        """The task bot's @username once it has a token and Joe has messaged it (before that it can't message
+        him), so its messages go there. None: the shop bot does everything, as it did before there were two."""
+        if not (self.get("task_chat_id") and self.token("task")):
+            return None
+        return str(self.get("task:bot_username") or "the task bot")
 
     def save_token(self, token: str) -> None:
         set_secret(TOKEN_SECRET, token)
@@ -74,12 +86,16 @@ class TelegramStore:
 
     # ── key/value state ────────────────────────────────────────────────────
 
+    def _key(self, key: str) -> str:
+        return f"task:{key}" if self.bot == "task" and key in PER_BOT else key
+
     def get(self, key: str, default: Any = None) -> Any:
         with self.store._connect() as db:
-            row = db.execute("SELECT value FROM telegram_state WHERE key = ?", (key,)).fetchone()
+            row = db.execute("SELECT value FROM telegram_state WHERE key = ?", (self._key(key),)).fetchone()
         return json.loads(row["value"]) if row else default
 
     def set(self, key: str, value: Any) -> None:
+        key = self._key(key)
         with self.store._connect() as db:
             if value is None:
                 db.execute("DELETE FROM telegram_state WHERE key = ?", (key,))

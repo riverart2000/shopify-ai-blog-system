@@ -477,8 +477,9 @@ class Worker:
 
         from task_agent.telegram.bot import TelegramBot
 
-        bot_task = asyncio.create_task(
-            TelegramBot(self.store, self.settings, browser=self.browser).run(stop), name="telegram"
+        bot_task = asyncio.gather(  # the shop bot, and the task bot (idle until it has a token)
+            TelegramBot(self.store, self.settings, browser=self.browser).run(stop),
+            TelegramBot(self.store, self.settings, browser=self.browser, bot="task").run(stop),
         )
         server, server_task, ctx = None, None, None
         if serve_api:

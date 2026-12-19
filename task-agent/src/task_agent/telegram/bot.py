@@ -37,6 +37,14 @@ HELP = """I'm your BioluxeLab assistant. You can:
 Commands: /summary (morning summary now) · /queue (everything waiting for you) · /review (last week
 against the week before, now) · /ads (this week's ad shortlist now) · /help"""
 
+TASK_HELP = """I'm your task agent. Talk to me here:
+• Give me work: “research free listing sites in Leeds”, “find phone sales jobs in London”.
+  I'll show what I'm about to do, and nothing starts until you press Confirm.
+• Ask about it: “what are you working on?”, “how did task 43 go?”
+• Task results, failures and anything a site needs from you (a code, a captcha) come here.
+
+Posts to approve, press pitches and the morning summary stay in the shop bot."""
+
 PROPOSAL_TTL_HOURS = 24
 
 
@@ -55,9 +63,10 @@ class TelegramBot:
         transport: httpx.AsyncBaseTransport | None = None,
         social_transport: httpx.AsyncBaseTransport | None = None,
         browser: Any = None,
+        bot: str = "shop",
     ) -> None:
         self.browser = browser  # the shared browser, so Done / Skip can close the page Joe used
-        self.tg = TelegramStore(store, settings)
+        self.tg = TelegramStore(store, settings, bot=bot)  # "shop" or "task": two bots, one owner
         self.ctx = BotContext(store, settings, SocialClient(settings, social_transport))
         self.model = model
         self.transport = transport
@@ -140,16 +149,27 @@ class TelegramBot:
         if not self.authorised(user, chat):
             log.info("telegram.ignored user=%s", user.get("username") or user.get("id"))
             return
+        task_bot = self.tg.bot == "task"
         if self.tg.owner()[0] is None:  # first message from Joe: lock to his permanent id
             self.tg.link_owner(user["id"], chat["id"], user.get("username") or "")
-            await api.send_message(chat["id"], "Connected ✅ This bot now only answers you.\n\n" + HELP)
+            if not task_bot:
+                await api.send_message(chat["id"], "Connected ✅ This bot now only answers you.\n\n" + HELP)
+                return
+        if task_bot and self.tg.get("task_chat_id") is None:  # from now on task messages come here
+            self.tg.set("task_chat_id", chat["id"])
+            await api.send_message(chat["id"], "Connected ✅ This bot only answers you.\n\n" + TASK_HELP)
             return
         text = str(message.get("text") or "").strip()
         if not text:
             await api.send_message(chat["id"], "I can only read text messages for now.")
             return
         replied_to = (message.get("reply_to_message") or {}).get("message_id")
-        if replied_to and (pitch := self.tg.card_for_message(mentions_tg.CARD, chat["id"], replied_to)):
+        # Pitch cards live in the shop bot; message ids are per bot, so the task bot must not look them up.
+        if (
+            not task_bot
+            and replied_to
+            and (pitch := self.tg.card_for_message(mentions_tg.CARD, chat["id"], replied_to))
+        ):
             await self.edit_pitch(api, chat["id"], int(pitch), text)  # a reply to a pitch card rewrites the pitch
             return
         await self.handle_text(api, chat["id"], text)
@@ -171,8 +191,15 @@ class TelegramBot:
 
     async def handle_text(self, api: TelegramAPI, chat_id: int, text: str) -> None:
         command = text.split()[0].split("@")[0].lower() if text.startswith("/") else ""
-        if command in ("/start", "/help"):
+        if self.tg.bot == "task" and command in ("/start", "/help"):
+            await api.send_message(chat_id, TASK_HELP)
+        elif self.tg.bot == "task":  # the task bot only talks; the shop bot keeps the commands
+            self._start_reply(api, chat_id, text)
+        elif command in ("/start", "/help"):
             await api.send_message(chat_id, HELP)
+        elif not command and (task_bot := self.tg.task_bot()):
+            await api.send_message(chat_id, f"Let's talk in @{task_bot}, so this chat stays for posts and pitches.")
+            return
         elif command == "/summary":
             await self.notifier.morning(api, chat_id, force=True)
         elif command == "/ads":
@@ -184,9 +211,12 @@ class TelegramBot:
             if not sent:
                 await api.send_message(chat_id, "Nothing is waiting for you. 🎉")
         else:
-            task = asyncio.create_task(self.reply(api, chat_id, text))
-            self._replies.add(task)
-            task.add_done_callback(self._replies.discard)
+            self._start_reply(api, chat_id, text)
+
+    def _start_reply(self, api: TelegramAPI, chat_id: int, text: str) -> None:
+        task = asyncio.create_task(self.reply(api, chat_id, text))
+        self._replies.add(task)
+        task.add_done_callback(self._replies.discard)
 
     async def reply(self, api: TelegramAPI, chat_id: int, text: str) -> None:
         async with self._chat_lock:  # one question at a time, in order
