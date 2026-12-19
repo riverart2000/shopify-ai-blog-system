@@ -55,6 +55,11 @@ DuckDuckGo and Bing as backups.
    final report. **Edit** on a task that hasn't started (queued, failed or cancelled) changes its
    details and queues it again under the same number. **Clone** on any task copies its values into
    a new one; cloning a promotion reuses the places that worked and still looks for new ones.
+6. **Event feeds** (`config/event-feeds.json`, `event_feeds.py`): once a day after 09:00 London the worker reads
+   Joe's Luma profile (Luma's public profile API) and Meetup group (the page's own event data) and queues a
+   promotion for each upcoming show within 60 days that has none yet. The same show on both pages (same event
+   type and start) is one promotion with both links plus the feed's `always_include` links; it starts 12 days
+   before the show. Any show whose own link is in a promotion already (done, queued or cancelled) is left alone.
 
 ## Affiliate links (template `promote-affiliate-link`)
 Give it one of your referral links (the ones that pay you when someone signs up). It keeps promoting that link
@@ -222,7 +227,8 @@ instructions. The Task Agent turns thinking on per request; the Social Engine ke
 4. Every tool call is logged to `agent_steps` and `logs/<job_id>/steps.jsonl`; the result goes to
    `logs/<job_id>/result.json`.
 5. Limits: 60 model calls / 20 minutes per job (a task type can set its own: posting one event in one place is
-   150 / 60 min). Model-server or network errors retry with backoff (3 attempts); anything else fails with the
+   150 / 60 min). Every request tells the agent how many steps it has left, and in the last 6 to stop and
+   return what it has, so a long search ends with a result rather than a budget failure. Model-server or network errors retry with backoff (3 attempts); anything else fails with the
    error recorded.
 6. A failed page action tells the agent OpenClaw's own error and shows the page as it is now (fresh refs). The same
    action failing 3 times gets a "do something different" warning; 8 failed page actions in a row stop the job
