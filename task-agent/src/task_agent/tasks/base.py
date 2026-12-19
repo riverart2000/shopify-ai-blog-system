@@ -8,7 +8,7 @@ from typing import TYPE_CHECKING, Any
 
 import httpx
 from pydantic import BaseModel
-from pydantic_ai import Agent, Tool
+from pydantic_ai import Agent, RunContext, Tool
 from pydantic_ai.capabilities import ProcessHistory
 from pydantic_ai.models import Model
 
@@ -34,6 +34,7 @@ class JobDeps:
     accounts: AccountStore | None = None  # saved site logins (passwords stay in the Keychain)
     seen_domains: set[str] = field(default_factory=set)  # sites that showed up in searches and pages this job
     payload: Any = None  # the job's validated payload, for tools that need it (e.g. the event image)
+    max_steps: int = 0  # the job's step budget, so the agent can see how many it has left (0 = not shown)
     failed_actions: list[str] = field(default_factory=list)  # page actions failing in a row (to catch a stuck job)
     event_images: list[str] = field(default_factory=list)  # pictures on the event's own pages, found by code
     context: dict[str, Any] = field(default_factory=dict)  # data a task's prepare step hands to its checks
@@ -102,6 +103,23 @@ class TaskSpec:
             name=self.type,
             capabilities=[ProcessHistory(fn) for fn in self.history_processors] or None,
         )
+        agent.instructions(steps_left)
         if self.configure:
             self.configure(agent)
         return agent
+
+
+WRAP_UP_STEPS = 6  # from here on the agent is told to stop gathering and answer
+
+
+def steps_left(ctx: RunContext[JobDeps]) -> str:
+    """The step budget, re-sent with every request: without it a job runs out mid-search and loses everything."""
+    if not ctx.deps.max_steps:
+        return ""
+    left = ctx.deps.max_steps - ctx.run_step + 1
+    if left <= WRAP_UP_STEPS:
+        return (
+            f"Only {left} steps left in this job. Stop searching and opening pages now: return your result with "
+            "what you have, and list what you didn't get to under gaps."
+        )
+    return f"This job has {left} steps left (each model reply is one). Leave room to write the result."

@@ -34,7 +34,7 @@ from pydantic_ai import (
 )
 from pydantic_ai.models import Model
 
-from task_agent import affiliate, mentions, runtime
+from task_agent import affiliate, event_feeds, mentions, runtime
 from task_agent.accounts import AccountStore, host_matches, prefill
 from task_agent.affiliate import AffiliateError
 from task_agent.audit import AuditLog, StepRecorder
@@ -175,6 +175,7 @@ async def _run_job(
             browser=browser if spec.uses_browser else None,
             accounts=accounts,
             payload=payload,
+            max_steps=max_steps,
         )
         prompt = None
         if not history:
@@ -298,6 +299,7 @@ class Worker:
         self.current: Job | None = None
         self._lock = None  # the open lock file, once this worker is the one for its database
         self._mentions_skip: tuple[str, str] | None = None  # the last reason the mentions run was skipped
+        self._feeds_checked = ""  # the day the event pages were last checked
         self.accounts = AccountStore(store, settings.path(settings.profiles_dir))
         # One shared browser for every agent, the login tabs and Telegram's "Done" buttons.
         self.browser = browser or make_browser(settings, self.accounts.shared_profile)
@@ -417,6 +419,22 @@ class Worker:
         )
         return job_id if created else None
 
+    async def check_event_feeds(self, at: datetime | None = None) -> list[int]:
+        """Once a day after check_hour: queue a promotion for each new upcoming show on Joe's event pages."""
+        try:
+            config = event_feeds.load_config()
+        except event_feeds.EventFeedsError as exc:
+            log.warning("event_feeds.skipped", error=str(exc))
+            return []
+        local = (at or now()).astimezone(ZoneInfo(config.timezone))
+        day = local.date().isoformat()
+        if local.hour < config.check_hour or self._feeds_checked == day:
+            return []
+        async with httpx.AsyncClient(timeout=30, headers={"User-Agent": USER_AGENT}, follow_redirects=True) as http:
+            queued = await event_feeds.queue_new_shows(self.store, http, at, config)
+        self._feeds_checked = day
+        return queued
+
     def _mentions_skipped(self, when: str, reason: str) -> None:
         """Log why the run wasn't queued once per day and reason, not on every check."""
         if self._mentions_skip != (when, reason):
@@ -453,6 +471,19 @@ class Worker:
                 self.queue_due_mentions,
                 "interval",
                 seconds=mention_seconds,
+                max_instances=1,
+                coalesce=True,
+                next_run_time=datetime.now(),
+            )
+        try:
+            feed_seconds = event_feeds.load_config().check_seconds
+        except event_feeds.EventFeedsError as exc:
+            log.error("event_feeds.schedule_off", error=str(exc), hint="fix config/event-feeds.json, then restart")
+        else:
+            scheduler.add_job(
+                self.check_event_feeds,
+                "interval",
+                seconds=feed_seconds,
                 max_instances=1,
                 coalesce=True,
                 next_run_time=datetime.now(),

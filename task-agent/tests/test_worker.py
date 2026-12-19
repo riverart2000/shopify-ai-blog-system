@@ -128,6 +128,23 @@ async def test_budget_exceeded_fails_the_job(store, settings):
     assert "budget" in job.error
 
 
+async def test_agent_is_told_its_steps_and_to_wrap_up_before_the_budget_runs_out(store, settings):
+    """A long search must end with a result, not a budget failure: the steps left are in every request."""
+
+    def searcher(messages, info: AgentInfo) -> ModelResponse:
+        if "Stop searching" in (info.instructions or ""):
+            return final(info, PAGE)
+        if not tool_returns(messages, "fetch_page"):
+            return ModelResponse(parts=[ToolCallPart("fetch_page", {"url": PAGE})])
+        return ModelResponse(parts=[ToolCallPart("web_search", {"query": f"again {len(messages)}"})])
+
+    job_id = enqueue(store)
+    await Worker(store, settings, FunctionModel(searcher)).drain()
+    job = store.get(job_id)
+    assert job.status == "done", job.error  # settings.max_steps is 10: it answered with steps to spare
+    assert 4 <= len(store.steps(job_id)) <= settings.max_steps
+
+
 async def test_model_server_down_retries_later_then_gives_up(store, settings):
     def down(messages, info: AgentInfo) -> ModelResponse:
         raise ModelConnectionError("qwen", "connection refused")

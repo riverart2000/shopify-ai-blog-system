@@ -1,0 +1,26 @@
+{
+  "check_hour": 9,
+  "check_seconds": 900,
+  "timezone": "Europe/London",
+  "start_days_before": 12,
+  "look_ahead_days": 60,
+  "feeds": [
+    {
+      "name": "Comedy on Luma",
+      "kind": "luma",
+      "source": "joebainscomedy",
+      "event_type": "comedy",
+      "always_include": [
+        "https://www.eventbrite.com/cc/lyceum-tavern-comedy-show-4894246",
+        "https://bioluxelab.com/products/lyceum-tavern-comedy-show"
+      ]
+    },
+    {
+      "name": "Comedy on Meetup",
+      "kind": "meetup",
+      "source": "https://www.meetup.com/global-comedy-club/events/",
+      "event_type": "comedy",
+      "always_include": []
+    }
+  ]
+}
