@@ -260,7 +260,7 @@ async def test_plan_makes_places_reuses_last_time_and_adds_the_types_pages(store
     ]
     assert all(p["status"] == "queued" and p["source"] == "own" for p in pages)
     assert not any(t["kind"] == "own_social" for t in targets)
-    groups = sorted(datetime.fromisoformat(t["scheduled_at"]) for t in targets if t["kind"] in ("group", "forum"))
+    groups = sorted(datetime.fromisoformat(t["scheduled_at"]) for t in targets if t["kind"] == "group")
     assert all(b - a >= timedelta(minutes=20) for a, b in zip(groups, groups[1:], strict=False))
     meetup = next(c for c in children if c.payload["name"] == "Meetup")
     assert meetup.payload["event"]["title"] == "Breathwork in Leeds" and meetup.priority == 1
@@ -332,12 +332,12 @@ def place_job(store, settings, kind: str = "listing") -> tuple[int, int]:
     return job_id, target_id
 
 
-def asks_joe_then_posts(url: str):
+def asks_joe_then_posts(url: str, site: str = "Chrome"):
     def model(messages, info: AgentInfo) -> ModelResponse:
         prompt = " ".join(str(getattr(p, "content", "")) for m in messages for p in m.parts)
         if "Joe has just finished" not in prompt:
             return ModelResponse(
-                parts=[ToolCallPart("ask_joe", {"site_name": "Meetup", "what_joe_must_do": "Solve the captcha"})]
+                parts=[ToolCallPart("ask_joe", {"site_name": site, "what_joe_must_do": "Solve the captcha"})]
             )
         return ModelResponse(
             parts=[ToolCallPart(info.output_tools[0].name, {"status": "posted", "url": url, "note": "Listed."})]
@@ -346,7 +346,50 @@ def asks_joe_then_posts(url: str):
     return FunctionModel(model)
 
 
-async def test_a_place_that_needs_joe_waits_then_carries_on_after_done(store, settings):
+async def test_a_place_only_a_person_can_finish_is_left_out_straight_away(store, settings):
+    job_id, target_id = place_job(store, settings)
+    hub = FakeBrowser()
+    status = await run_job(store.claim_next(), store, settings, asks_joe_then_posts("x", "Meetup"), browser=hub)
+    target = PromotionStore(store).get(target_id)
+    assert status == "cancelled" and target["status"] == "skipped"
+    assert target["note"] == "Moved on: Solve the captcha"
+    assert not any(call[0] == "hand_over" for call in hub.calls)  # nothing pops up on Joe's Mac
+    await target_retry(store, target_id)
+    assert store.require(job_id).status == "queued"
+
+
+class ContactPage(FakePage):
+    async def aria_snapshot(self, **_: Any) -> str:
+        return '- link "Events@Meetup.com" [ref=e1]'
+
+
+async def test_a_listing_site_is_emailed_once_and_only_at_an_address_it_shows(store, settings, monkeypatch):
+    from task_agent.event_types import EventTypeStore
+
+    sent = []
+
+    async def send(self, key, to, subject, body):
+        sent.append((key, to, subject))
+
+    monkeypatch.setattr(EventTypeStore, "send_email", send)
+    job_id, target_id = place_job(store, settings)
+    store.update_payload(job_id, {"event_type": "comedy"})
+    hub = FakeBrowser()
+    hub.pages[f"job:{job_id}"] = ContactPage("https://www.meetup.com/contact")
+    turns = iter(["stranger@example.com", "events@meetup.com", "events@meetup.com"])
+
+    def model(messages, info: AgentInfo) -> ModelResponse:
+        if to := next(turns, None):
+            args = {"to": to, "subject": "Please list our show", "body": "Details"}
+            return ModelResponse(parts=[ToolCallPart("email_site", args)])
+        return ModelResponse(parts=[ToolCallPart(info.output_tools[0].name, {"status": "skipped", "note": "Captcha."})])
+
+    assert await run_job(store.claim_next(), store, settings, FunctionModel(model), browser=hub) == "done"
+    assert sent == [("comedy", "events@meetup.com", "Please list our show")]
+    assert PromotionStore(store).get(target_id)["note"] == "Emailed events@meetup.com asking them to list it. Captcha."
+
+
+async def test_a_closed_chrome_waits_then_carries_on_after_done(store, settings):
     job_id, target_id = place_job(store, settings)
     hub = FakeBrowser()
     model = asks_joe_then_posts("https://www.meetup.com/leeds/events/42/")

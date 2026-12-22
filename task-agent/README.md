@@ -15,12 +15,14 @@ Shopify admin → **Task Agent**. The app talks to the worker's private API on `
 (contract: `API.md`) with `TASK_AGENT_API_KEY`, which must be the same in `task-agent/.env` and the
 live release `.env`. Passwords typed on the page go to the macOS Keychain (service `task-agent`).
 
-## The browser: Joe's own Chrome
-Agents work in **Joe's everyday Google Chrome**, where he's already logged in everywhere, through the OpenClaw
+## The browser: the agent's own
+Agents work in **their own Chrome profile** (`profiles/shared/`, never committed; `task_agent/browser.py`), so Joe's
+Chrome doesn't have to be open. Sites Joe must log in to once (Facebook, LinkedIn) are opened from the Logins page.
+Setting `BROWSER=chrome` uses Joe's everyday Chrome instead, through the OpenClaw
 extension (`task_agent/chrome.py`: each action is one `openclaw browser --browser-profile chrome --json …`
 command, about 4 seconds; typed text goes in on stdin, never on the command line). Agents open and close only
 their own tabs. If Chrome or the extension isn't connected, the task hands itself to Joe (Telegram card) instead
-of failing. Setting `BROWSER=own` switches back to a separate agent profile (`profiles/shared/`, never committed).
+of failing.
 Code, not the model, types passwords (from the Keychain); the model can't type into password or payment boxes.
 
 ## Event types
@@ -45,12 +47,13 @@ DuckDuckGo and Bing as backups.
    listing sites (only for our own events), Facebook groups (starting with the ones Joe is in) and
    forums. Every place must have come up in a search or page, or the plan is sent back.
 2. Each place becomes a `promote_post` job (`parent_id` = the promotion; hidden in the task list).
-   Listing sites go first. Groups and forums are paced: at most 5 a day per event, 20 minutes apart
+   Listing sites go first. Facebook groups are paced: at most 5 a day per event, 20 minutes apart
    (after any group post already planned), 09:00–21:00, never in the last 2 hours before the event.
 3. The event type's own Facebook Page and LinkedIn Page become places too (posted as the Page, in Chrome).
    Social Autopilot is only for Bio Luxe Lab, so promotions never post through it.
-4. When a site needs Joe (captcha, code, verification email), the job hands its tab to him on the Mac,
-   sends a Telegram card (Done / Skip) and waits up to a day; Done restarts it straight away.
+4. A promotion never waits for Joe. When a listing site needs a person (captcha, text code, phone number), the
+   agent emails the site from the event type's address instead (`email_site`: one email per place, only to an
+   address shown on the open page), or leaves the place out with the reason. Other task types still hand over.
 5. A posted result must be an address the browser really opened. Telegram gets the plan and one
    final report. **Edit** on a task that hasn't started (queued, failed or cancelled) changes its
    details and queues it again under the same number. **Clone** on any task copies its values into

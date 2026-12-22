@@ -14,8 +14,10 @@ import email
 import email.policy
 import imaplib
 import re
+import smtplib
 from datetime import UTC, timedelta
-from email.utils import parseaddr, parsedate_to_datetime
+from email.message import EmailMessage
+from email.utils import format_datetime, make_msgid, parseaddr, parsedate_to_datetime
 from typing import Any
 from urllib.parse import urlsplit
 
@@ -195,6 +197,17 @@ class EventTypeStore:
             raise EventTypeError(f"The inbox for {kind['name']} isn't set up (Task Agent Settings → Event types).")
         return await asyncio.to_thread(fetch_recent, kind, self.imap_password(key), minutes, limit)
 
+    async def send_email(self, key: str, to: str, subject: str, body: str) -> None:
+        """Send one email from the type's own address."""
+        kind = self.get(key)
+        if not (kind["email"] and self.inbox_ready(kind)):
+            raise EventTypeError(f"The mailbox for {kind['name']} isn't set up (Task Agent Settings → Event types).")
+        message = EmailMessage()
+        message["From"], message["To"], message["Subject"] = kind["email"], to, subject
+        message["Date"], message["Message-ID"] = format_datetime(now()), make_msgid(domain=kind["email"].split("@")[1])
+        message.set_content(body)
+        await asyncio.to_thread(smtp_send, kind, self.imap_password(key), message)
+
     def _view(self, row: dict[str, Any]) -> dict[str, Any]:
         key = row["key"]
         secret = self._password_secret(row)
@@ -267,6 +280,13 @@ def _imap_user(kind: dict[str, Any]) -> str:
 def imap_login(kind: dict[str, Any], password: str) -> None:
     with imaplib.IMAP4_SSL(kind["imap_host"], kind["imap_port"], timeout=20, ssl_context=tls_context()) as imap:
         imap.login(_imap_user(kind), password)
+
+
+def smtp_send(kind: dict[str, Any], password: str, message: EmailMessage) -> None:
+    # shortcut: sends through the inbox's own server on 465, add SMTP fields when a type's differs
+    with smtplib.SMTP_SSL(kind["imap_host"], 465, timeout=20, context=tls_context()) as smtp:
+        smtp.login(_imap_user(kind), password)
+        smtp.send_message(message)
 
 
 def fetch_recent(kind: dict[str, Any], password: str, minutes: int, limit: int) -> list[dict[str, Any]]:

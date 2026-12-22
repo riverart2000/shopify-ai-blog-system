@@ -1,6 +1,7 @@
 """Promote an event: `promote_event` reads the event pages and plans where to promote it; then one
 `promote_post` job per place (listing site, Facebook group, forum, or the event type's own Facebook/LinkedIn Page)
-posts it there, fully by itself, in Joe's Chrome.
+posts it there, fully by itself, in the agent's browser. It never waits for Joe: a place only a person could
+finish gets an email from the event type's address if it can be a listing, or is left out with the reason.
 
 Each task has an event type (task_agent.event_types): Comedy, Bloomsbury speakers, … The type gives the agent its
 email, its own Eventbrite/Meetup logins and its Pages. Social Autopilot is only for Bio Luxe Lab, so promotions
@@ -37,6 +38,7 @@ from task_agent.tasks.research import fetch_page as research_fetch_page
 from task_agent.tools import browser as b
 from task_agent.tools import web
 
+_EMAIL_IN_TEXT = re.compile(r"[\w.+-]+@[\w-]+(?:\.[\w-]+)+")
 _URL = re.compile(r"https?://[^\s<>\"']+")
 YES = {"yes", "y", "true", "1", "mine", "ours", "our event", "my event"}
 NO = {"no", "n", "false", "0", "not mine", "theirs", "someone else's"}
@@ -153,6 +155,7 @@ class PlacePayload(BaseModel):
     notes: str = ""
     image_path: str = ""
     resumed_after_joe: bool = False
+    emailed_to: str = ""  # the site's address this job emailed (at most one email per place, retries included)
 
 
 class PlaceResult(BaseModel):
@@ -515,23 +518,55 @@ def iso_utc(value: datetime) -> str:
     return iso(value)
 
 
+async def email_site(ctx: RunContext[JobDeps], to: str, subject: str, body: str) -> str:
+    """Email a listing site, from this event type's own address, asking it to list the event. Only when its form can't
+    be finished. The address must be shown on the page that's open now. One email per place. Plain text body."""
+    from task_agent.event_types import EMAIL, EventTypeError, EventTypeStore
+
+    p, store, to = ctx.deps.payload, ctx.deps.store, to.strip().lower()
+    if store is None or p.kind != "listing" or not p.event_type or not p.my_event:
+        return "[Only listing sites can be emailed, about our own events.]"
+    if p.emailed_to:
+        return f"[Already emailed {p.emailed_to} about this. Finish now.]"
+    if not EMAIL.fullmatch(to):
+        return "[That isn't an email address.]"
+    page = await b._page(ctx.deps)
+    shown = {a.lower().rstrip(".") for a in _EMAIL_IN_TEXT.findall(await page.aria_snapshot(mode="ai", timeout=15_000))}
+    if to not in shown:
+        return f"[{to} isn't on the open page. Open the page that shows it first; never guess an address.]"
+    # Saved before sending, so a restart can never send it twice.
+    p.emailed_to = to
+    store.update_payload(ctx.deps.job_id, {"emailed_to": to})
+    try:
+        await EventTypeStore(store).send_email(p.event_type, to, " ".join(subject.split())[:150], body.strip()[:4_000])
+    except (EventTypeError, LookupError, OSError) as exc:  # smtplib's errors are OSErrors
+        p.emailed_to = ""
+        store.update_payload(ctx.deps.job_id, {"emailed_to": ""})
+        return f"[The email wasn't sent ({type(exc).__name__}). Finish with status failed and say so.]"
+    return f"Sent to {to}. Finish with status skipped now."
+
+
 # ── promote_post: one place ─────────────────────────────────────────────────
 
 POST_INSTRUCTIONS = """\
-Your job: promote one event in one place on the web, by yourself, in Joe's own Chrome (it's usually already
-logged in). Work carefully, like a person who wants it done right first time. Only use tabs you opened.
+Your job: promote one event in one place on the web, by yourself, in your own browser (it keeps its logins).
+Work carefully, like a person who wants it done right first time. Only use tabs you opened.
 
 1. Open the place. Logins: saved_logins lists the ones for this task (this event type's own, plus shared ones such
    as Facebook) and type_saved_login fills a username or password (you never see passwords).
-   Eventbrite and Meetup: Joe has a separate account for each event type, and Chrome may be logged in to another
+   Eventbrite and Meetup: Joe has a separate account for each event type, and the browser may be logged in to another
    type's account. Before creating anything, open the account or profile menu and check whose account it is. If
    it isn't this event type's account (its email is given below), log out and log in with this type's saved login.
    If there's no account and organisers can join free, sign up with this event type's email: call save_new_login
    first, then use type_saved_login for the password box.
 2. Codes and verification emails: use check_inbox (this type's inbox) to get the code or link the site just sent;
-   open a link with open_page. If only a person can do the next step (a captcha, a code sent by text, a 2-step
-   login, a payment, or the inbox has nothing after a second check), call ask_joe and say exactly what he must do.
-   Never guess codes.
+   open a link with open_page. Never guess codes, and never try to get past a captcha.
+   Nobody is waiting to help. If only a person can do the next step (a captcha, a code sent by text, a 2-step
+   login, a payment, a detail you don't have, or the inbox has nothing after a second check):
+   - kind "listing": look for the site's contact email (its contact, about or submit page). If it shows one, open
+     that page and call email_site with a short, friendly request to list the event and all its details, then
+     finish with status skipped and say what stopped you.
+   - otherwise, or if there's no address: call ask_joe with the reason. That ends this place and Joe reads it later.
 3. Check it isn't already there (search the site or group for the event's title). If it is, finish with status
    already_listed and its address.
 4. kind "listing": create the event as its organiser with exactly the event's details: title, start and end
@@ -551,8 +586,9 @@ logged in). Work carefully, like a person who wants it done right first time. On
 
 Only enter details you were given: the event's own details, this event type's email, Joe's name. Never make
 anything up (no invented phone numbers, addresses, names or links). Leave optional boxes you have nothing for
-empty; if a required box needs something you don't have (a phone number, say), call ask_joe.
-Never pay, change account or privacy settings, delete anything, message people privately, or post twice in the
+empty; if a required box needs something you don't have (a phone number, say), treat it as in step 2.
+Never pay, change account or privacy settings, delete anything, message people privately
+(email_site to a listing site is fine), or post twice in the
 same place. If the site is broken or refuses, finish with status failed and say why in the note.
 """
 
@@ -626,7 +662,10 @@ async def place_finished(fin: Finish) -> None:
         return
     if fin.status == "done" and fin.output is not None:
         result = PlaceResult.model_validate(fin.output)
-        ps.update(target["id"], status=result.status, result_url=result.url or None, note=result.note or None)
+        note = result.note
+        if to := fin.store.require(fin.job.id).payload.get("emailed_to"):  # from code, not the model's word
+            note = f"Emailed {to} asking them to list it. {note}".strip()
+        ps.update(target["id"], status=result.status, result_url=result.url or None, note=note or None)
         if result.login_used and result.status in DONE_OK:
             from task_agent.accounts import AccountStore
 
@@ -635,7 +674,8 @@ async def place_finished(fin: Finish) -> None:
         ps.update(target["id"], status="failed", note=(fin.error or "Failed")[:500])
     elif fin.status == "cancelled":
         if target["status"] != "skipped":
-            ps.update(target["id"], status="skipped", note="Cancelled.")
+            ps.update(target["id"], status="skipped",
+                      note=f"Moved on: {fin.need.reason}"[:500] if fin.need else "Cancelled.")  # fmt: skip
     elif fin.status == "queued":
         ps.update(target["id"], status="queued")
     elif fin.status == "needs_you" and fin.need is not None:
@@ -650,10 +690,7 @@ async def place_finished(fin: Finish) -> None:
             need_reason=fin.need.reason, need_until=iso_utc(now_utc() + WAIT_FOR_JOE),
         )  # fmt: skip
         # Mark the payload so the restarted job knows Joe has been.
-        job = fin.store.require(fin.job.id)
-        payload = {**job.payload, "resumed_after_joe": True}
-        with fin.store._connect() as db:
-            db.execute("UPDATE agent_jobs SET payload = ? WHERE id = ?", (json.dumps(payload), job.id))
+        fin.store.update_payload(fin.job.id, {"resumed_after_joe": True})
 
 
 PROMOTE_EVENT = TaskSpec(
@@ -704,6 +741,7 @@ PROMOTE_POST = TaskSpec(
     tools=(
         *b.tools(b.READ_TOOLS, b.ACT_TOOLS, b.LOGIN_TOOLS),
         Tool(web_search, takes_ctx=True),
+        Tool(email_site, takes_ctx=True),
     ),
     render_prompt=render_post_prompt,
     configure=_configure_post,
@@ -712,7 +750,8 @@ PROMOTE_POST = TaskSpec(
     on_start=place_starting,
     on_finish=place_finished,
     history_processors=(b.keep_recent_pages,),
-    max_steps=150,  # long sign-up forms in Joe's Chrome take many steps; a stuck job stops early (tools.browser)
+    max_steps=150,  # long sign-up forms take many steps; a stuck job stops early (tools.browser)
     max_minutes=60,
     uses_browser=True,
+    waits_for_joe=False,
 )

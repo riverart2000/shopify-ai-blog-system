@@ -216,10 +216,15 @@ async def _run_job(
             jlog.info("job.cancelled")
             return "cancelled"
         except NeedsJoe as need:
+            finish.need = need
+            if not spec.waits_for_joe and need.site != "Chrome":  # Chrome being closed isn't the place's fault
+                audit.write("moved_on", site=need.site, url=need.url, reason=need.reason)
+                store.mark_cancelled(job.id, f"Moved on: {need.reason}"[:500])
+                jlog.info("job.moved_on", site=need.site)
+                return "cancelled"
             # Park the job; the page goes to Joe on the Mac (on_finish) and it starts over when he's done.
             audit.write("needs_joe", site=need.site, url=need.url, reason=need.reason)
             store.wait_for_joe(job.id, now() + WAIT_FOR_JOE, need.reason)
-            finish.need = need
             if browser is not None:
                 await hand_to_joe(browser, deps, job, store, need)
             jlog.info("job.needs_joe", site=need.site)

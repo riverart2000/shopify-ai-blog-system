@@ -30,8 +30,9 @@ DONE_OK = ("posted", "already_listed")
 WAIT_FOR_JOE = timedelta(hours=24)
 MAX_ASKS = 2  # a place that needs Joe more often than this is skipped
 
-# "Careful" pacing for groups and forums (Joe's choice): per event per day, gap between any two such posts.
-PACED_KINDS = ("group", "forum")
+# "Careful" pacing for Facebook groups, to protect Joe's own Facebook account.
+# Per event per day, gap between any two such posts.
+PACED_KINDS = ("group",)
 PER_DAY = 5
 GAP = timedelta(minutes=20)
 DAY_START, DAY_END = 9, 21  # UK hours when group posts go out
@@ -170,7 +171,7 @@ class PromotionStore:
         return [
             t
             for t in self.for_promotion(promotion_id)
-            if t["status"] in DONE_OK and t["kind"] in PACED_KINDS + ("listing",)
+            if t["status"] in DONE_OK and t["kind"] in ("group", "forum", "listing")
         ]
 
     def counts(self, promotion_id: int) -> dict[str, int]:

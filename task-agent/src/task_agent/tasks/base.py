@@ -85,6 +85,8 @@ class TaskSpec:
     # (max steps, max minutes) read when a job runs, for a task type whose limits are in a settings file.
     limits: Callable[[], tuple[int, int]] | None = None
     uses_browser: bool = False
+    # False: a step only a person can do ends the job with the reason, instead of parking it for a day.
+    waits_for_joe: bool = True
 
     @property
     def tool_names(self) -> list[str]:
