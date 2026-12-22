@@ -245,7 +245,7 @@ class DigestIMAP(FakeIMAP):
         msg["From"] = "HARO <requests@helpareporter.com>"
         msg["Subject"] = "HARO digest"
         msg["Message-ID"] = "<d1@helpareporter.com>"
-        msg["Date"] = "Thu, 17 Dec 2026 09:00:00 +0000"
+        msg["Date"] = now()
         plain = "\n\n".join(f"{n}) Request {n}: " + "y" * 900 for n in range(1, 41))
         msg.set_content(plain)
         msg.add_alternative("<html><body>" + plain.replace("\n", "<br>") + "</body></html>", subtype="html")

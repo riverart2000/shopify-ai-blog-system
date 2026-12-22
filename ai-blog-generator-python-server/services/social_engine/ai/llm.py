@@ -115,12 +115,14 @@ class OpenAICompatibleProvider:
         *,
         max_attempts: int = 2,
         strict_json: bool = True,
+        thinking_tokens: int = 0,
     ) -> None:
         self.base_url = (base_url or "").rstrip("/")
         # True: ask the server to force JSON (response_format). On oMLX that runs a grammar, which switches off
         # Gemma's speed-up drafter (about 13 instead of 30 tokens/s), so the local model asks in words instead and
         # the router's own checks and repair round catch a bad reply.
         self.strict_json = strict_json
+        self.thinking_tokens = thinking_tokens
         self.model = model
         self.api_key = api_key or ""
         self.timeout = float(timeout)
@@ -152,6 +154,12 @@ class OpenAICompatibleProvider:
             payload["max_tokens"] = request.max_tokens
         if request.json_mode and self.strict_json:
             payload["response_format"] = {"type": "json_object"}
+        elif request.json_mode:
+            # Callers size max_tokens for the answer, but thinking counts towards it too. Mistral only thinks less
+            # when asked not to think, so it also gets room for it.
+            payload["chat_template_kwargs"] = {"enable_thinking": False}
+            if request.max_tokens:
+                payload["max_tokens"] = request.max_tokens + self.thinking_tokens
         return payload
 
     async def complete(self, request: LLMRequest, ctx: CallContext, *, operation: str = "llm.complete") -> LLMResponse:
@@ -599,7 +607,7 @@ def primary_provider(settings: AISettings) -> OpenAICompatibleProvider:
     name = "gemma" if "gemma" in settings.model.lower() else "local"
     return OpenAICompatibleProvider(
         settings.base_url, settings.model, api_key=settings.api_key(), timeout=settings.timeout_seconds, name=name,
-        strict_json=settings.strict_json,
+        strict_json=settings.strict_json, thinking_tokens=settings.thinking_tokens,
     )
 
 
@@ -630,6 +638,7 @@ async def check_llm(settings: AISettings) -> dict:
     provider = OpenAICompatibleProvider(
         settings.base_url, settings.model, api_key=settings.api_key(),
         timeout=min(float(settings.timeout_seconds), 120.0), max_attempts=1, strict_json=settings.strict_json,
+        thinking_tokens=settings.thinking_tokens,
     )
     if not settings.base_url or not settings.model:
         result.update(status="not_configured", error=no_local_model(), latency_ms=0)

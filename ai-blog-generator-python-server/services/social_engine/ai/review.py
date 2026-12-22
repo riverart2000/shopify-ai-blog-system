@@ -154,6 +154,7 @@ async def _vision_check(
     provider = OpenAICompatibleProvider(
         ai.base_url, ai.vision_model, api_key=ai.api_key(), timeout=min(float(ai.timeout_seconds), 180.0),
         name="vision", max_attempts=1, strict_json=ai.strict_json,
+        thinking_tokens=ai.thinking_tokens,
     )
     request = LLMRequest(
         system=prompts.vision_system(sctx.settings.voice),

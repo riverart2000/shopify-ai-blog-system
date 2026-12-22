@@ -156,6 +156,10 @@ async def test_local_gemma_asks_for_json_in_words_so_the_drafter_can_run(se_db):
     await primary_provider(AISettings()).complete(LLMRequest(system="sys", prompt="hello"), se_http.CallContext())
     body = fake.bodies[0]
     assert "response_format" not in body and body["messages"][-1]["content"] == "hello" + _JSON_ONLY_SUFFIX
+    assert body["chat_template_kwargs"] == {"enable_thinking": False}
+
+    small = primary_provider(AISettings(thinking_tokens=1000)).build_payload(LLMRequest(prompt="hello", max_tokens=32))
+    assert small["max_tokens"] == 1032  # the answer's limit plus room to think
 
     await primary_provider(AISettings(strict_json=True)).complete(LLMRequest(prompt="hello"), se_http.CallContext())
     assert fake.bodies[1]["response_format"] == {"type": "json_object"}
@@ -727,7 +731,8 @@ async def test_review_rejects_low_score_critical_issues_and_failed_vision(sctx, 
     await review_post(sctx, post={"id": "q", "content_type": "quote"}, captions=captions, products=[], texts=texts)
     assert "Ships" not in fake.prompt().split("CAPTIONS PER NETWORK")[0]
     # The review gets the shared token budget: the model thinks first, and 900 tokens ran out.
-    assert json.loads(fake.requests[0].content)["max_tokens"] == sctx.settings.ai.max_tokens
+    assert json.loads(fake.requests[0].content)["max_tokens"] == (
+        sctx.settings.ai.max_tokens + sctx.settings.ai.thinking_tokens)
 
 
 @pytest.mark.asyncio

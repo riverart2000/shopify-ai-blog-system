@@ -1,7 +1,7 @@
 # Task Agent
 
 Background agents that do web, email and promotion work, **one job at a time**, on the local
-Gemma 4 31B model served by oMLX (the same one the Social Engine uses,
+model set in `~/.config/local-ai` (the same one the Social Engine uses,
 with thinking turned on for agent work). Spec: `../TASK-AGENT.md`.
 
 ## Status
@@ -207,17 +207,12 @@ incomplete the Task Agent stops with a message naming the file and the problem (
 Social Autopilot instead switches to its fallback model and its AI check says why). Without a `vision_model`,
 images go to the text model.
 
-To change models:
-1. In oMLX, give the new model the same model settings as the current one (speed-up drafter, context window), pin it,
-   and unpin and unload the old one.
-2. Edit the file. Social Autopilot picks it up at once.
-3. Restart the Task Agent and run `node scripts/sync-local-model.mjs` in ~/openclaw.
+To change models, run `local-llm use <name>` (`local-llm list` shows the saved ones). It updates oMLX, `model.json`,
+OpenClaw and the Task Agent; Social Autopilot reads the new file by itself. `model.json` is generated, so don't edit it.
 
-One model does text and images, with oMLX's speed-up drafter, so oMLX never swaps models (a swap while one was busy
-made a campaign run fail on 30 Oct). It's a Gemma 4 31B: chosen on 31 Oct as the most careful on research (no
-invented details), and switched from 8-bit to 6-bit on 5 Nov (6.5 GB less memory, 10–25% faster, the same answers in
-a side-by-side test). Use the chat (`-it`) version: the plain one is the base model, which doesn't follow
-instructions. The Task Agent turns thinking on per request; the Social Engine keeps it off.
+One model does text and images, because two large ones don't fit in memory. Since 22 Dec 2026 it's Mistral 5 Nano 95B,
+in its own runtime that oMLX forwards to. It always thinks a little, even when asked not to. The Task Agent asks for
+thinking; Social Autopilot asks for none and adds `ai.thinking_tokens` to each reply limit so the answer isn't cut off.
 
 ## How a job runs
 1. A job is queued in `data/task_agent.db` (a repeated `--key` never creates a second job).

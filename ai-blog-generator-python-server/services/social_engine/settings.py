@@ -259,6 +259,8 @@ class AISettings(_Model):
     # Force JSON with the server's grammar. Off: the prompt asks for JSON and replies are checked and repaired here,
     # which lets oMLX's speed-up drafter run (it can't with a grammar). Turn on only if replies keep failing to parse.
     strict_json: bool = False
+    # Extra reply tokens for the local model's thinking, on top of each call's own limit for the answer.
+    thinking_tokens: int = Field(4096, ge=0, le=16384)
     vision_model: str = Field(default_factory=lambda: _shared_value("vision_model"))
     # A Models-page model asked for a second opinion only when Gemma rejects a
     # post on its wording; if it finds nothing blocking, the post is approved.
