@@ -2,7 +2,7 @@
 Retry.
 
 A promotion is a `promote_event` job. It plans the places, then each listing site, group or forum gets its own
-`promote_post` job (`parent_id` = the promotion). Groups and forums are paced so the account isn't flagged as spam.
+`promote_post` job (`parent_id` = the promotion). Facebook groups are paced so the account isn't flagged as spam.
 """
 
 from __future__ import annotations
@@ -10,6 +10,7 @@ from __future__ import annotations
 import asyncio
 import json
 import mimetypes
+import random
 from collections import defaultdict
 from datetime import datetime, timedelta
 from pathlib import Path
@@ -34,7 +35,7 @@ MAX_ASKS = 2  # a place that needs Joe more often than this is skipped
 # Per event per day, gap between any two such posts.
 PACED_KINDS = ("group",)
 PER_DAY = 5
-GAP = timedelta(minutes=20)
+GAP_MINUTES = (30, 60)  # a random wait in this range between two group posts
 DAY_START, DAY_END = 9, 21  # UK hours when group posts go out
 STOP_BEFORE_EVENT = timedelta(hours=2)
 MAX_IMAGE_BYTES = 8_000_000
@@ -62,6 +63,14 @@ def parse_local(value: str, tz: ZoneInfo) -> datetime | None:
     return parsed if parsed.tzinfo else parsed.replace(tzinfo=tz)
 
 
+def day_start(local: datetime) -> datetime:
+    return local.replace(hour=DAY_START, minute=random.randint(0, 45), second=0, microsecond=0)
+
+
+def random_gap() -> timedelta:
+    return timedelta(seconds=random.randint(*(m * 60 for m in GAP_MINUTES)))
+
+
 def pace(
     count: int,
     *,
@@ -70,20 +79,20 @@ def pace(
     event_start: datetime | None,
     tz: ZoneInfo,
     per_day: int = PER_DAY,
-    gap: timedelta = GAP,
 ) -> list[datetime | None]:
-    """Times for `count` group/forum posts: daytime only, at most `per_day` a day, `gap` apart (also after any
-    group post already scheduled), never later than two hours before the event. None = too late to post."""
-    t = start if last_paced is None else max(start, last_paced + gap)
+    """Times for `count` group/forum posts: daytime only, at most `per_day` a day, a random 30-60 minutes
+    apart (also after any group post already scheduled), never later than two hours before the event.
+    None = too late to post."""
+    t = start if last_paced is None else max(start, last_paced + random_gap())
     per: dict[Any, int] = defaultdict(int)
     slots: list[datetime | None] = []
     for _ in range(count):
         for _guard in range(400):
             local = t.astimezone(tz)
             if local.hour < DAY_START:
-                t = local.replace(hour=DAY_START, minute=0, second=0, microsecond=0)
+                t = day_start(local)
             elif local.hour >= DAY_END or per[local.date()] >= per_day:
-                t = (local + timedelta(days=1)).replace(hour=DAY_START, minute=0, second=0, microsecond=0)
+                t = day_start(local + timedelta(days=1))
             else:
                 break
         if event_start is not None and t > event_start - STOP_BEFORE_EVENT:
@@ -91,7 +100,7 @@ def pace(
             continue
         slots.append(t)
         per[t.astimezone(tz).date()] += 1
-        t = t + gap
+        t = t + random_gap()
     return slots
 
 
@@ -165,6 +174,35 @@ class PromotionStore:
                 PACED_KINDS,
             ).fetchone()
         return datetime.fromisoformat(row["t"]) if row and row["t"] else None
+
+    def keep_apart(self, tz: ZoneInfo) -> None:
+        """After a group post goes out: move the queued ones that would now follow too closely (the worker can run
+        late, and then several are due at once)."""
+        with self.store._connect() as db:
+            rows = db.execute(
+                f"""SELECT * FROM promotion_targets WHERE kind IN ({", ".join("?" for _ in PACED_KINDS)})
+                      AND status = 'queued' AND job_id IS NOT NULL AND scheduled_at IS NOT NULL
+                    ORDER BY scheduled_at""",
+                PACED_KINDS,
+            ).fetchall()
+        last = now()
+        for row in rows:
+            when = datetime.fromisoformat(row["scheduled_at"])
+            if when < last + timedelta(minutes=GAP_MINUTES[0]):
+                event = self.store.require(row["job_id"]).payload.get("event") or {}
+                # shortcut: posts pushed to the next day skip its daily limit, count them if it matters
+                slot = pace(1, start=last, last_paced=last, tz=tz,
+                            event_start=parse_local(str(event.get("starts_at") or ""), tz))[0]  # fmt: skip
+                if slot is None:
+                    self.store.cancel(row["job_id"])
+                    self.update(row["id"], status="skipped", note="Too close to the event to post at a polite pace.")
+                    continue
+                when = slot
+                with self.store._connect() as db:
+                    db.execute("UPDATE agent_jobs SET run_at = ? WHERE id = ? AND status = 'queued'",
+                               (iso(when), row["job_id"]))  # fmt: skip
+                self.update(row["id"], scheduled_at=iso(when))
+            last = when
 
     def reusable(self, promotion_id: int) -> list[dict[str, Any]]:
         """Places that worked last time (for a cloned promotion)."""

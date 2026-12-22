@@ -47,7 +47,7 @@ DuckDuckGo and Bing as backups.
    listing sites (only for our own events), Facebook groups (starting with the ones Joe is in) and
    forums. Every place must have come up in a search or page, or the plan is sent back.
 2. Each place becomes a `promote_post` job (`parent_id` = the promotion; hidden in the task list).
-   Listing sites go first. Facebook groups are paced: at most 5 a day per event, 20 minutes apart
+   Listing sites go first. Facebook groups are paced: at most 5 a day per event, a random 30-60 minutes apart
    (after any group post already planned), 09:00–21:00, never in the last 2 hours before the event.
 3. The event type's own Facebook Page and LinkedIn Page become places too (posted as the Page, in Chrome).
    Social Autopilot is only for Bio Luxe Lab, so promotions never post through it.
@@ -58,6 +58,8 @@ DuckDuckGo and Bing as backups.
    final report. **Edit** on a task that hasn't started (queued, failed or cancelled) changes its
    details and queues it again under the same number. **Clone** on any task copies its values into
    a new one; cloning a promotion reuses the places that worked and still looks for new ones.
+   When a site writes back, the worker (`tasks/replies.py`, every `REPLY_CHECK_MINUTES`, default 15) queues an
+   `answer_email` job: it replies if needed (at most 3 per site), and Joe gets a line on Telegram.
 6. **Event feeds** (`config/event-feeds.json`, `event_feeds.py`): once a day after 09:00 London the worker reads
    Joe's Luma profile (Luma's public profile API) and Meetup group (the page's own event data) and queues a
    promotion for each upcoming show within 60 days that has none yet. The same show on both pages (same event

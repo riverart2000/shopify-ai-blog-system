@@ -721,7 +721,8 @@ async def save_new_login(ctx: RunContext[JobDeps], site_name: str, login_url: st
 
 async def check_inbox(ctx: RunContext[JobDeps], site_name: str) -> str:
     """Look in this task's inbox for a code or link the site just sent (recent emails only). Returns only codes
-    and the site's verify/login links, never whole emails. If nothing yet, wait 20 seconds and check once more."""
+    and the site's verify/login links, never whole emails. If nothing yet, wait 20 seconds and check
+    again, up to 6 times."""
     from task_agent.event_types import EventTypeError, EventTypeStore, codes_and_links, matches_site, site_words
 
     kind = _event_type(ctx.deps)
@@ -758,8 +759,7 @@ async def check_inbox(ctx: RunContext[JobDeps], site_name: str) -> str:
     if not lines:
         return (
             f"[No email from {site_name} in the last {minutes} minutes. Wait 20 seconds (wait_for_page 20) and check "
-            "once "
-            "more; if there's still nothing, use ask_joe.]"
+            "again, up to 6 times; ask the site to send it again after the third. Still nothing: use ask_joe.]"
         )
     return wrap_untrusted("inbox", "Newest first:\n" + "\n".join(lines[:5]))
 

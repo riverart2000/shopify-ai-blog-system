@@ -167,7 +167,7 @@ class Notifier:
                     f"❌ Task {job.id} failed: {job.title}\n{job.error or ''}"[:1500],
                     [[{"text": "🔁 Try again", "callback_data": f"task:{job.id}:retry"}]],
                 )
-            elif job.created_by == "telegram":
+            elif job.created_by == "telegram" or job.type == "answer_email":
                 answer = str((job.result or {}).get("answer") or "")
                 message = await api.send_message(chat, f"✅ Task {job.id} done: {job.title}\n\n{answer[:3000]}")
             else:

@@ -197,16 +197,19 @@ class EventTypeStore:
             raise EventTypeError(f"The inbox for {kind['name']} isn't set up (Task Agent Settings → Event types).")
         return await asyncio.to_thread(fetch_recent, kind, self.imap_password(key), minutes, limit)
 
-    async def send_email(self, key: str, to: str, subject: str, body: str) -> None:
-        """Send one email from the type's own address."""
+    async def send_email(self, key: str, to: str, subject: str, body: str, *, in_reply_to: str = "") -> str:
+        """Send one email from the type's own address. Returns its Message-ID."""
         kind = self.get(key)
         if not (kind["email"] and self.inbox_ready(kind)):
             raise EventTypeError(f"The mailbox for {kind['name']} isn't set up (Task Agent Settings → Event types).")
         message = EmailMessage()
         message["From"], message["To"], message["Subject"] = kind["email"], to, subject
         message["Date"], message["Message-ID"] = format_datetime(now()), make_msgid(domain=kind["email"].split("@")[1])
+        if in_reply_to:
+            message["In-Reply-To"] = message["References"] = in_reply_to
         message.set_content(body)
         await asyncio.to_thread(smtp_send, kind, self.imap_password(key), message)
+        return str(message["Message-ID"])
 
     def _view(self, row: dict[str, Any]) -> dict[str, Any]:
         key = row["key"]
@@ -320,6 +323,10 @@ def fetch_recent(kind: dict[str, Any], password: str, minutes: int, limit: int) 
                     "subject": str(message.get("Subject", ""))[:300],
                     "received": received.astimezone(UTC),
                     "text": _body_text(message)[:20_000],
+                    "message_id": str(message.get("Message-ID", "")).strip(),
+                    "in_reply_to": str(message.get("In-Reply-To", "")).strip(),
+                    "references": str(message.get("References", "")).split(),
+                    "automatic": str(message.get("Auto-Submitted", "no")).strip().lower() != "no",
                 }
             )
             if len(found) >= limit:

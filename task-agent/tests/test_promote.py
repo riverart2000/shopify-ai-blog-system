@@ -186,7 +186,7 @@ def test_bad_links_and_emails_are_refused():
 # ── pacing ──────────────────────────────────────────────────────────────────
 
 
-def test_groups_are_paced_five_a_day_twenty_minutes_apart_in_daytime():
+def test_groups_are_paced_five_a_day_half_an_hour_or_more_apart_in_daytime():
     start = datetime(2026, 11, 2, 20, 30, tzinfo=UK)  # Monday 20:30
     event = datetime(2026, 11, 5, 19, 0, tzinfo=UK)
     slots = pace(12, start=start, last_paced=None, event_start=event, tz=UK)
@@ -197,18 +197,19 @@ def test_groups_are_paced_five_a_day_twenty_minutes_apart_in_daytime():
         assert 9 <= t.hour < 21
         by_day[t.date()] = by_day.get(t.date(), 0) + 1
     assert max(by_day.values()) <= 5
-    assert all(b - a >= timedelta(minutes=20) for a, b in zip(times, times[1:], strict=False))
-    # 20:30 and 20:50 on Monday evening, then 5 on Tuesday and 5 on Wednesday.
-    assert len(times) == 12 and sorted(by_day.values()) == [2, 5, 5]
+    assert all(b - a >= timedelta(minutes=30) for a, b in zip(times, times[1:], strict=False))
+    # What is left of Monday evening, then at most 5 a day.
+    assert len(times) == 12 and max(by_day.values()) == 5
     tight = pace(5, start=event - timedelta(hours=3), last_paced=None, event_start=event, tz=UK)
-    assert tight[3] == event - timedelta(hours=2) and tight[4] is None  # nothing in the last two hours
+    assert tight[0] and tight[4] is None  # nothing in the last two hours
+    assert all(t <= event - timedelta(hours=2) for t in tight if t)
 
 
 def test_pacing_continues_after_other_promotions_group_posts():
     start = datetime(2026, 11, 3, 10, 0, tzinfo=UK)
     last = datetime(2026, 11, 3, 11, 0, tzinfo=UK)
     first = pace(1, start=start, last_paced=last, event_start=None, tz=UK)[0]
-    assert first == last + timedelta(minutes=20)
+    assert last + timedelta(minutes=30) <= first <= last + timedelta(minutes=60)
 
 
 # ── planning ────────────────────────────────────────────────────────────────
@@ -261,7 +262,7 @@ async def test_plan_makes_places_reuses_last_time_and_adds_the_types_pages(store
     assert all(p["status"] == "queued" and p["source"] == "own" for p in pages)
     assert not any(t["kind"] == "own_social" for t in targets)
     groups = sorted(datetime.fromisoformat(t["scheduled_at"]) for t in targets if t["kind"] == "group")
-    assert all(b - a >= timedelta(minutes=20) for a, b in zip(groups, groups[1:], strict=False))
+    assert all(b - a >= timedelta(minutes=30) for a, b in zip(groups, groups[1:], strict=False))
     meetup = next(c for c in children if c.payload["name"] == "Meetup")
     assert meetup.payload["event"]["title"] == "Breathwork in Leeds" and meetup.priority == 1
 
@@ -370,6 +371,7 @@ async def test_a_listing_site_is_emailed_once_and_only_at_an_address_it_shows(st
 
     async def send(self, key, to, subject, body):
         sent.append((key, to, subject))
+        return "<ours@joebains.com>"
 
     monkeypatch.setattr(EventTypeStore, "send_email", send)
     job_id, target_id = place_job(store, settings)

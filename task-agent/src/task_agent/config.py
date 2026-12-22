@@ -43,6 +43,7 @@ class Settings(BaseSettings):
     max_steps: int = 60  # model requests per job
     max_minutes: int = 20  # wall-clock budget per job
     max_attempts: int = 3  # retries on network/model errors, with backoff
+    reply_check_minutes: int = 15  # how often to look for answers to emails a promotion sent
     output_retries: int = 3  # re-asks when the model's result fails validation
 
     # Tools

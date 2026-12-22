@@ -156,6 +156,8 @@ class PlacePayload(BaseModel):
     image_path: str = ""
     resumed_after_joe: bool = False
     emailed_to: str = ""  # the site's address this job emailed (at most one email per place, retries included)
+    email_ids: list[str] = Field(default_factory=list)  # Message-IDs we sent there, to recognise the answers
+    email_body: str = ""
 
 
 class PlaceResult(BaseModel):
@@ -538,11 +540,13 @@ async def email_site(ctx: RunContext[JobDeps], to: str, subject: str, body: str)
     p.emailed_to = to
     store.update_payload(ctx.deps.job_id, {"emailed_to": to})
     try:
-        await EventTypeStore(store).send_email(p.event_type, to, " ".join(subject.split())[:150], body.strip()[:4_000])
+        text = body.strip()[:4_000]
+        sent = await EventTypeStore(store).send_email(p.event_type, to, " ".join(subject.split())[:150], text)
     except (EventTypeError, LookupError, OSError) as exc:  # smtplib's errors are OSErrors
         p.emailed_to = ""
         store.update_payload(ctx.deps.job_id, {"emailed_to": ""})
         return f"[The email wasn't sent ({type(exc).__name__}). Finish with status failed and say so.]"
+    store.update_payload(ctx.deps.job_id, {"email_ids": [sent], "email_body": text})
     return f"Sent to {to}. Finish with status skipped now."
 
 
@@ -562,7 +566,7 @@ Work carefully, like a person who wants it done right first time. Only use tabs 
 2. Codes and verification emails: use check_inbox (this type's inbox) to get the code or link the site just sent;
    open a link with open_page. Never guess codes, and never try to get past a captcha.
    Nobody is waiting to help. If only a person can do the next step (a captcha, a code sent by text, a 2-step
-   login, a payment, a detail you don't have, or the inbox has nothing after a second check):
+   login, a payment, a detail you don't have, or the inbox still has nothing after 6 checks):
    - kind "listing": look for the site's contact email (its contact, about or submit page). If it shows one, open
      that page and call email_site with a short, friendly request to list the event and all its details, then
      finish with status skipped and say what stopped you.
@@ -666,6 +670,8 @@ async def place_finished(fin: Finish) -> None:
         if to := fin.store.require(fin.job.id).payload.get("emailed_to"):  # from code, not the model's word
             note = f"Emailed {to} asking them to list it. {note}".strip()
         ps.update(target["id"], status=result.status, result_url=result.url or None, note=note or None)
+        if target["kind"] in PACED_KINDS and result.status == "posted":
+            ps.keep_apart(ZoneInfo(fin.settings.store_timezone))
         if result.login_used and result.status in DONE_OK:
             from task_agent.accounts import AccountStore
 

@@ -48,6 +48,7 @@ from task_agent.promotion import WAIT_FOR_JOE
 from task_agent.tasks import TASKS, Finish, JobDeps
 from task_agent.tasks.affiliate import PROMOTE_LINK, SCHEDULE, TEMPLATE_KEY, notebook
 from task_agent.tasks.mentions import FIND_MENTIONS
+from task_agent.tasks.replies import queue_answers
 from task_agent.tasks.research import normalize_url
 from task_agent.templates import TemplateError, TemplateStore
 from task_agent.tools.browser import NeedsJoe
@@ -440,6 +441,13 @@ class Worker:
         self._feeds_checked = day
         return queued
 
+    async def check_replies(self) -> list[int]:
+        """Queue an answer for each site that wrote back to a promotion's email."""
+        queued = await queue_answers(self.store)
+        if queued:
+            log.info("replies.queued", job_ids=queued)
+        return queued
+
     def _mentions_skipped(self, when: str, reason: str) -> None:
         """Log why the run wasn't queued once per day and reason, not on every check."""
         if self._mentions_skip != (when, reason):
@@ -480,6 +488,14 @@ class Worker:
                 coalesce=True,
                 next_run_time=datetime.now(),
             )
+        scheduler.add_job(
+            self.check_replies,
+            "interval",
+            minutes=self.settings.reply_check_minutes,
+            max_instances=1,
+            coalesce=True,
+            next_run_time=datetime.now(),
+        )
         try:
             feed_seconds = event_feeds.load_config().check_seconds
         except event_feeds.EventFeedsError as exc:
