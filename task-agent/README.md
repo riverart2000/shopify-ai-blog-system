@@ -51,6 +51,9 @@ DuckDuckGo and Bing as backups.
    (after any group post already planned), 09:00–21:00, never in the last 2 hours before the event.
 3. The event type's own Facebook Page and LinkedIn Page become places too (posted as the Page, in Chrome).
    Social Autopilot is only for Bio Luxe Lab, so promotions never post through it.
+   Places can also be **outreach**: organisations whose people would come (offices, societies, hotels, newsletters…).
+   The agent finds its own angles and sends each one personal email, once ever per address, only to a published
+   contact address, with a line on how to opt out.
 4. A promotion never waits for Joe. When a listing site needs a person (captcha, text code, phone number), the
    agent emails the site from the event type's address instead (`email_site`: one email per place, only to an
    address shown on the open page), or leaves the place out with the reason. Other task types still hand over.

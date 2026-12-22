@@ -25,7 +25,9 @@ from task_agent.db import JobError, JobStore, iso, now
 
 log = structlog.get_logger()
 
-KIND_LABELS = {"listing": "Listing site", "group": "Facebook group", "forum": "Forum", "page": "Your Page"}
+KIND_LABELS = {
+    "listing": "Listing site", "group": "Facebook group", "forum": "Forum", "outreach": "Email", "page": "Your Page",
+}  # fmt: skip
 TERMINAL = ("posted", "already_listed", "skipped", "failed")
 DONE_OK = ("posted", "already_listed")
 WAIT_FOR_JOE = timedelta(hours=24)

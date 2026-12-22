@@ -50,7 +50,7 @@ TARGETS_TABLE = """
 CREATE TABLE IF NOT EXISTS promotion_targets (
     id            INTEGER PRIMARY KEY,
     promotion_id  INTEGER NOT NULL REFERENCES agent_jobs (id),
-    kind          TEXT NOT NULL CHECK (kind IN ('listing', 'group', 'forum', 'page', 'own_social')),
+    kind          TEXT NOT NULL CHECK (kind IN ('listing', 'group', 'forum', 'outreach', 'page', 'own_social')),
     name          TEXT NOT NULL,
     url           TEXT NOT NULL DEFAULT '',
     why           TEXT NOT NULL DEFAULT '',
@@ -431,14 +431,14 @@ class JobStore:
             db.close()
 
     def _migrate_targets_table(self) -> None:
-        """Rebuild promotion_targets from before event types (no 'page' kind, no 'own' source)."""
+        """Rebuild promotion_targets from before event types or outreach (no 'page' or 'outreach' kind)."""
         db = sqlite3.connect(self.path, timeout=30, isolation_level=None)
         db.row_factory = sqlite3.Row
         try:
             row = db.execute(
                 "SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'promotion_targets'"
             ).fetchone()
-            if not row or "'page'" in row["sql"]:
+            if not row or "'outreach'" in row["sql"]:
                 return
             old_columns = [r["name"] for r in db.execute("PRAGMA table_info(promotion_targets)")]
             db.execute("PRAGMA foreign_keys=OFF")

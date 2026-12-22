@@ -122,7 +122,7 @@ class EventDetails(BaseModel):
 
 
 class Place(BaseModel):
-    kind: Literal["listing", "group", "forum"]
+    kind: Literal["listing", "group", "forum", "outreach"]
     name: str = Field(min_length=2, max_length=200)
     url: str = Field(description="The exact web address of the site, group or forum (one you saw)")
     why: str = Field("", max_length=400, description="Why it suits this event")
@@ -140,7 +140,7 @@ class PromotionPlan(BaseModel):
 class PlacePayload(BaseModel):
     target_id: int
     promotion_id: int
-    kind: Literal["listing", "group", "forum", "page"]
+    kind: Literal["listing", "group", "forum", "outreach", "page"]
     name: str
     url: str
     why: str = ""
@@ -215,6 +215,15 @@ join, post or change anything while planning.
      https://www.facebook.com/groups/joins/ in the browser. Prefer groups whose rules allow events or promotions.
    - kind "forum": community sites where event posts are allowed: Reddit communities for the town or topic,
      Nextdoor, local forums and noticeboards.
+   - kind "outreach": an organisation we email personally, because its people would come or it can tell many who would.
+     This is where you earn your keep, so be inventive. First think hard about who would love this event and why they'd
+     come on that date, then who already has those people's attention: for example offices near the venue with a
+     social club, student societies, language schools, hostels and hotels that suggest things to do, newsletters,
+     podcasts, local bloggers and press, clubs whose members want a night out, nearby businesses that could swap a
+     mention. Don't stop at these examples: find angles nobody else would think of. In "why", write the angle: who
+     they reach and the one reason they'd say yes. Give the page that shows their public contact email. Only
+     organisations with an address published for enquiries, never a private person's own address. Only if it's our
+     own event. Aim for about half of the places, all different kinds of organisation.
    Check each one is real, active and suits this event, and give its exact address. Never invent a place or an
    address: only use ones you saw in a search result or a page.
 3. For each place say which of Joe's accounts to use there, if it matters (the event type's own logins, or his
@@ -432,7 +441,7 @@ async def plan_finished(fin: Finish) -> None:
         if too_late:
             ps.update(target_id, status="skipped", note="The event has already started.")
             continue
-        if place.kind == "listing" and not payload.my_event:
+        if place.kind in ("listing", "outreach") and not payload.my_event:
             ps.update(target_id, status="skipped", note="Not our event, so it's shared but not listed as ours.")
             continue
         if place.kind in PACED_KINDS:
@@ -521,17 +530,25 @@ def iso_utc(value: datetime) -> str:
 
 
 async def email_site(ctx: RunContext[JobDeps], to: str, subject: str, body: str) -> str:
-    """Email a listing site, from this event type's own address, asking it to list the event. Only when its form can't
-    be finished. The address must be shown on the page that's open now. One email per place. Plain text body."""
+    """Email this place from this event type's own address: a listing site whose form can't be finished, or an
+    outreach organisation. The address must be shown on the page that's open now. One email per place. Plain
+    text body."""
     from task_agent.event_types import EMAIL, EventTypeError, EventTypeStore
 
     p, store, to = ctx.deps.payload, ctx.deps.store, to.strip().lower()
-    if store is None or p.kind != "listing" or not p.event_type or not p.my_event:
-        return "[Only listing sites can be emailed, about our own events.]"
+    if store is None or p.kind not in ("listing", "outreach") or not p.event_type or not p.my_event:
+        return "[Only listing sites and outreach places can be emailed, about our own events.]"
     if p.emailed_to:
         return f"[Already emailed {p.emailed_to} about this. Finish now.]"
     if not EMAIL.fullmatch(to):
         return "[That isn't an email address.]"
+    if p.kind == "outreach":
+        with store._connect() as db:
+            # Once ever per address, whichever show it was: nobody gets a pitch every fortnight.
+            if db.execute("SELECT 1 FROM agent_jobs WHERE type = 'promote_post' AND payload ->> '$.emailed_to' = ?",
+                          (to,)).fetchone():  # fmt: skip
+                return f"[{to} has had an email from us before. Don't write again: finish with status skipped.]"
+        body = f"{body.strip()[:3_800]}\n\nIf you'd rather not hear from us, just reply and say so."
     page = await b._page(ctx.deps)
     shown = {a.lower().rstrip(".") for a in _EMAIL_IN_TEXT.findall(await page.aria_snapshot(mode="ai", timeout=15_000))}
     if to not in shown:
@@ -585,6 +602,12 @@ Work carefully, like a person who wants it done right first time. Only use tabs 
    if that needs approval, finish skipped with note "asked to join". Otherwise write a short, friendly post in
    your own words for this audience: what it is, when, where, price and the link, tagging the handles given if
    the site supports it. Write it fresh for this place; don't paste the same text everywhere.
+   kind "outreach": read their site first, so you know who they are and what they care about. Open the page that shows
+   their contact email and call email_site once. Write like a friendly person, not a mailshot: under 150 words, a
+   subject line made for them, why it suits their people in particular, date, time, venue, price, booking link,
+   and one easy thing to ask of them. Say you're writing for the event's organiser. Only use facts from the event
+   details: no made-up reviews or numbers, and no discounts, free tickets or money offers unless Joe's notes give
+   them. Then finish with status skipped (it's recorded as emailed). No form, sign-up or post is needed.
 5. Press the final Post / Publish / Submit button yourself. Then open the new listing or post to check it's live
    (or waiting for the site's approval) and finish with status posted and its address.
 
@@ -592,7 +615,7 @@ Only enter details you were given: the event's own details, this event type's em
 anything up (no invented phone numbers, addresses, names or links). Leave optional boxes you have nothing for
 empty; if a required box needs something you don't have (a phone number, say), treat it as in step 2.
 Never pay, change account or privacy settings, delete anything, message people privately
-(email_site to a listing site is fine), or post twice in the
+(email_site to a listing site or outreach place is fine), or post twice in the
 same place. If the site is broken or refuses, finish with status failed and say why in the note.
 """
 
@@ -668,7 +691,10 @@ async def place_finished(fin: Finish) -> None:
         result = PlaceResult.model_validate(fin.output)
         note = result.note
         if to := fin.store.require(fin.job.id).payload.get("emailed_to"):  # from code, not the model's word
-            note = f"Emailed {to} asking them to list it. {note}".strip()
+            asked = " asking them to list it" if target["kind"] == "listing" else ""
+            note = f"Emailed {to}{asked}. {note}".strip()
+            if target["kind"] == "outreach":
+                result.status = "posted"
         ps.update(target["id"], status=result.status, result_url=result.url or None, note=note or None)
         if target["kind"] in PACED_KINDS and result.status == "posted":
             ps.keep_apart(ZoneInfo(fin.settings.store_timezone))
@@ -733,8 +759,8 @@ PROMOTE_EVENT = TaskSpec(
     prepare=prepare_plan,
     on_finish=plan_finished,
     history_processors=(b.keep_recent_pages,),
-    max_steps=60,
-    max_minutes=45,
+    max_steps=120,  # room to think of outreach angles and check each one
+    max_minutes=60,
     uses_browser=True,
 )
 

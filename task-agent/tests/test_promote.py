@@ -391,6 +391,41 @@ async def test_a_listing_site_is_emailed_once_and_only_at_an_address_it_shows(st
     assert PromotionStore(store).get(target_id)["note"] == "Emailed events@meetup.com asking them to list it. Captcha."
 
 
+async def test_outreach_is_one_personal_email_ever_per_address(store, settings, monkeypatch):
+    from task_agent.event_types import EventTypeStore
+
+    sent = []
+
+    async def send(self, key, to, subject, body):
+        sent.append((to, body))
+        return "<ours@joebains.com>"
+
+    monkeypatch.setattr(EventTypeStore, "send_email", send)
+    notes = []
+    for _ in range(2):  # the same organisation is picked for two shows
+        job_id, target_id = place_job(store, settings, kind="outreach")
+        store.update_payload(job_id, {"event_type": "comedy"})
+        hub = FakeBrowser()
+        hub.pages[f"job:{job_id}"] = ContactPage("https://www.meetup.com/contact")
+        turns = iter(["events@meetup.com"])
+
+        def model(messages, info: AgentInfo, turns=turns) -> ModelResponse:
+            if to := next(turns, None):
+                args = {"to": to, "subject": "A night out for your team", "body": "Hello"}
+                return ModelResponse(parts=[ToolCallPart("email_site", args)])
+            result = {"status": "skipped", "note": "Office near the venue."}
+            return ModelResponse(parts=[ToolCallPart(info.output_tools[0].name, result)])
+
+        assert await run_job(store.claim_next(), store, settings, FunctionModel(model), browser=hub) == "done"
+        target = PromotionStore(store).get(target_id)
+        notes.append((target["status"], target["note"]))
+    assert [to for to, _ in sent] == ["events@meetup.com"] and "rather not hear from us" in sent[0][1]
+    assert notes == [
+        ("posted", "Emailed events@meetup.com. Office near the venue."),
+        ("skipped", "Office near the venue."),
+    ]
+
+
 async def test_a_closed_chrome_waits_then_carries_on_after_done(store, settings):
     job_id, target_id = place_job(store, settings)
     hub = FakeBrowser()

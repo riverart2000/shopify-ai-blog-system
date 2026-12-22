@@ -238,6 +238,8 @@ class Notifier:
         lines = [f"📣 {job.title}: {len(targets)} place(s) planned"]
         if listings:
             lines.append(f"• {listings} listing site(s), starting now")
+        if outreach := sum(1 for t in queued if t["kind"] == "outreach"):
+            lines.append(f"• {outreach} organisation(s) to email personally")
         if paced:
             first = datetime.fromisoformat(paced[0]).timestamp()
             last = datetime.fromisoformat(paced[-1]).timestamp()
@@ -250,12 +252,17 @@ class Notifier:
             lines.append(f"• {len(skipped)} skipped: " + "; ".join(f"{t['name']} ({t['note']})" for t in skipped[:3]))
         if notes:
             lines.append(f"\n{notes}")
-        lines.append("\nI'll message you if a site needs you, and when it's all done.")
+        lines.append("\nI'll tell you when someone writes back, and when it's all done.")
         return "\n".join(lines)[:3500]
 
     def report_text(self, job: Any, targets: list[dict[str, Any]]) -> str:
         ok = [t for t in targets if t["status"] in ("posted", "already_listed")]
-        lines = [f"✅ {job.title}: finished. Live in {len(ok)} of {len(targets)} place(s)."]
+        emailed = [t for t in ok if t["kind"] == "outreach"]
+        places = [t for t in targets if t["kind"] != "outreach"]
+        lines = [f"✅ {job.title}: finished. Live in {len(ok) - len(emailed)} of {len(places)} place(s)."]
+        if emailed:
+            lines[0] += f" Emailed {len(emailed)} organisation(s)."
+
         for t in targets:
             mark = {"posted": "✅", "already_listed": "✅", "skipped": "⏭", "failed": "❌"}.get(t["status"], "•")
             detail = t.get("result_url") or t.get("note") or ""
