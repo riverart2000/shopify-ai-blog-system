@@ -150,6 +150,23 @@ on a schedule until you pause it, and keeps a notebook per link so each run carr
 - **Pause, resume, how often:** the Affiliate links page in the admin app (or `POST /api/affiliate/links/{id}`).
   Pausing the whole worker also stops runs from starting. An ended link starts again when you queue it again.
 
+## Inbox assistant (hourly)
+
+Reads Joe's mailboxes with the local model. Settings, mailboxes and the only facts it may state: `config/inbox.json`
+(restart after changing it). Code: `task_agent/inbox.py`, cards: `telegram/inbox.py`, tables `inbox_messages` and
+`inbox_checks`.
+
+- **By itself:** moves junk to the Junk folder (never deletes), and sends simple answers, requests for missing details and
+  booking links, signed as Joe's AI assistant.
+- **On Telegram (shop bot):** everything else gets a card with a draft (Send / Ignore; reply to the card to rewrite it).
+  Answering from a normal mail app closes the card at the next check. The morning summary lists what was sent and junked.
+- **Code, not the model, holds a reply back** (`Inbox._hold_back`, `reply_problems`): unverified sender (DMARC), different
+  Reply-To, bulk or automatic mail, an answer to an unknown email, Joe already in the conversation, the per-person and
+  daily limits, or money, unknown links or unknown numbers in the text. A second model check reads what is left.
+- Emails from before `auto_reply_from` are only drafted. Pausing the worker pauses this too; `"enabled": false` stops it.
+- `info@revenuemindproai.com` is left out on purpose: the recruitment engine answers it.
+- Passwords are in the Keychain (`inbox:<address>`): `uv run task-agent inbox-passwords`, JSON on stdin.
+
 ## Mentions engine (`find_mentions`, daily)
 
 Gets other sites to mention Bio Luxe Lab. Design: `docs/superpowers/specs/2026-12-17-mentions-and-deal-sites-design.md`.

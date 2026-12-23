@@ -34,7 +34,7 @@ from pydantic_ai import (
 )
 from pydantic_ai.models import Model
 
-from task_agent import affiliate, event_feeds, mentions, runtime
+from task_agent import affiliate, event_feeds, inbox, mentions, runtime
 from task_agent.accounts import AccountStore, host_matches, prefill
 from task_agent.affiliate import AffiliateError
 from task_agent.audit import AuditLog, StepRecorder
@@ -465,6 +465,12 @@ class Worker:
         self._feeds_checked = day
         return queued
 
+    async def check_inbox(self) -> None:
+        """Read Joe's mailboxes: junk to Junk, simple answers sent, the rest to Telegram (unless paused)."""
+        settings, paused = runtime.effective(self.settings, self.store)
+        if not paused:
+            await inbox.run_check(self.store, settings)
+
     async def check_replies(self) -> list[int]:
         """Queue an answer for each site that wrote back to a promotion's email."""
         queued = await queue_answers(self.store)
@@ -528,6 +534,20 @@ class Worker:
             coalesce=True,
             next_run_time=datetime.now(),
         )
+        try:
+            inbox_minutes = inbox.load_config().check_minutes
+        except inbox.InboxError as exc:
+            log.error("inbox.schedule_off", error=str(exc), hint="fix config/inbox.json, then restart")
+        else:
+            inbox.InboxStore(self.store).recover_interrupted()
+            scheduler.add_job(
+                self.check_inbox,
+                "interval",
+                minutes=inbox_minutes,
+                max_instances=1,
+                coalesce=True,
+                next_run_time=datetime.now(),
+            )
         try:
             feed_seconds = event_feeds.load_config().check_seconds
         except event_feeds.EventFeedsError as exc:

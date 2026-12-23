@@ -7,6 +7,7 @@ worker                            run forever, one job at a time
 jobs [--status S]                 list jobs
 show <id>                         one job with its steps and result
 mentions-mailbox [--stdin]        save and test the info@ password the mentions engine sends from
+inbox-passwords                   save and test the inbox assistant's mailbox passwords (JSON on stdin)
 """
 
 from __future__ import annotations
@@ -22,9 +23,10 @@ from datetime import datetime
 import structlog
 from pydantic import ValidationError
 
-from task_agent import mentions
+from task_agent import inbox, mentions
 from task_agent.config import get_settings
 from task_agent.db import JobStore
+from task_agent.keychain import set_secret
 from task_agent.promotion import MAX_IMAGE_BYTES, set_picture
 from task_agent.tasks import TASKS
 from task_agent.worker import Worker
@@ -117,6 +119,22 @@ def cmd_mentions_mailbox(from_stdin: bool) -> None:
     print("IMAP ok, SMTP ok. Folders:\n" + folders)
 
 
+def cmd_inbox_passwords() -> None:
+    """Read {"address": "password"} from stdin, save each in the Keychain and log in. Passwords are never shown."""
+    config = inbox.load_config()
+    for address, password in json.load(sys.stdin).items():
+        set_secret(inbox.secret_name(address), password)
+        box = next((b for b in config.mailboxes if b.address == address), None)
+        if box is None:
+            print(f"{address}: saved (not read by the assistant)")
+            continue
+        try:
+            inbox.Mailbox(config, box).sent_to("nobody@example.com")
+            print(f"{address}: saved, login ok")
+        except Exception as exc:
+            print(f"{address}: saved, but the login failed ({type(exc).__name__})")
+
+
 def main(argv: list[str] | None = None) -> None:
     parser = argparse.ArgumentParser(prog="task-agent", description="Background task agents (one job at a time)")
     parser.add_argument("--json-logs", action="store_true", help="JSON log lines (for launchd/n8n)")
@@ -141,6 +159,7 @@ def main(argv: list[str] | None = None) -> None:
     s.add_argument("job_id", type=int)
     box = sub.add_parser("mentions-mailbox", help="Save and test the info@ mailbox password the mentions engine uses")
     box.add_argument("--stdin", action="store_true", help="read the password from one line of stdin (no prompt)")
+    sub.add_parser("inbox-passwords", help="Save the inbox assistant's passwords: JSON on stdin")
     pic = sub.add_parser("picture", help="Give a promotion its event picture (its unfinished posts get it)")
     pic.add_argument("promotion_id", type=int)
     pic.add_argument("source", help="The picture's web address, or a picture file on this Mac")
@@ -173,6 +192,8 @@ def main(argv: list[str] | None = None) -> None:
         cmd_jobs(args.status)
     elif args.cmd == "show":
         cmd_show(args.job_id)
+    elif args.cmd == "inbox-passwords":
+        cmd_inbox_passwords()
     elif args.cmd == "mentions-mailbox":
         cmd_mentions_mailbox(args.stdin)
     elif args.cmd == "picture":

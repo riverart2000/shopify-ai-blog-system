@@ -234,6 +234,37 @@ CREATE TABLE IF NOT EXISTS affiliate_results (
     PRIMARY KEY (link_id, day)
 );
 
+-- Every email the inbox assistant looked at and what was done (task_agent.inbox).
+CREATE TABLE IF NOT EXISTS inbox_messages (
+    id           INTEGER PRIMARY KEY AUTOINCREMENT,
+    mailbox      TEXT NOT NULL,
+    uid          TEXT NOT NULL,
+    message_id   TEXT NOT NULL,
+    refs         TEXT NOT NULL DEFAULT '',
+    from_name    TEXT NOT NULL DEFAULT '',
+    from_address TEXT NOT NULL DEFAULT '',
+    reply_to     TEXT NOT NULL DEFAULT '',
+    subject      TEXT NOT NULL DEFAULT '',
+    body         TEXT NOT NULL DEFAULT '',
+    received_at  TEXT NOT NULL,
+    category     TEXT NOT NULL DEFAULT '',
+    summary      TEXT NOT NULL DEFAULT '',
+    draft        TEXT NOT NULL DEFAULT '',
+    voice        TEXT NOT NULL DEFAULT 'joe' CHECK (voice IN ('assistant', 'joe')),  -- whose sign-off it gets
+    reason       TEXT NOT NULL DEFAULT '',  -- why it was held for Joe
+    status       TEXT NOT NULL,
+    sent_id      TEXT NOT NULL DEFAULT '',  -- Message-ID of our answer
+    created_at   TEXT NOT NULL,
+    updated_at   TEXT NOT NULL,
+    UNIQUE (mailbox, message_id)
+);
+CREATE INDEX IF NOT EXISTS idx_inbox_status ON inbox_messages (status);
+CREATE TABLE IF NOT EXISTS inbox_checks (
+    mailbox    TEXT PRIMARY KEY,
+    checked_at TEXT NOT NULL,
+    error      TEXT NOT NULL DEFAULT ''
+);
+
 -- The mentions engine's notebook (task_agent.mentions).
 CREATE TABLE IF NOT EXISTS mention_pitches (
     id              INTEGER PRIMARY KEY AUTOINCREMENT,

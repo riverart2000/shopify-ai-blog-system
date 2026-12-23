@@ -19,6 +19,7 @@ from task_agent.config import Settings
 from task_agent.db import JobStore, now
 from task_agent.promotion import target_done, target_skip
 from task_agent.social import SocialClient
+from task_agent.telegram import inbox as inbox_tg
 from task_agent.telegram import mentions as mentions_tg
 from task_agent.telegram.actions import BotContext, execute
 from task_agent.telegram.assistant import AssistantDeps, answer
@@ -172,7 +173,22 @@ class TelegramBot:
         ):
             await self.edit_pitch(api, chat["id"], int(pitch), text)  # a reply to a pitch card rewrites the pitch
             return
+        if not task_bot and replied_to and (row := self.tg.card_for_message(inbox_tg.CARD, chat["id"], replied_to)):
+            await self.edit_email(api, chat["id"], int(row), text)
+            return
         await self.handle_text(api, chat["id"], text)
+
+    async def edit_email(self, api: TelegramAPI, chat_id: int, row_id: int, text: str) -> None:
+        """Joe's text becomes the answer; the old card goes and a new one with a Send button comes."""
+        result = inbox_tg.edit(self.ctx.store, row_id, text)
+        await api.send_message(chat_id, result)
+        card = self.tg.sent(inbox_tg.CARD, str(row_id))
+        if not result.startswith("Draft updated") or not card:
+            return
+        with contextlib.suppress(TelegramError):
+            await api.finish_card(card["chat_id"], card["message_id"], "✏️ Changed, see the new card below")
+        self.tg.forget(inbox_tg.CARD, str(row_id))
+        await self.notifier.inbox_cards(api, chat_id)
 
     async def edit_pitch(self, api: TelegramAPI, chat_id: int, pitch_id: int, text: str) -> None:
         """Joe's text replaces the pitch (after the shop's claim check); the old card goes, a new one is sent."""
@@ -274,6 +290,8 @@ class TelegramBot:
                     await finish("⏭ " + result)
             elif kind == "act":
                 await self._confirm(int(ref), choice == "y", finish)
+            elif kind == "inbox":
+                await self._inbox_button(api, callback, int(ref), choice, finish)
             elif kind == "mention":
                 await self._mention_button(api, callback, int(ref), choice, finish)
             else:
@@ -281,6 +299,18 @@ class TelegramBot:
         except Exception as exc:
             log.warning("telegram button %s failed: %s", callback.get("data"), exc)
             await finish(f"❌ Didn't work: {str(exc)[:200]}")
+
+    async def _inbox_button(
+        self, api: TelegramAPI, callback: dict[str, Any], row_id: int, choice: str, finish: Any
+    ) -> None:
+        """Send / Ignore on an email card. A failed send leaves the card as it is, so Joe can try again."""
+        store = self.ctx.store
+        result = await inbox_tg.send_draft(store, row_id) if choice == "send" else inbox_tg.ignore(store, row_id)
+        if result.startswith("Not sent"):
+            await api.answer_callback(callback["id"], result[:190])
+            return
+        self.tg.close_card(inbox_tg.CARD, str(row_id))
+        await finish(("✅ " if result.startswith("Sent") else "⏭ ") + result)
 
     async def _mention_button(
         self, api: TelegramAPI, callback: dict[str, Any], pitch_id: int, choice: str, finish: Any

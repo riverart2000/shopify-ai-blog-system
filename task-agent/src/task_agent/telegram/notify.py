@@ -11,10 +11,12 @@ from typing import TYPE_CHECKING, Any
 
 from task_agent.affiliate import AffiliateError
 from task_agent.db import iso, now
+from task_agent.inbox import InboxStore
 from task_agent.mentions import MentionsError
 from task_agent.promotion import KIND_LABELS, PromotionStore
 from task_agent.social import SocialError
 from task_agent.tasks import affiliate as affiliate_tasks
+from task_agent.telegram import inbox as inbox_tg
 from task_agent.telegram import mentions as mentions_tg
 from task_agent.telegram.client import TelegramAPI, TelegramError
 
@@ -95,6 +97,7 @@ class Notifier:
                 self.affiliate_notices,
                 self.mention_cards,
                 self.mention_replies,
+                self.inbox_cards,
                 self.social_errors,
                 self.morning,
                 self.weekly_review,
@@ -332,10 +335,29 @@ class Notifier:
         today = local.date().isoformat()
         if not force and (local.hour < self.ctx.settings.telegram_summary_hour or self.tg.get("summary_date") == today):
             return False
-        await api.send_message(chat, await self.summary())
+        await api.send_message(chat, "\n".join([await self.summary(), *inbox_tg.summary_lines(self.ctx.store)]))
         if not force:
             self.tg.set("summary_date", today)
         return True
+
+    # ── inbox assistant (task_agent.inbox) ─────────────────────────────────
+
+    async def inbox_cards(self, api: TelegramAPI, chat: int) -> None:
+        """One card per email that needs Joe (sent once)."""
+        for row in InboxStore(self.ctx.store).waiting():
+            ref = str(row["id"])
+            if self.tg.sent(inbox_tg.CARD, ref):
+                continue
+            message = await api.send_message(chat, inbox_tg.card_text(row)[:4000], inbox_tg.card_buttons(row))
+            self.tg.mark_sent(inbox_tg.CARD, ref, chat, message["message_id"])
+        for card in self.tg.open_cards(inbox_tg.CARD):
+            row = InboxStore(self.ctx.store).get(int(card["ref"]))
+            if row["status"] in ("waiting", "sending"):
+                continue
+            with contextlib.suppress(TelegramError):
+                outcome = inbox_tg.OUTCOMES.get(row["status"], row["status"])
+                await api.finish_card(card["chat_id"], card["message_id"], f"{outcome}: {row['subject']}")
+            self.tg.close_card(inbox_tg.CARD, card["ref"])
 
     # ── mentions engine (task_agent.mentions) ───────────────────────────────
 
