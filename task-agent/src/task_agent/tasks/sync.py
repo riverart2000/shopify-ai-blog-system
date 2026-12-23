@@ -71,7 +71,9 @@ async def prepare_sync(deps: JobDeps, payload: SyncPayload) -> str:
     try:
         added, note = await event_sync.sync_shop(deps.http, config.shop, shows, tz)
         text = f"Tickets added: {'; '.join(added)}. {note}".strip() if added else note
-        done.append(SiteResult(site=config.shop.name, status="added" if added else "in_sync", note=text))
+        done.append(
+            SiteResult(site=config.shop.name, status="failed" if note else "added" if added else "in_sync", note=text)
+        )
     except (event_sync.EventSyncError, httpx.HTTPError) as exc:  # the other pages can still be done
         done.append(SiteResult(site=config.shop.name, status="failed", note=str(exc)[:600]))
 

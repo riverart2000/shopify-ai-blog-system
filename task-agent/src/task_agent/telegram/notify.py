@@ -62,6 +62,17 @@ def why_held(post: dict[str, Any]) -> str:
     return "This campaign asks you to approve every post"
 
 
+def sync_problems(result: dict[str, Any]) -> str:
+    """The pages an event sync couldn't finish, one per paragraph. Empty when all went well."""
+    lines = []
+    for site in result.get("sites") or []:
+        if site["status"] == "needs_login":
+            lines.append(f"🔐 {site['site']}: log in to it in your Chrome, then press Try again.\n{site['note']}")
+        elif site["status"] == "failed":
+            lines.append(f"❌ {site['site']}: {site['note'] or 'failed'}")
+    return "\n\n".join(line.strip() for line in lines)
+
+
 class Notifier:
     def __init__(self, bot: TelegramBot) -> None:
         self.bot = bot
@@ -165,6 +176,12 @@ class Notifier:
                 message = await api.send_message(
                     chat,
                     f"❌ Task {job.id} failed: {job.title}\n{job.error or ''}"[:1500],
+                    [[{"text": "🔁 Try again", "callback_data": f"task:{job.id}:retry"}]],
+                )
+            elif job.type == "sync_events" and (problems := sync_problems(job.result or {})):
+                message = await api.send_message(
+                    chat,
+                    f"⚠️ {job.title} (task {job.id}): some pages need you\n\n{problems}"[:3500],
                     [[{"text": "🔁 Try again", "callback_data": f"task:{job.id}:retry"}]],
                 )
             elif job.created_by == "telegram" or job.type == "answer_email":

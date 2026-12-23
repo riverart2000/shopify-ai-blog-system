@@ -189,6 +189,26 @@ async def test_failed_task_is_reported_once_with_a_retry_button(bot, tg, store):
     )
 
 
+async def test_event_sync_reports_only_pages_with_a_problem_and_can_run_again(bot, tg, store):
+    await link(bot)
+    api = bot.api()
+    await bot.notifier.task_updates(api, 4242)
+    luma = {"site": "Luma", "status": "in_sync", "added": [], "note": ""}
+    meetup = {"site": "Meetup", "status": "needs_login", "added": [], "note": "31 Jan is missing."}
+    ids = []
+    for sites in ([luma], [luma, meetup]):
+        job_id, _ = store.enqueue("sync_events", "Sync my events", {"brief": "Sync my shows"}, [])
+        store.claim_next()
+        store.finish(job_id, {"sites": sites})
+        await bot.notifier.task_updates(api, 4242)
+        await bot.notifier.task_updates(api, 4242)
+        ids.append(job_id)
+    (alert,) = [m for m in sent(tg, "sendMessage") if "Sync my events" in m["text"]]
+    assert "Meetup: log in" in alert["text"] and "31 Jan is missing" in alert["text"] and "Luma" not in alert["text"]
+    assert alert["reply_markup"]["inline_keyboard"][0][0]["callback_data"] == f"task:{ids[1]}:retry"
+    assert store.retry(ids[1]).status == "queued"
+
+
 async def test_morning_summary_once_a_day(bot, tg, monkeypatch):
     await link(bot)
 

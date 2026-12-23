@@ -598,9 +598,10 @@ class JobStore:
             )
 
     def retry(self, job_id: int) -> Job:
-        """Put a failed or cancelled job back in the queue to start over (its old steps stay in the log)."""
+        """Put a failed or cancelled job back in the queue to start over (its old steps stay in the log).
+        A finished event sync can run again too: it only adds what's missing."""
         job = self.require(job_id)
-        if job.status not in ("failed", "cancelled"):
+        if job.status not in ("failed", "cancelled") and (job.status, job.type) != ("done", "sync_events"):
             raise JobError(f"Only failed or cancelled jobs can be retried (job {job_id} is {job.status}).")
         stamp = iso(now())
         with self._connect() as db:

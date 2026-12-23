@@ -80,6 +80,9 @@ Puts the upcoming shows on Joe's OpenComedy page on his other event pages. The p
    missing shows, copying an earlier show where the site can. It always uses **Joe's everyday Chrome** (`joes_chrome`),
    whatever `BROWSER` says. A site that is logged out is reported as `needs_login`: log in there and run it again.
 
+Joe gets a Telegram message, with a Try again button, when a page is logged out or failed, a ticket's time is wrong,
+or the whole task failed. A sync with nothing wrong sends nothing.
+
 Nothing is ever changed or deleted, so a cancelled show has to be taken down by hand. Prices aren't compared.
 
 ## Affiliate links (template `promote-affiliate-link`)
