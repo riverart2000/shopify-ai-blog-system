@@ -83,6 +83,8 @@ group's main page do, a Luma profile doesn't.
 
 1. Code (`event_sync.py`) reads the source page in Joe's Chrome (it refuses plain web readers) and compares it by start time
    with Eventbrite, Meetup and Luma's public pages. If the source can't be read, the task fails and changes nothing.
+   `monthly_limits` holds how many shows a month a site's plan allows (Meetup: 2). Shows over that are left off, latest
+   first, and noted in the result; that isn't a problem, so Telegram stays quiet.
 2. Code adds a ticket for each missing date to the shop product through the Shopify Admin API, with the last ticket's
    price and `tickets_per_show` places. A ticket with the right date but another time is reported, not changed.
 3. The agent (`tasks/sync.py`) checks Facebook and LinkedIn, which only show their events when logged in, and adds the

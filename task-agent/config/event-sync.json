@@ -10,6 +10,7 @@
     "https://www.meetup.com/global-comedy-club/events/",
     "https://luma.com/user/joebainscomedy"
   ],
+  "monthly_limits": { "meetup": 2 },
   "shop": {
     "name": "Bio Luxe Lab",
     "domain": "bioluxelab.com",

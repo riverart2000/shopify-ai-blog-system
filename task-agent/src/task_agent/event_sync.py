@@ -10,6 +10,7 @@ from __future__ import annotations
 import json
 import re
 import sqlite3
+from collections import Counter
 from datetime import datetime
 from pathlib import Path
 from typing import Any, Literal
@@ -51,6 +52,7 @@ class SyncConfig(BaseModel):
     timezone: str
     events_from: str = Field(pattern=r"^https://")  # what the template's two boxes start with
     sync_to: list[str] = Field(min_length=1)
+    monthly_limits: dict[Literal["eventbrite", "luma", "meetup"], int] = {}  # shows a month Joe's plan there allows
     shop: Shop
 
 
@@ -90,6 +92,18 @@ def sites_for(urls: list[str], shop: Shop) -> list[Site]:
             name = f"{name} ({url})"
         sites.append(Site(name=name, kind=kind, url=url))
     return sites
+
+
+def within_limit(missing: list[Show], listed: set[datetime], limit: int, tz: ZoneInfo) -> list[Show]:
+    """The missing shows, earliest first, that still fit in their month."""
+    used = Counter(f"{start.astimezone(tz):%Y-%m}" for start in listed)
+    fits = []
+    for show in missing:
+        month = f"{show.start.astimezone(tz):%Y-%m}"
+        if used[month] < limit:
+            used[month] += 1
+            fits.append(show)
+    return fits
 
 
 def ld_events(html: str) -> list[dict[str, Any]]:

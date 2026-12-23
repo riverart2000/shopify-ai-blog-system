@@ -40,7 +40,8 @@ where he is logged in. Only use tabs you opened. Do the pages one at a time:
 4. Publish it, then open the new event and check the date and time on it. Its address goes in "added".
 
 If the site says Joe's plan doesn't allow another event, or offers a trial or upgrade, close that and stop there: the
-page's status is failed, with the limit in the note. Don't try again another way.
+page's status is failed, with the limit in the note (unless its line under "Pages to do"
+says otherwise). Don't try again another way.
 
 Never change or delete an event that's already there, message or invite anyone, pay, boost, or change settings.
 Never make up details. If a page can't be finished, its status is failed with the reason in the note; go on to the
@@ -129,6 +130,7 @@ async def prepare_sync(deps: JobDeps, payload: SyncPayload) -> str:
         if site.kind == "shop":
             continue
         ask = "check every show: " + "; ".join(map(day, shows))
+        limit = config.monthly_limits.get(site.kind)
         if site.kind != "browser":
             try:
                 listed = await event_sync.listed_starts(deps.http, site)
@@ -139,7 +141,20 @@ async def prepare_sync(deps: JobDeps, payload: SyncPayload) -> str:
                 if not missing:
                     done.append(SiteResult(site=site.name, status="in_sync"))
                     continue
+                if limit is not None:
+                    fits = event_sync.within_limit(missing, listed, limit, tz)
+                    if not fits:
+                        left_off = "; ".join(map(day, missing))
+                        note = f"Left off, as your plan allows {limit} shows a month there: {left_off}"
+                        done.append(SiteResult(site=site.name, status="in_sync", note=note[:600]))
+                        continue
+                    missing = fits
                 ask = "missing: " + "; ".join(map(day, missing))
+        if limit is not None:  # shows earlier in the month count too, and the page no longer lists those
+            ask += (
+                f". Joe's plan allows {limit} shows a month here, which is fine: if the site says the limit "
+                "is reached, stop there with status in_sync (or added, if you published one), limit in note"
+            )
         pages.append((site, ask))
 
     payload.event_type = config.event_type

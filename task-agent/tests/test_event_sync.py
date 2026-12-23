@@ -19,6 +19,7 @@ from task_agent.event_feeds import LUMA_EVENTS
 from task_agent.tasks import TASKS, sync
 from task_agent.tasks.base import JobDeps
 from task_agent.tasks.sync import SiteResult, SyncPayload, SyncResult, check_sync, prepare_sync
+from task_agent.telegram.notify import sync_problems
 from task_agent.templates import TemplateError, TemplateStore
 from task_agent.worker import run_job
 
@@ -149,6 +150,23 @@ async def test_agent_only_gets_pages_with_something_to_do(config, settings):
     assert "missing: Sun 31 Jan 2027 16:00" in text and "luma.com" not in text
     # A shop that refuses is reported, and doesn't stop the other pages.
     assert [(d.site, d.status) for d in payload.done] == [("Shop", "failed"), ("Luma", "in_sync")]
+
+
+@respx.mock
+@pytest.mark.parametrize(("listed", "to_do"), [(("03", "17"), None), (("03",), "Sun 17 Jan 2027 16:00")])
+async def test_a_full_month_is_not_a_problem(config, settings, listed, to_do):
+    config.monthly_limits = {"meetup": 2}
+    events = [{"eventUrl": d, "dateTime": f"2027-01-{d}T16:00:00Z", "status": "ACTIVE"} for d in listed]
+    respx.get(MEETUP).respond(text=f'<script id="__NEXT_DATA__">{json.dumps(events)}</script>')
+    payload = SyncPayload(brief="Sync my shows", sync_to=MEETUP)
+    async with httpx.AsyncClient() as http:
+        text = await prepare_sync(JobDeps(1, settings, http, payload=payload, browser=Chrome(THREE)), payload)
+    if to_do:
+        assert payload.to_do == ["Meetup"] and f"missing: {to_do}. Joe's plan allows 2" in text
+    else:
+        assert payload.to_do == [] and payload.done[0].status == "in_sync"
+        assert "Sun 31 Jan 2027" in payload.done[0].note
+        assert sync_problems({"sites": [payload.done[0].model_dump()]}) == ""
 
 
 def test_result_must_cover_every_page_and_only_name_opened_events():
