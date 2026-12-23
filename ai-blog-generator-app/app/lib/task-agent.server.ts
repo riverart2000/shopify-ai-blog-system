@@ -248,13 +248,24 @@ export function formFieldValues(form: FormData): Record<string, string> {
   return values;
 }
 
-/** Cancel / retry one job: the shared action for the overview, task list and task pages. */
+/** Cancel, retry, run again, pin or schedule one job: the shared action for the overview, task list and task pages. */
 export async function handleJobIntent(intent: string, form: FormData): Promise<AgentActionResult> {
   const jobId = formString(form, "job_id");
   return runAgentIntent(intent, async () => {
     if (!jobId) throw new TaskAgentError("No task was given.", { type: "validation" });
     if (intent === "cancel" || intent === "retry") {
       const result = await taFetch<JobActionResponse>(`/jobs/${seg(jobId)}/${intent}`, { method: "POST" });
+      return { message: result.message };
+    }
+    const change = {
+      again: { path: "again", body: {} },
+      pin: { path: "pin", body: { pinned: true } },
+      unpin: { path: "pin", body: { pinned: false } },
+      daily: { path: "daily", body: { at: formString(form, "at") } },
+      daily_off: { path: "daily", body: { at: "" } },
+    }[intent];
+    if (change) {
+      const result = await taFetch<JobActionResponse>(`/jobs/${seg(jobId)}/${change.path}`, { body: change.body });
       return { message: result.message };
     }
     throw new TaskAgentError(`Unknown action “${intent}”.`, { type: "validation" });

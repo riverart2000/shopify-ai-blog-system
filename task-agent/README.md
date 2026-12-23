@@ -69,11 +69,20 @@ DuckDuckGo and Bing as backups.
    type and start) is one promotion with both links plus the feed's `always_include` links; it starts 12 days
    before the show. Any show whose own link is in a promotion already (done, queued or cancelled) is left alone.
 
-## Sync events (template `sync-events`)
-Puts the upcoming shows on Joe's OpenComedy page on his other event pages. The pages are in `config/event-sync.json`.
+## Run again, pin and daily
+Any task started from a template has **Run again** once it's done (a fresh copy; the old one keeps its result), **Edit**
+(on a finished task it changes the next run only), **Pin** (stays at the top of the Tasks page) and, on its own page,
+**Run daily at**. The worker checks every minute (`check_daily_tasks`): one copy a day, late if the Mac was off, never while
+the last copy is still going. A daily run that can't start shows as a failed task, so Telegram reports it.
 
-1. Code (`event_sync.py`) reads OpenComedy in Joe's Chrome (it refuses plain web readers) and compares it by start time
-   with Eventbrite, Meetup and Luma's public pages. If OpenComedy can't be read, the task fails and changes nothing.
+## Sync events (template `sync-events`)
+Copies the upcoming events on one page to Joe's other event pages. The form has two boxes: **where to get the events**
+(one link) and **where to sync them to** (one link per line). They start with the pages in `config/event-sync.json`; the
+shop's Shopify settings are there too. The source has to publish its event data: OpenComedy, Eventbrite and a Meetup
+group's main page do, a Luma profile doesn't.
+
+1. Code (`event_sync.py`) reads the source page in Joe's Chrome (it refuses plain web readers) and compares it by start time
+   with Eventbrite, Meetup and Luma's public pages. If the source can't be read, the task fails and changes nothing.
 2. Code adds a ticket for each missing date to the shop product through the Shopify Admin API, with the last ticket's
    price and `tickets_per_show` places. A ticket with the right date but another time is reported, not changed.
 3. The agent (`tasks/sync.py`) checks Facebook and LinkedIn, which only show their events when logged in, and adds the

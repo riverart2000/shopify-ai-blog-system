@@ -18,6 +18,9 @@ export type JobSummary = {
   created_by: string;
   cancel_requested: boolean;
   step_count: number;
+  pinned: boolean;
+  /** "09:00" (UK time): a fresh copy starts then every day. */
+  daily_at: string | null;
   /** A promotion's per-place jobs point at the promotion's job (the list hides them). Older backends omit it. */
   parent_id?: number | null;
 };

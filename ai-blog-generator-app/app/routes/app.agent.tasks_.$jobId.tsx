@@ -2,7 +2,7 @@ import type { ActionFunctionArgs, LoaderFunctionArgs } from "react-router";
 import { Form, Link, useActionData, useLoaderData } from "react-router";
 
 import {
-  ACTIVE_TARGET_STATUSES, AgentTime, JobActions, JobStatusBadge, LoadError, TARGET_STATUS, elapsed, formatEventWhen, formatMs,
+  ACTIVE_TARGET_STATUSES, AgentTime, DailyForm, JobActions, JobStatusBadge, LoadError, TARGET_STATUS, elapsed, formatEventWhen, formatMs,
   isoToEpoch, shortArgs, stepOutcome, targetKindLabel, taskTypeLabel, toolLabel,
 } from "../components/agent/parts";
 import { ActionBanner, Badge, Card, EmptyState, Hidden, JsonBlock, StatusBadge, useBusy, usePolling } from "../components/social/ui";
@@ -358,21 +358,12 @@ export default function AgentTaskDetail() {
               <JobStatusBadge job={job} />
               <Badge tone="neutral">{taskTypeLabel(job.type)}</Badge>
               {job.priority ? <Badge tone="info">Priority {job.priority}</Badge> : null}
+              {job.pinned ? <Badge tone="info">Pinned</Badge> : null}
+              {job.daily_at ? <Badge tone="info">Daily at {job.daily_at}</Badge> : null}
             </div>
             <h2 style={{ margin: 0 }} className="sa-break">{job.title}</h2>
           </div>
           <div className="sa-row">
-            {job.template_key && ["queued", "failed", "cancelled"].includes(job.status) ? (
-              <Link
-                to={`/app/agent/new?edit=${seg(job.id)}`}
-                className="sa-btn"
-                title={job.status === "queued"
-                  ? "Change this task's details before it starts; it keeps its number"
-                  : "Change this task's details and put it back in the queue; it keeps its number"}
-              >
-                Edit
-              </Link>
-            ) : null}
             {job.template_key ? (
               <Link
                 to={`/app/agent/new?template=${encodeURIComponent(job.template_key)}&clone=${seg(job.id)}`}
@@ -385,6 +376,7 @@ export default function AgentTaskDetail() {
             <JobActions job={job} size="md" />
           </div>
         </div>
+        <DailyForm job={job} />
         <dl className="sa-kv" style={{ marginTop: 10 }}>
           <dt>Task number</dt><dd>#{job.id}</dd>
           <dt>Added</dt><dd><AgentTime iso={job.created_at} full /> {job.created_by === "admin" ? <span className="sa-muted">(from this page)</span> : null}</dd>

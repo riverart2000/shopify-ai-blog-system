@@ -39,6 +39,9 @@ CREATE TABLE IF NOT EXISTS agent_jobs (
     updated_at       TEXT NOT NULL,
     started_at       TEXT,
     finished_at      TEXT,
+    pinned           INTEGER NOT NULL DEFAULT 0,
+    daily_at         TEXT,
+    daily_last       TEXT,
     template_key     TEXT,
     cancel_requested INTEGER NOT NULL DEFAULT 0,
     parent_id        INTEGER,       -- a promotion's per-place jobs point at the promotion job
@@ -299,7 +302,13 @@ DEFAULT_EVENT_TYPES = (
 )
 
 # Columns added to agent_jobs after the rebuild (ALTER TABLE is enough for these).
-JOB_COLUMNS = {"parent_id": "INTEGER", "template_values": "TEXT"}
+JOB_COLUMNS = {
+    "parent_id": "INTEGER",
+    "template_values": "TEXT",
+    "pinned": "INTEGER NOT NULL DEFAULT 0",
+    "daily_at": "TEXT",  # "09:00" in the store's time zone: a fresh copy of the task starts then, every day
+    "daily_last": "TEXT",  # the last day that was done, "2026-12-23"
+}
 
 # Columns added to site_profiles after the first release.
 SITE_PROFILE_COLUMNS = {
@@ -344,6 +353,9 @@ class Job:
     cancel_requested: bool = False
     parent_id: int | None = None
     template_values: dict[str, Any] | None = None
+    pinned: bool = False
+    daily_at: str | None = None
+    daily_last: str | None = None
 
     @classmethod
     def from_row(cls, row: sqlite3.Row) -> Job:
@@ -352,6 +364,7 @@ class Job:
         data["tools_allowed"] = json.loads(data["tools_allowed"] or "[]")
         data["result"] = json.loads(data["result"]) if data["result"] else None
         data["cancel_requested"] = bool(data.get("cancel_requested"))
+        data["pinned"] = bool(data.get("pinned"))
         values = data.get("template_values")
         data["template_values"] = json.loads(values) if values else None
         return cls(**data)
@@ -598,10 +611,9 @@ class JobStore:
             )
 
     def retry(self, job_id: int) -> Job:
-        """Put a failed or cancelled job back in the queue to start over (its old steps stay in the log).
-        A finished event sync can run again too: it only adds what's missing."""
+        """Put a failed or cancelled job back in the queue to start over (its old steps stay in the log)."""
         job = self.require(job_id)
-        if job.status not in ("failed", "cancelled") and (job.status, job.type) != ("done", "sync_events"):
+        if job.status not in ("failed", "cancelled"):
             raise JobError(f"Only failed or cancelled jobs can be retried (job {job_id} is {job.status}).")
         stamp = iso(now())
         with self._connect() as db:
@@ -612,6 +624,45 @@ class JobStore:
                 (stamp, stamp, job_id),
             )
         return self.require(job_id)
+
+    def save_for_next_run(
+        self, job_id: int, *, title: str, priority: int, template_key: str, template_values: dict[str, Any]
+    ) -> Job:
+        """New details for a finished job: what "Run again" and the daily run use. What it did stays as it was."""
+        with self._connect() as db:
+            db.execute(
+                """UPDATE agent_jobs SET title = ?, priority = ?, template_key = ?, template_values = ?, updated_at = ?
+                   WHERE id = ? AND status = 'done'""",
+                (title[:120], priority, template_key, json.dumps(template_values), iso(now()), job_id),
+            )
+        return self.require(job_id)
+
+    def pin(self, job_id: int, pinned: bool) -> Job:
+        self.require(job_id)
+        with self._connect() as db:
+            db.execute("UPDATE agent_jobs SET pinned = ? WHERE id = ?", (int(pinned), job_id))
+        return self.require(job_id)
+
+    def set_daily(self, job_id: int, at: str | None, last: str | None) -> Job:
+        self.require(job_id)
+        with self._connect() as db:
+            db.execute("UPDATE agent_jobs SET daily_at = ?, daily_last = ? WHERE id = ?", (at, last, job_id))
+        return self.require(job_id)
+
+    def daily_due(self, day: str, clock: str) -> list[Job]:
+        """Daily jobs whose time has come today. One whose last copy is still going waits for it."""
+        with self._connect() as db:
+            rows = db.execute(
+                """SELECT * FROM agent_jobs AS j
+                    WHERE daily_at <= ? AND COALESCE(daily_last, '') < ?
+                      AND status NOT IN ('queued', 'running', 'waiting_approval')
+                      AND NOT EXISTS (SELECT 1 FROM agent_jobs AS c
+                                       WHERE c.idempotency_key LIKE 'daily:' || j.id || ':%'
+                                         AND c.status IN ('queued', 'running', 'waiting_approval'))
+                    ORDER BY id""",
+                (clock, day),
+            ).fetchall()
+        return [Job.from_row(r) for r in rows]
 
     EDITABLE_STATUSES = ("queued", "failed", "cancelled")
 
@@ -731,9 +782,13 @@ class JobStore:
         limit: int = 20,
         offset: int = 0,
         include_children: bool = True,
+        kept: bool = False,
     ) -> tuple[list[Job], int]:
-        """Jobs newest first, filtered by status and title text. Returns (page, total matching)."""
+        """Jobs newest first, filtered by status and title text. `kept`: only pinned and daily ones.
+        Returns (page, total matching)."""
         where, params = [], []
+        if kept:
+            where.append("(pinned = 1 OR daily_at IS NOT NULL)")
         if not include_children:
             where.append("parent_id IS NULL")
         if statuses:

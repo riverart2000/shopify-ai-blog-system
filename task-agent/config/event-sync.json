@@ -1,17 +1,18 @@
 {
   "event_type": "comedy",
   "timezone": "Europe/London",
-  "source": "https://opencomedy.com/uk/gigs/comedy/london/lyceum-tavern",
-  "sites": [
-    {"name": "Facebook", "kind": "browser", "url": "https://www.facebook.com/ComedyGlobal/events"},
-    {"name": "LinkedIn", "kind": "browser", "url": "https://www.linkedin.com/company/lyceum-tavern-comedy-show/events/"},
-    {"name": "Eventbrite", "kind": "eventbrite", "url": "https://www.eventbrite.com/cc/lyceum-tavern-comedy-show-4894246"},
-    {"name": "Meetup", "kind": "meetup", "url": "https://www.meetup.com/global-comedy-club/events/"},
-    {"name": "Luma", "kind": "luma", "url": "https://luma.com/user/joebainscomedy"}
+  "events_from": "https://opencomedy.com/uk/gigs/comedy/london/lyceum-tavern",
+  "sync_to": [
+    "https://bioluxelab.com/products/lyceum-tavern-comedy-show",
+    "https://www.facebook.com/ComedyGlobal/events",
+    "https://www.linkedin.com/company/lyceum-tavern-comedy-show/events/",
+    "https://www.eventbrite.com/cc/lyceum-tavern-comedy-show-4894246",
+    "https://www.meetup.com/global-comedy-club/events/",
+    "https://luma.com/user/joebainscomedy"
   ],
   "shop": {
     "name": "Bio Luxe Lab",
-    "url": "https://bioluxelab.com/products/lyceum-tavern-comedy-show",
+    "domain": "bioluxelab.com",
     "database": "../.runtime/m5/release/ai-blog-generator-python-server/data/ai_blog_server.db",
     "store_id": "store_1",
     "api_version": "2025-10",

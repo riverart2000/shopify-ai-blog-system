@@ -60,10 +60,13 @@ Passwords are write-only: they go to the macOS Keychain and are never returned.
 | Method | Path | Body / query | Returns |
 |---|---|---|---|
 | GET | `/api/status` | | `{"worker": {"state": "running\|idle\|paused\|offline", "last_seen_at": "…\|null", "current_job": {"id", "title"}\|null}, "model", "thinking", "counts": {status: n}, "recent_jobs": [JobSummary]}` |
-| GET | `/api/jobs` | `?status=a,b&q=&page=1&page_size=20` | `{"jobs": [JobSummary], "total", "page", "page_size", "counts": {status: n}}` |
+| GET | `/api/jobs` | `?status=a,b&q=&page=1&page_size=20&kept=true` (`kept`: only pinned and daily ones) | `{"jobs": [JobSummary], "total", "page", "page_size", "counts": {status: n}}` |
 | GET | `/api/jobs/{id}` | | `{"job": JobDetail, "steps": [Step]}` |
 | POST | `/api/jobs` | `{"template_key", "values": {name: value}, "title"?: str, "priority"?: int}` | `{"job": JobSummary, "message"}` |
-| POST | `/api/jobs/{id}/edit` | `{"template_key", "values", "title"?, "priority"?}` (as `/api/jobs`) | `{"job", "message"}`: new details for a queued, failed or cancelled job; it keeps its id and is queued again from the start. 400 while running or once done (clone instead), or for a template of another task type. |
+| POST | `/api/jobs/{id}/edit` | `{"template_key", "values", "title"?, "priority"?}` (as `/api/jobs`) | `{"job", "message"}`: new details for a queued, failed or cancelled job; it keeps its id and is queued again from the start. A done job keeps its result and status: the details are for its next run. 400 while running, or for a template of another task type. |
+| POST | `/api/jobs/{id}/again` | | `{"job": the new job, "message"}`: a fresh copy with the same details; the old one keeps its result |
+| POST | `/api/jobs/{id}/pin` | `{"pinned": bool}` | `{"job", "message"}` |
+| POST | `/api/jobs/{id}/daily` | `{"at": "09:00"}` (UK time; `""` stops it) | `{"job", "message"}`: a fresh copy starts every day at that time |
 | POST | `/api/jobs/{id}/cancel` | | `{"job", "message"}` (a running job stops at its next step) |
 | POST | `/api/jobs/{id}/retry` | | `{"job", "message"}` (failed/cancelled → queued, starts over) |
 | GET | `/api/templates` | | `{"templates": [Template], "task_types": [TaskType]}` |

@@ -9,6 +9,7 @@ import hmac
 from dataclasses import dataclass
 from datetime import datetime
 from typing import Any, Literal
+from zoneinfo import ZoneInfo
 
 import httpx
 from fastapi import Depends, FastAPI, Header, HTTPException, Request
@@ -29,6 +30,7 @@ from task_agent.promotion import PromotionStore, target_done, target_retry, targ
 from task_agent.social import SocialError
 from task_agent.tasks import TASKS, TEMPLATE_TYPES
 from task_agent.tasks import affiliate as affiliate_tasks
+from task_agent.tasks import sync as sync_tasks
 from task_agent.telegram.client import TelegramAPI, TelegramError
 from task_agent.telegram.store import TelegramStore
 from task_agent.templates import TemplateError, TemplateStore, default_title, render
@@ -78,6 +80,14 @@ class JobEdit(BaseModel):
     values: dict[str, Any] = Field(default_factory=dict)
     title: str = Field("", max_length=120)
     priority: int = Field(0, ge=-10, le=10)
+
+
+class JobPin(BaseModel):
+    pinned: bool
+
+
+class JobDaily(BaseModel):
+    at: str = Field(pattern=r"^(([01]\d|2[0-3]):[0-5]\d)?$")  # "09:00", or "" to stop
 
 
 class JobCreate(JobEdit):
@@ -177,6 +187,8 @@ def job_summary(job: Job, step_count: int = 0) -> dict[str, Any]:
         "cancel_requested": job.cancel_requested,
         "step_count": step_count,
         "parent_id": job.parent_id,
+        "pinned": job.pinned,
+        "daily_at": job.daily_at,
     }
 
 
@@ -269,7 +281,12 @@ def create_app(ctx: AppContext) -> FastAPI:
 
     @app.get("/api/jobs", dependencies=auth)
     async def list_jobs(
-        status: str = "", q: str = "", page: int = 1, page_size: int = 20, include_children: bool = False
+        status: str = "",
+        q: str = "",
+        page: int = 1,
+        page_size: int = 20,
+        include_children: bool = False,
+        kept: bool = False,
     ) -> dict[str, Any]:
         wanted = [s for s in (part.strip() for part in status.split(",")) if s]
         unknown = [s for s in wanted if s not in JOB_STATUSES]
@@ -277,7 +294,12 @@ def create_app(ctx: AppContext) -> FastAPI:
             raise JobError(f"Unknown status: {', '.join(unknown)}")
         page, page_size = max(1, page), min(max(1, page_size), 100)
         jobs, total = ctx.store.search(
-            wanted or None, q, limit=page_size, offset=(page - 1) * page_size, include_children=include_children
+            wanted or None,
+            q,
+            limit=page_size,
+            offset=(page - 1) * page_size,
+            include_children=include_children,
+            kept=kept,
         )
         return {
             "jobs": summaries(ctx.store, jobs),
@@ -353,12 +375,20 @@ def create_app(ctx: AppContext) -> FastAPI:
 
     @app.post("/api/jobs/{job_id}/edit", dependencies=auth)
     async def edit_job(job_id: int, body: JobEdit) -> dict[str, Any]:
-        """Change a task that hasn't started (queued, failed or cancelled). It keeps its number and is queued again."""
-        job = ctx.store.editable(job_id)
+        """Change a task that isn't running. One that hasn't finished is queued again; a finished one keeps its result,
+        and the new details are for its next run."""
+        job = ctx.store.require(job_id)
+        if job.status != "done":
+            ctx.store.editable(job_id)
         if job.type != TASKS[ctx.templates.get(body.template_key).task_type].type:
             raise JobError(f"Task {job_id} is a different kind of task from the template '{body.template_key}'.")
         fields = job_fields(body)
         fields.pop("type")
+        if job.status == "done":
+            keep = ("title", "priority", "template_key", "template_values")
+            saved = ctx.store.save_for_next_run(job_id, **{k: fields[k] for k in keep})
+            message = f"Saved. Task {job_id} uses these details the next time it runs."
+            return {"job": summaries(ctx.store, [saved])[0], "message": message}
         saved = ctx.store.replace(job_id, **fields)
         paused = runtime.current(ctx.settings, ctx.store).paused
         message = (
@@ -381,12 +411,40 @@ def create_app(ctx: AppContext) -> FastAPI:
         job = ctx.store.retry(job_id)
         return {"job": summaries(ctx.store, [job])[0], "message": f"Task {job_id} is back in the queue."}
 
+    @app.post("/api/jobs/{job_id}/again", dependencies=auth)
+    async def run_job_again(job_id: int) -> dict[str, Any]:
+        new_id = ctx.templates.run_again(ctx.store.require(job_id), created_by="admin")
+        job = summaries(ctx.store, [ctx.store.require(new_id)])[0]
+        return {"job": job, "message": f"Running it again as task {new_id}. Task {job_id} keeps its result."}
+
+    @app.post("/api/jobs/{job_id}/pin", dependencies=auth)
+    async def pin_job(job_id: int, body: JobPin) -> dict[str, Any]:
+        job = ctx.store.pin(job_id, body.pinned)
+        return {
+            "job": summaries(ctx.store, [job])[0],
+            "message": f"{'Pinned' if job.pinned else 'Unpinned'} task {job_id}.",
+        }
+
+    @app.post("/api/jobs/{job_id}/daily", dependencies=auth)
+    async def daily_job(job_id: int, body: JobDaily) -> dict[str, Any]:
+        """Run a task every day at a time ("" stops it). A time that has passed starts tomorrow."""
+        job = ctx.store.require(job_id)
+        if not body.at:
+            job = ctx.store.set_daily(job_id, None, None)
+            return {"job": summaries(ctx.store, [job])[0], "message": f"Task {job_id} no longer runs daily."}
+        ctx.templates.check_can_run_again(job)
+        local = now().astimezone(ZoneInfo(ctx.settings.store_timezone))
+        passed = f"{local:%H:%M}" >= body.at
+        job = ctx.store.set_daily(job_id, body.at, f"{local:%Y-%m-%d}" if passed else None)
+        message = f"Task {job_id} runs every day at {body.at} (UK time), from {'tomorrow' if passed else 'today'}."
+        return {"job": summaries(ctx.store, [job])[0], "message": message}
+
     # Templates -----------------------------------------------------------------
 
     @app.get("/api/templates", dependencies=auth)
     async def list_templates() -> dict[str, Any]:
         options = ctx.templates.field_options()
-        extras = await affiliate_tasks.template_choices(ctx.settings)
+        extras = {**await affiliate_tasks.template_choices(ctx.settings), **sync_tasks.template_choices()}
         return {
             "templates": [t.to_dict(options, extras) for t in ctx.templates.list()],
             "task_types": [

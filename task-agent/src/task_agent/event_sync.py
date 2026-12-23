@@ -1,4 +1,4 @@
-"""Event sync: Joe's upcoming shows on OpenComedy (the source) compared with his other event pages.
+"""Event sync: Joe's upcoming shows on one page (the source, usually OpenComedy) compared with his other event pages.
 
 Code reads the source and every page it can read without a login, and adds missing dates to the shop's ticket product
 through the Shopify Admin API. Only what is left goes to the agent (task_agent.tasks.sync). Nothing is ever deleted,
@@ -30,16 +30,15 @@ class EventSyncError(RuntimeError):
 
 
 class Site(BaseModel):
-    model_config = ConfigDict(extra="forbid")
-    name: str = Field(min_length=1)
-    kind: Literal["browser", "eventbrite", "luma", "meetup"]  # browser: only readable when logged in
-    url: str = Field(pattern=r"^https://")
+    name: str
+    kind: Literal["browser", "eventbrite", "luma", "meetup", "shop"]  # browser: only readable when logged in
+    url: str
 
 
 class Shop(BaseModel):
     model_config = ConfigDict(extra="forbid")
     name: str
-    url: str = Field(pattern=r"^https://.+/products/.+")
+    domain: str
     database: str  # the server database with the store's Shopify login, relative to task-agent/
     store_id: str
     api_version: str
@@ -50,8 +49,8 @@ class SyncConfig(BaseModel):
     model_config = ConfigDict(extra="forbid")
     event_type: str
     timezone: str
-    source: str = Field(pattern=r"^https://")
-    sites: list[Site]
+    events_from: str = Field(pattern=r"^https://")  # what the template's two boxes start with
+    sync_to: list[str] = Field(min_length=1)
     shop: Shop
 
 
@@ -72,6 +71,25 @@ def load_config(path: Path | None = None) -> SyncConfig:
         return SyncConfig.model_validate_json(path.read_text())
     except (OSError, ValidationError) as exc:
         raise EventSyncError(f"The event sync file {path} needs fixing: {exc}") from exc
+
+
+def sites_for(urls: list[str], shop: Shop) -> list[Site]:
+    """What each page is, from its address."""
+    sites: list[Site] = []
+    for url in urls:
+        parts = urlsplit(url)
+        host = (parts.hostname or "").removeprefix("www.")
+        kind, name = "browser", host.split(".")[-2 if host.count(".") == 1 else 0].capitalize()
+        if host == shop.domain and "/products/" in parts.path:
+            kind, name = "shop", shop.name
+        elif host == "meetup.com" or host.startswith("eventbrite."):
+            kind = "meetup" if host == "meetup.com" else "eventbrite"
+        elif host in ("luma.com", "lu.ma") and parts.path.startswith("/user/"):
+            kind, name = "luma", "Luma"
+        if any(s.name == name for s in sites):
+            name = f"{name} ({url})"
+        sites.append(Site(name=name, kind=kind, url=url))
+    return sites
 
 
 def ld_events(html: str) -> list[dict[str, Any]]:
@@ -124,7 +142,9 @@ def source_shows(html: str, url: str, at: datetime) -> list[Show]:
             image=(image[0] if image else "") if isinstance(image, list) else image,
         )  # fmt: skip
     if not shows:
-        raise EventSyncError(f"No upcoming shows could be read from {url}.")
+        raise EventSyncError(
+            f"No upcoming events could be read from {url}. OpenComedy, Eventbrite and a Meetup group's main page work."
+        )
     return [shows[start] for start in sorted(shows)]
 
 
@@ -133,7 +153,9 @@ async def listed_starts(http: httpx.AsyncClient, site: Site) -> set[datetime]:
     from task_agent.event_feeds import luma_events, meetup_events  # it imports the task list, which imports this
 
     if site.kind == "luma":
-        return {start for _, start, _ in await luma_events(http, urlsplit(site.url).path.rsplit("/", 1)[-1])}
+        return {
+            start for _, start, _ in await luma_events(http, urlsplit(site.url).path.rstrip("/").rsplit("/", 1)[-1])
+        }
     if site.kind == "meetup":
         return {start for _, start, _ in await meetup_events(http, site.url)}
     response = await http.get(site.url, follow_redirects=True)
@@ -191,7 +213,9 @@ ADD_DATES = """mutation($id: ID!, $variants: [ProductVariantsBulkInput!]!) {
 }"""
 
 
-async def sync_shop(http: httpx.AsyncClient, shop: Shop, shows: list[Show], tz: ZoneInfo) -> tuple[list[str], str]:
+async def sync_shop(
+    http: httpx.AsyncClient, shop: Shop, url: str, shows: list[Show], tz: ZoneInfo
+) -> tuple[list[str], str]:
     """Add a ticket for each show whose date has none, copied from the newest ticket. Returns (added, note)."""
     domain, token = await shop_login(http, shop)
 
@@ -207,7 +231,7 @@ async def sync_shop(http: httpx.AsyncClient, shop: Shop, shows: list[Show], tz: 
             raise EventSyncError(f"Shopify said: {json.dumps(body['errors'])[:300]}")
         return body["data"]
 
-    data = await gql(PRODUCT, {"handle": urlsplit(shop.url).path.rsplit("/", 1)[-1]})
+    data = await gql(PRODUCT, {"handle": urlsplit(url).path.rstrip("/").rsplit("/", 1)[-1]})
     product = data["productByHandle"]
     if not product or len(product["options"]) != 1 or not product["variants"]["nodes"]:
         raise EventSyncError("The ticket product is missing, or its only option is no longer the date.")
@@ -219,7 +243,7 @@ async def sync_shop(http: httpx.AsyncClient, shop: Shop, shows: list[Show], tz: 
         if not same_day:
             missing.append(name)
         elif name not in same_day:
-            notes.append(f"The shop says “{same_day[0]}” but OpenComedy says “{name}”: check which is right.")
+            notes.append(f"The shop says “{same_day[0]}” but the events page says “{name}”: check which is right.")
     if missing:
         like = product["variants"]["nodes"][-1]
         result = (await gql(ADD_DATES, {"id": product["id"], "variants": [

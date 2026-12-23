@@ -2,7 +2,7 @@ import type { ActionFunctionArgs, LoaderFunctionArgs } from "react-router";
 import { Form, Link, useActionData, useLoaderData, useSearchParams } from "react-router";
 
 import { ACTIVE_STATUSES, AgentTime, JobActions, JobStatusBadge, elapsed, taskTypeLabel, LoadError } from "../components/agent/parts";
-import { ActionBanner, EmptyState, Tabs, usePolling } from "../components/social/ui";
+import { ActionBanner, Badge, EmptyState, Tabs, usePolling } from "../components/social/ui";
 import {
   errorMessage, handleJobIntent, taFetch, type JobStatus, type JobSummary, type JobsResponse,
 } from "../lib/task-agent.server";
@@ -27,14 +27,17 @@ export const loader = async ({ request }: LoaderFunctionArgs) => {
   const page = Math.max(1, Number(url.searchParams.get("page") || 1) || 1);
   const search = url.searchParams.get("q") || "";
   try {
-    const data = await taFetch<JobsResponse>("/jobs", {
-      query: { status: tab.statuses.join(","), q: search, page, page_size: PAGE_SIZE },
-    });
-    return { tab: tab.key, page, search, error: "", jobs: data.jobs, total: data.total, counts: data.counts };
+    const [data, kept] = await Promise.all([
+      taFetch<JobsResponse>("/jobs", {
+        query: { status: tab.statuses.join(","), q: search, page, page_size: PAGE_SIZE },
+      }),
+      taFetch<JobsResponse>("/jobs", { query: { kept: "true", page_size: 100 } }),
+    ]);
+    return { kept: kept.jobs, tab: tab.key, page, search, error: "", jobs: data.jobs, total: data.total, counts: data.counts };
   } catch (error) {
     return {
       tab: tab.key, page, search, error: errorMessage(error),
-      jobs: [] as JobSummary[], total: 0, counts: {} as JobsResponse["counts"],
+      kept: [] as JobSummary[], jobs: [] as JobSummary[], total: 0, counts: {} as JobsResponse["counts"],
     };
   }
 };
@@ -45,11 +48,40 @@ export const action = async ({ request }: ActionFunctionArgs) => {
   return handleJobIntent(String(form.get("intent") || ""), form);
 };
 
+function JobTable({ jobs }: { jobs: JobSummary[] }) {
+  return (
+    <div className="sa-table-wrap">
+      <table className="sa-table">
+        <thead>
+          <tr><th>#</th><th>Task</th><th>Type</th><th>Status</th><th>Added</th><th>Took</th><th className="num">Steps</th><th /></tr>
+        </thead>
+        <tbody>
+          {jobs.map((job) => (
+            <tr key={job.id}>
+              <td className="sa-muted">{job.id}</td>
+              <td className="sa-break">
+                <Link to={`/app/agent/tasks/${seg(job.id)}`}>{job.title}</Link>{job.daily_at ? <> <Badge tone="info">Daily at {job.daily_at}</Badge></> : null}
+                {job.error && job.status === "failed" ? <div className="sa-small sa-error-text sa-ellipsis" style={{ maxWidth: 420 }} title={job.error}>{job.error}</div> : null}
+              </td>
+              <td className="sa-nowrap">{taskTypeLabel(job.type)}</td>
+              <td><JobStatusBadge job={job} /></td>
+              <td className="sa-nowrap"><AgentTime iso={job.created_at} relative /></td>
+              <td className="sa-nowrap">{job.started_at ? elapsed(job.started_at, job.finished_at) : "—"}</td>
+              <td className="num">{job.step_count}</td>
+              <td><JobActions job={job} /></td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    </div>
+  );
+}
+
 export default function AgentTasks() {
   const data = useLoaderData<typeof loader>();
   const result = useActionData<typeof action>();
   const [params] = useSearchParams();
-  usePolling(data.jobs.some((job) => ACTIVE_STATUSES.includes(job.status)), 8_000);
+  usePolling([...data.jobs, ...data.kept].some((job) => ACTIVE_STATUSES.includes(job.status)), 8_000);
 
   const tabLink = (key: string) => {
     const next = new URLSearchParams(params);
@@ -72,6 +104,11 @@ export default function AgentTasks() {
     <>
       <ActionBanner result={result} />
       <LoadError error={data.error} />
+      {data.kept.length ? (
+        <s-section heading="Pinned and daily">
+          <JobTable jobs={data.kept} />
+        </s-section>
+      ) : null}
       <s-section>
         <Tabs items={TABS.map((tab) => ({ to: tabLink(tab.key), label: tab.label, count: countFor(tab.statuses), active: tab.key === data.tab }))} />
         <div className="sa-spread">
@@ -86,30 +123,7 @@ export default function AgentTasks() {
 
       <s-section>
         {data.jobs.length ? (
-          <div className="sa-table-wrap">
-            <table className="sa-table">
-              <thead>
-                <tr><th>#</th><th>Task</th><th>Type</th><th>Status</th><th>Added</th><th>Took</th><th className="num">Steps</th><th /></tr>
-              </thead>
-              <tbody>
-                {data.jobs.map((job) => (
-                  <tr key={job.id}>
-                    <td className="sa-muted">{job.id}</td>
-                    <td className="sa-break">
-                      <Link to={`/app/agent/tasks/${seg(job.id)}`}>{job.title}</Link>
-                      {job.error && job.status === "failed" ? <div className="sa-small sa-error-text sa-ellipsis" style={{ maxWidth: 420 }} title={job.error}>{job.error}</div> : null}
-                    </td>
-                    <td className="sa-nowrap">{taskTypeLabel(job.type)}</td>
-                    <td><JobStatusBadge job={job} /></td>
-                    <td className="sa-nowrap"><AgentTime iso={job.created_at} relative /></td>
-                    <td className="sa-nowrap">{job.started_at ? elapsed(job.started_at, job.finished_at) : "—"}</td>
-                    <td className="num">{job.step_count}</td>
-                    <td><JobActions job={job} /></td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
+          <JobTable jobs={data.jobs} />
         ) : (
           <EmptyState
             title={data.search ? "No tasks match your search" : currentTab?.key === "active" ? "Nothing in progress" : "No tasks here"}

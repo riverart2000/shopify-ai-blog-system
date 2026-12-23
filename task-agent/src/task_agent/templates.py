@@ -13,7 +13,7 @@ from typing import Any
 
 from pydantic import ValidationError
 
-from task_agent.db import JobStore, iso, now
+from task_agent.db import Job, JobStore, iso, now
 from task_agent.tasks import TASKS, TEMPLATE_TYPES
 
 PLACEHOLDER = re.compile(r"\{([a-z][a-z0-9_]{0,40})(\?|=([^{}]*))?\}")
@@ -130,11 +130,10 @@ BUILTINS: tuple[Template, ...] = (
     Template(
         "sync-events",
         "Sync my events",
-        "Takes the upcoming shows on your OpenComedy page and adds any that are missing to the Bio Luxe Lab tickets, "
-        "Facebook, LinkedIn, Eventbrite, Meetup and Luma. Uses your everyday Chrome, so be logged in there. The pages "
-        "are listed in config/event-sync.json.",
+        "Takes the upcoming events from one page and adds any that are missing to your other event pages and the Bio "
+        "Luxe Lab tickets. Uses your everyday Chrome, so be logged in to those sites there.",
         "sync_events",
-        "Put my upcoming shows on all my event pages. {notes?}",
+        "Get my upcoming events from: {events_from?}\nSync them to: {sync_to?}\n{notes?}",
         builtin=True,
     ),
     Template(
@@ -169,6 +168,8 @@ class TemplateError(ValueError):
 
 
 LABELS = {
+    "events_from": "Where to get the events (one link)",
+    "sync_to": "Where to sync them to (one link per line)",
     "event_type": "Event type",
     "event_urls": "Event links (one per line)",
     "post_from": "Accounts to post from (e.g. Facebook: joe.bains)",
@@ -337,6 +338,33 @@ class TemplateStore:
         except ValidationError as exc:
             raise TemplateError(f"This task can't be queued: {_short(exc)}") from exc
         return (title.strip() or default_title(template, shown, text))[:120], payload.model_dump(mode="json")
+
+    def check_can_run_again(self, job: Job) -> Template:
+        """The template to run this task again with, or a TemplateError saying why it can't."""
+        if not job.template_key or job.template_values is None:
+            raise TemplateError(f"Task {job.id} wasn't started from a template form, so it can't run again.")
+        try:
+            template = self.get(job.template_key)
+        except LookupError as exc:
+            raise TemplateError(f"The template task {job.id} was made with has been deleted.") from exc
+        if not template.enabled:
+            raise TemplateError(f"The template '{template.name}' is switched off.")
+        return template
+
+    def run_again(self, job: Job, *, created_by: str, idempotency_key: str | None = None) -> int:
+        """Queue a fresh copy of a task, with the same details. The old one keeps its result."""
+        template = self.check_can_run_again(job)
+        spec = TASKS[template.task_type]
+        values = dict(job.template_values or {})
+        title = str(values.pop("_title", ""))
+        if "reuse_from" in spec.value_fields:
+            values["reuse_from"] = job.id
+        title, payload = self.build_job(template, values, title)
+        job_id, _ = self.store.enqueue(
+            spec.type, title, payload, spec.tool_names, priority=job.priority, idempotency_key=idempotency_key,
+            created_by=created_by, template_key=template.key, template_values=job.template_values,
+        )  # fmt: skip
+        return job_id
 
     @staticmethod
     def _new_key(db: Any, name: str) -> str:

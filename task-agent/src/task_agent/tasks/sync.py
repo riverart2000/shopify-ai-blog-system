@@ -1,4 +1,5 @@
-"""`sync_events`: put Joe's upcoming OpenComedy shows on his other event pages (config/event-sync.json).
+"""`sync_events`: put Joe's upcoming events from one page on his other event pages. The two boxes on the template say
+which; they start with the pages in config/event-sync.json.
 
 `prepare_sync` does what code can (task_agent.event_sync); the agent then adds the shows that are really missing, in
 Joe's everyday Chrome, where he is logged in.
@@ -6,11 +7,12 @@ Joe's everyday Chrome, where he is logged in.
 
 from __future__ import annotations
 
+import re
 from typing import Any, Literal
 from zoneinfo import ZoneInfo
 
 import httpx
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, field_validator
 from pydantic_ai import ModelRetry, RunContext
 
 from task_agent import event_sync
@@ -27,11 +29,14 @@ where he is logged in. Only use tabs you opened. Do the pages one at a time:
 1. Open the page's address and look for the shows by date. A show with the same date and start time is already there,
    whatever its title or wording: never add it again. Look at everything upcoming (scroll, "see more") first.
 2. If the site shows a log in page or button, don't try to log in: that page's status is needs_login. Go on to the next.
-3. Add each missing show as the page's organiser: on Facebook as the Page Global Comedy, on LinkedIn as the company
-   page, on Meetup in the group, on Luma and Eventbrite from the account that runs the other shows. If the site can
+3. Add each missing show as that page's organiser: as the Facebook or LinkedIn page itself (never Joe's own profile),
+   in that Meetup group, or from the account that runs the other shows there. If the site can
    copy or duplicate an earlier show, do that and change only the date and time: it keeps Joe's wording, picture,
    price and places. Otherwise create it with the details given, and upload_event_image for the picture.
-   Times are UK time. Check the date, start and end on the form before you publish.
+   Times are UK time. A copy usually starts with the wrong date, often tomorrow's. To set it, click the date to open its
+   calendar, click its "Next Month" button until the heading shows the right month and year, then click the button for
+   the day. Arrow keys don't change the month. Never publish until the form shows the right date, start and end; if you
+   can't get it right, leave without publishing.
 4. Publish it, then open the new event and check the date and time on it. Its address goes in "added".
 
 Never change or delete an event that's already there, message or invite anyone, pay, boost, or change settings.
@@ -52,36 +57,74 @@ class SyncResult(BaseModel):
 
 
 class SyncPayload(BaseModel):
-    brief: str = Field(min_length=5, max_length=6_000)
+    brief: str = Field(min_length=5, max_length=12_000)
+    events_from: str = ""  # blank: the page in config/event-sync.json
+    sync_to: list[str] = Field([], max_length=20)  # blank: the pages there
     event_type: str = ""
     # Worked out by prepare_sync, and saved with the job so a resumed run still has them.
     to_do: list[str] = []
     done: list[SiteResult] = []
     image_path: str = ""
 
+    @field_validator("events_from", mode="before")
+    @classmethod
+    def _one_link(cls, value: Any) -> str:
+        links = _links(value)
+        if len(links) > 1:
+            raise ValueError("give one link to get the events from")
+        return links[0] if links else ""
+
+    @field_validator("sync_to", mode="before")
+    @classmethod
+    def _each_link(cls, value: Any) -> list[str]:
+        return _links(value)
+
+
+def _links(value: Any) -> list[str]:
+    """The links in a box, one per line. Anything else in it is an error, not something to skip quietly."""
+    words = (" ".join(value) if isinstance(value, list) else str(value or "")).split()
+    if wrong := [w for w in words if not re.match(r"https?://[^/\s]+\.[^/\s]+", w)]:
+        raise ValueError(f"“{wrong[0]}” isn't a link (links start with https://)")
+    return list(dict.fromkeys(words))
+
+
+def template_choices() -> dict[str, dict[str, Any]]:
+    """What the template's two boxes start with."""
+    try:
+        config = event_sync.load_config()
+    except event_sync.EventSyncError:
+        return {}  # running the task says what is wrong with the file
+    return {"events_from": {"default": config.events_from}, "sync_to": {"default": "\n".join(config.sync_to)}}
+
 
 async def prepare_sync(deps: JobDeps, payload: SyncPayload) -> str:
     config = event_sync.load_config()
+    source = payload.events_from or config.events_from
+    sites = event_sync.sites_for(payload.sync_to or config.sync_to, config.shop)
     tz = ZoneInfo(config.timezone)
     if deps.browser is None:
         raise event_sync.EventSyncError("This task needs your Chrome.")
-    html = await event_sync.read_in_browser(deps.browser, deps.owner, config.source)
-    shows = event_sync.source_shows(html, config.source, now())
+    html = await event_sync.read_in_browser(deps.browser, deps.owner, source)
+    shows = event_sync.source_shows(html, source, now())
     done: list[SiteResult] = []
-    try:
-        added, note = await event_sync.sync_shop(deps.http, config.shop, shows, tz)
-        text = f"Tickets added: {'; '.join(added)}. {note}".strip() if added else note
-        done.append(
-            SiteResult(site=config.shop.name, status="failed" if note else "added" if added else "in_sync", note=text)
-        )
-    except (event_sync.EventSyncError, httpx.HTTPError) as exc:  # the other pages can still be done
-        done.append(SiteResult(site=config.shop.name, status="failed", note=str(exc)[:600]))
+    for site in sites:
+        if site.kind != "shop":
+            continue
+        try:
+            added, note = await event_sync.sync_shop(deps.http, config.shop, site.url, shows, tz)
+            text = f"Tickets added: {'; '.join(added)}. {note}".strip() if added else note
+            status = "failed" if note else "added" if added else "in_sync"
+            done.append(SiteResult(site=site.name, status=status, note=text))
+        except (event_sync.EventSyncError, httpx.HTTPError) as exc:  # the other pages can still be done
+            done.append(SiteResult(site=site.name, status="failed", note=str(exc)[:600]))
 
     def day(show: event_sync.Show) -> str:
         return f"{show.start.astimezone(tz):%a %d %b %Y %H:%M}"
 
     pages = []
-    for site in config.sites:
+    for site in sites:
+        if site.kind == "shop":
+            continue
         ask = "check every show: " + "; ".join(map(day, shows))
         if site.kind != "browser":
             try:
@@ -104,13 +147,14 @@ async def prepare_sync(deps: JobDeps, payload: SyncPayload) -> str:
     )
     if deps.store is not None:
         deps.store.update_payload(deps.job_id, payload.model_dump(mode="json", exclude={"brief"}))
+    tickets = next((site.url for site in sites if site.kind == "shop"), "")
     details = "\n\n".join(
         f"{s.title}\nStarts: {day(s)} (UK time)\nEnds: {s.end.astimezone(tz):%a %d %b %Y %H:%M}\n"
-        f"Venue: {s.venue}, {s.address}\nTickets: {config.shop.url}\nOpenComedy page: {s.url}\nAbout: {s.description}"
+        f"Venue: {s.venue}, {s.address}\nTickets: {tickets or s.url}\nEvent page: {s.url}\nAbout: {s.description}"
         for s in shows
     )
     to_do = "\n".join(f"- {site.name} ({site.url}): {ask}" for site, ask in pages) or "None: finish with no entries."
-    return f"Pages to do:\n{to_do}\n\nThe shows:\n{wrap_untrusted(config.source, details)}"
+    return f"Pages to do:\n{to_do}\n\nThe shows:\n{wrap_untrusted(source, details)}"
 
 
 def check_sync(ctx: RunContext[JobDeps], result: SyncResult) -> SyncResult:
@@ -133,7 +177,7 @@ def _configure(agent: Any) -> None:
 
 SYNC_EVENTS = TaskSpec(
     type="sync_events",
-    summary="Put Joe's upcoming OpenComedy shows on his shop, Facebook, LinkedIn, Eventbrite, Meetup and Luma pages",
+    summary="Copy upcoming events from one page to Joe's other event pages and shop tickets",
     instructions=INSTRUCTIONS,
     payload_model=SyncPayload,
     output_type=SyncResult,
@@ -141,6 +185,9 @@ SYNC_EVENTS = TaskSpec(
     render_prompt=lambda p: p.brief,
     configure=_configure,
     prompt_field="brief",
+    value_fields=("events_from", "sync_to"),
+    sample_values={"events_from": "https://example.com/events", "sync_to": "https://example.com/events"},
+    multiline_fields=("sync_to",),
     prepare=prepare_sync,
     prepare_required=True,
     history_processors=(b.keep_recent_pages,),

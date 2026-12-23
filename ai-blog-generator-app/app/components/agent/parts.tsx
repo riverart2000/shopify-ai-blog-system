@@ -1,7 +1,8 @@
 /** Shared pieces for the Task Agent pages (browser-safe). */
-import { Form } from "react-router";
+import { Form, Link } from "react-router";
 
 import { DEFAULT_TIMEZONE } from "../../lib/social-time";
+import { seg } from "../../lib/task-agent.shared";
 import type { JobStatus, JobSummary, WorkerState } from "../../lib/task-agent.types";
 import { Badge, Banner, Hidden, StatusBadge, TimeText, useBusy } from "../social/ui";
 import type { Tone } from "../social/vocab";
@@ -168,14 +169,57 @@ export function canRetry(job: Pick<JobSummary, "status">): boolean {
   return job.status === "failed" || job.status === "cancelled";
 }
 
-/** Cancel / Retry buttons for one job (posts intent + job_id to the current route's action). */
+/** A task that can be changed on the New task page: not while it's running. */
+export function canEdit(job: Pick<JobSummary, "status" | "template_key">): boolean {
+  return Boolean(job.template_key) && job.status !== "running" && job.status !== "waiting_approval";
+}
+
+/** One button that posts intent + job_id to the current route's action. */
+function JobButton({ job, intent, label, busyLabel, cls, title }: {
+  job: JobSummary; intent: string; label: string; busyLabel: string; cls: string; title?: string;
+}) {
+  const { busy, isSubmitting } = useBusy();
+  const id = String(job.id);
+  return (
+    <Form method="post" className="sa-inline-form" preventScrollReset>
+      <Hidden values={{ intent, job_id: id }} />
+      <button type="submit" className={cls} disabled={busy} title={title}>
+        {isSubmitting(intent, ["job_id", id]) ? busyLabel : label}
+      </button>
+    </Form>
+  );
+}
+
+/** Run a task every day at a time (UK), or stop it. */
+export function DailyForm({ job }: { job: JobSummary }) {
+  const { busy } = useBusy();
+  if (!job.template_key) return null;
+  return (
+    <div className="sa-row">
+      <Form method="post" className="sa-row" preventScrollReset>
+        <Hidden values={{ intent: "daily", job_id: String(job.id) }} />
+        <label className="sa-row">
+          Run daily at
+          <input key={job.daily_at || ""} type="time" name="at" required defaultValue={job.daily_at || "09:00"} />
+        </label>
+        <button type="submit" className="sa-btn" disabled={busy}>{job.daily_at ? "Change time" : "Turn on"}</button>
+      </Form>
+      {job.daily_at ? <JobButton job={job} intent="daily_off" label="Stop daily" busyLabel="Stopping…" cls="sa-btn" /> : null}
+    </div>
+  );
+}
+
+/** Edit / Run again / Try again / Pin / Cancel buttons for one job. */
 export function JobActions({ job, size = "sm" }: { job: JobSummary; size?: "sm" | "md" }) {
   const { busy, isSubmitting } = useBusy();
   const id = String(job.id);
   const cls = size === "sm" ? "sa-btn sa-btn-sm" : "sa-btn";
-  if (!canCancel(job) && !canRetry(job)) return null;
   return (
     <div className="sa-row">
+      {canEdit(job) ? <Link to={`/app/agent/new?edit=${seg(job.id)}`} className={cls}>Edit</Link> : null}
+      {job.status === "done" && job.template_key ? (
+        <JobButton job={job} intent="again" label="Run again" busyLabel="Starting…" cls={cls} title="Starts a fresh copy; this one keeps its result" />
+      ) : null}
       {canCancel(job) ? (
         <Form
           method="post"
@@ -191,14 +235,8 @@ export function JobActions({ job, size = "sm" }: { job: JobSummary; size?: "sm" 
           </button>
         </Form>
       ) : null}
-      {canRetry(job) ? (
-        <Form method="post" className="sa-inline-form" preventScrollReset>
-          <Hidden values={{ intent: "retry", job_id: id }} />
-          <button type="submit" className={cls} disabled={busy}>
-            {isSubmitting("retry", ["job_id", id]) ? "Queuing again…" : "Try again"}
-          </button>
-        </Form>
-      ) : null}
+      {canRetry(job) ? <JobButton job={job} intent="retry" label="Try again" busyLabel="Queuing again…" cls={cls} /> : null}
+      <JobButton job={job} intent={job.pinned ? "unpin" : "pin"} label={job.pinned ? "Unpin" : "Pin"} busyLabel="Saving…" cls={cls} title="Pinned tasks stay at the top of the Tasks page" />
     </div>
   );
 }

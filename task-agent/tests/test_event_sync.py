@@ -19,11 +19,13 @@ from task_agent.event_feeds import LUMA_EVENTS
 from task_agent.tasks import TASKS, sync
 from task_agent.tasks.base import JobDeps
 from task_agent.tasks.sync import SiteResult, SyncPayload, SyncResult, check_sync, prepare_sync
+from task_agent.templates import TemplateError, TemplateStore
 from task_agent.worker import run_job
 
 UK = ZoneInfo("Europe/London")
 NOW = datetime(2026, 12, 23, tzinfo=UTC)
 SOURCE = "https://opencomedy.test/venue"
+SHOP = "https://shop.test/products/show"
 MEETUP = "https://www.meetup.com/club/events/"
 API = "https://shop.test/admin/api/2025-10/graphql.json"
 
@@ -49,13 +51,9 @@ def config(tmp_path, monkeypatch):
         db.execute("CREATE TABLE stores (id, myshopify_domain, client_id, client_secret)")
         db.execute("INSERT INTO stores VALUES ('s1', 'shop.test', 'id', 'secret')")
     value = event_sync.SyncConfig.model_validate({
-        "event_type": "comedy", "timezone": "Europe/London", "source": SOURCE,
-        "sites": [
-            {"name": "Facebook", "kind": "browser", "url": "https://www.facebook.com/club/events"},
-            {"name": "Meetup", "kind": "meetup", "url": MEETUP},
-            {"name": "Luma", "kind": "luma", "url": "https://luma.com/user/joe"},
-        ],
-        "shop": {"name": "Shop", "url": "https://shop.test/products/show", "database": str(path), "store_id": "s1",
+        "event_type": "comedy", "timezone": "Europe/London", "events_from": SOURCE,
+        "sync_to": [SHOP, "https://www.facebook.com/club/events", MEETUP, "https://luma.com/user/joe"],
+        "shop": {"name": "Shop", "domain": "shop.test", "database": str(path), "store_id": "s1",
                  "api_version": "2025-10", "tickets_per_show": 10},
     })  # fmt: skip
     monkeypatch.setattr(event_sync, "load_config", lambda: value)
@@ -109,7 +107,7 @@ class Chrome:
 
 def test_source_gives_upcoming_shows_in_order_and_never_an_empty_list():
     assert [s.start.day for s in event_sync.source_shows(THREE, SOURCE, NOW)] == [3, 17, 31]
-    with pytest.raises(event_sync.EventSyncError, match="No upcoming shows"):
+    with pytest.raises(event_sync.EventSyncError, match="No upcoming events"):
         event_sync.source_shows("<html>new layout</html>", SOURCE, NOW)
 
 
@@ -127,7 +125,7 @@ async def test_shop_gets_only_missing_dates_and_a_changed_time_is_reported(confi
     created = shopify("3 January 2027, 4–6 pm GMT", "17 January 2027, 7–9 pm GMT")
     shows = event_sync.source_shows(THREE, SOURCE, NOW)
     async with httpx.AsyncClient() as http:
-        added, note = await event_sync.sync_shop(http, config.shop, shows, UK)
+        added, note = await event_sync.sync_shop(http, config.shop, SHOP, shows, UK)
     assert added == ["31 January 2027, 4–6 pm GMT"] and "17 January 2027, 7–9 pm" in note
     assert [v["optionValues"][0]["name"] for v in created] == added
     assert created[0]["price"] == "5.00" and created[0]["inventoryQuantities"][0]["availableQuantity"] == 10
@@ -178,4 +176,26 @@ async def test_unreadable_source_fails_the_job_before_the_agent_starts(config, s
 
     job = store.claim_next()
     assert await run_job(job, store, settings, FunctionModel(never), browser=Chrome("blocked")) == "failed"
-    assert "No upcoming shows" in store.require(job.id).error
+    assert "No upcoming events" in store.require(job.id).error
+
+
+def test_the_two_boxes_choose_the_pages(config, store):
+    template = TemplateStore(store).get("sync-events")
+    fields = {f["name"]: f for f in template.to_dict(extras=sync.template_choices())["fields"]}
+    assert fields["events_from"]["default"] == SOURCE and fields["sync_to"]["default"].split("\n") == config.sync_to
+    assert fields["sync_to"]["multiline"]
+    build = TemplateStore(store).build_job
+    _, payload = build(template, {"events_from": SOURCE, "sync_to": "https://a.com/x\nhttps://b.com/y"})
+    assert payload["events_from"] == SOURCE and payload["sync_to"] == ["https://a.com/x", "https://b.com/y"]
+    for bad in ({"sync_to": "Facebook"}, {"events_from": "https://a.com https://b.com"}):
+        with pytest.raises(TemplateError):
+            build(template, bad)
+
+
+@respx.mock
+async def test_only_the_chosen_pages_are_synced(config, settings):
+    created = shopify("1 May 2020, 4–6 pm BST")
+    payload = SyncPayload(brief="Sync my shows", sync_to="https://www.facebook.com/other/events")
+    async with httpx.AsyncClient() as http:
+        await prepare_sync(JobDeps(1, settings, http, payload=payload, browser=Chrome(THREE)), payload)
+    assert payload.to_do == ["Facebook"] and payload.done == [] and created == []  # the shop wasn't chosen

@@ -340,7 +340,7 @@ async def propose_cancel_task(rc: RunContext[AssistantDeps], job_id: int) -> str
 
 
 async def propose_retry_task(rc: RunContext[AssistantDeps], job_id: int) -> str:
-    """Propose running a failed or cancelled Task Agent task again."""
+    """Propose running a failed, cancelled or finished Task Agent task again."""
     job = rc.deps.ctx.store.get(job_id)
     if job is None:
         raise ModelRetry(f"There is no task {job_id}.")

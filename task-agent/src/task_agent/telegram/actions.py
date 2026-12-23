@@ -93,7 +93,10 @@ async def _cancel_task(ctx: BotContext, p: dict[str, Any]) -> str:
 
 
 async def _retry_task(ctx: BotContext, p: dict[str, Any]) -> str:
-    ctx.store.retry(int(p["job_id"]))
+    job = ctx.store.require(int(p["job_id"]))
+    if job.status == "done":  # keeps its result; a fresh copy runs
+        return f"Started again as task {ctx.templates.run_again(job, created_by='telegram')}."
+    ctx.store.retry(job.id)
     return "Back in the queue."
 
 

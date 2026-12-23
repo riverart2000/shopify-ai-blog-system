@@ -432,6 +432,23 @@ class Worker:
         )
         return job_id if created else None
 
+    async def check_daily_tasks(self, at: datetime | None = None) -> None:
+        """Start today's copy of each daily task once its time has come (also late, if the Mac was off)."""
+        local = (at or now()).astimezone(ZoneInfo(self.settings.store_timezone))
+        day = f"{local:%Y-%m-%d}"
+        templates = TemplateStore(self.store)
+        for job in self.store.daily_due(day, f"{local:%H:%M}"):
+            key = f"daily:{job.id}:{day}"
+            try:
+                templates.run_again(job, created_by="daily", idempotency_key=key)
+            except TemplateError as exc:  # shown as a failed task, so Joe is told in Telegram
+                job_id, _ = self.store.enqueue(
+                    job.type, job.title, job.payload, job.tools_allowed, idempotency_key=key, created_by="daily",
+                    template_key=job.template_key, template_values=job.template_values,
+                )  # fmt: skip
+                self.store.fail(job_id, f"The daily run couldn't start: {exc}")
+            self.store.set_daily(job.id, job.daily_at, day)
+
     async def check_event_feeds(self, at: datetime | None = None) -> list[int]:
         """Once a day after check_hour: queue a promotion for each new upcoming show on Joe's event pages."""
         try:
@@ -495,6 +512,14 @@ class Worker:
                 coalesce=True,
                 next_run_time=datetime.now(),
             )
+        scheduler.add_job(
+            self.check_daily_tasks,
+            "interval",
+            seconds=60,
+            max_instances=1,
+            coalesce=True,
+            next_run_time=datetime.now(),
+        )
         scheduler.add_job(
             self.check_replies,
             "interval",

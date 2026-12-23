@@ -40,7 +40,7 @@ function cloneValue(value: unknown): string {
   return JSON.stringify(value);
 }
 
-const EDITABLE_STATUSES = new Set(["queued", "failed", "cancelled"]);
+const EDITABLE_STATUSES = new Set(["queued", "failed", "cancelled", "done"]);
 
 async function loadClone(raw: string, mode: CloneInfo["mode"]): Promise<CloneInfo> {
   const id = /^\d+$/.test(raw) ? Number(raw) : 0;
@@ -51,8 +51,7 @@ async function loadClone(raw: string, mode: CloneInfo["mode"]): Promise<CloneInf
     const verb = mode === "edit" ? "edited" : "copied";
     if (!job.template_key) return { ...empty, error: `Task ${id} wasn't made from a template, so it can't be ${verb}.` };
     if (mode === "edit" && !EDITABLE_STATUSES.has(job.status)) {
-      const why = job.status === "running" || job.status === "waiting_approval" ? "is running" : `has finished (${job.status})`;
-      return { ...empty, status: job.status, error: `Task ${id} ${why}, so it can't be edited. Clone it to make a changed copy.` };
+      return { ...empty, status: job.status, error: `Task ${id} is running, so it can't be edited. Clone it to make a changed copy.` };
     }
     const saved = job.template_values && typeof job.template_values === "object" ? job.template_values : null;
     // Only a title Joe typed is copied ("_title"); a made-up one would name the old event.
@@ -313,7 +312,7 @@ function TaskForm({ template, result, clone }: { template: Template; result?: Ne
       <div className="sa-form-actions">
         <button type="submit" name="intent" value="queue" className="sa-btn sa-btn-primary" disabled={busy}>
           {clone?.mode === "edit"
-            ? isSubmitting("queue") ? "Saving…" : clone.status === "queued" ? "Save changes" : "Save and queue again"
+            ? isSubmitting("queue") ? "Saving…" : clone.status === "queued" || clone.status === "done" ? "Save changes" : "Save and queue again"
             : isSubmitting("queue") ? "Queuing…" : "Queue task"}
         </button>
         <button type="submit" name="intent" value="preview" className="sa-btn" disabled={busy} formNoValidate>
@@ -321,7 +320,9 @@ function TaskForm({ template, result, clone }: { template: Template; result?: Ne
         </button>
         <span className="sa-small sa-muted">
           {clone?.mode === "edit"
-            ? `Task ${clone.id} keeps its number${clone.status === "queued" ? "" : " and starts over with the new details"}.`
+            ? clone.status === "done"
+              ? "Saving doesn't start it. Its next run uses the new details."
+              : `Task ${clone.id} keeps its number${clone.status === "queued" ? "" : " and starts over with the new details"}.`
             : "Tasks run one at a time, in the background. You can leave this page."}
         </span>
       </div>
@@ -363,6 +364,8 @@ function CloneNote({ clone, selected }: { clone: CloneInfo; selected: Template |
       <Banner tone="info" title={`Editing ${clone.status === "queued" ? "" : `${clone.status} `}task ${clone.id}`}>
         {clone.status === "queued"
           ? <>It hasn&apos;t started yet. Change what you need and save; it keeps its place in the queue.</>
+          : clone.status === "done"
+          ? <>Change what the next run should do and save. This run&apos;s result stays, and it starts when you press Run again or at its daily time.</>
           : <>Change what went wrong and save: it goes back in the queue and starts over (its old steps stay in the log).</>}
         {" "}<Link to={`/app/agent/tasks/${seg(clone.id)}`}>Back to the task</Link>
       </Banner>
