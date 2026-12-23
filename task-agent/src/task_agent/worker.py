@@ -39,7 +39,7 @@ from task_agent.accounts import AccountStore, host_matches, prefill
 from task_agent.affiliate import AffiliateError
 from task_agent.audit import AuditLog, StepRecorder
 from task_agent.browser import BrowserHub
-from task_agent.chrome import make_browser
+from task_agent.chrome import joes_chrome, make_browser
 from task_agent.config import Settings
 from task_agent.db import Job, JobStore, now
 from task_agent.llm import build_model, model_settings
@@ -103,6 +103,8 @@ async def run_job(
     """Run one claimed job. Returns its new status."""
     spec = TASKS.get(job.type)
     owner = f"job:{job.id}"
+    if spec is not None and spec.joes_chrome and browser is not None:
+        browser = joes_chrome(settings, browser)
     finish = Finish(store, settings, job, "failed", browser=browser)
     try:
         status = await _run_job(job, store, settings, model, browser, accounts, finish)
@@ -186,6 +188,11 @@ async def _run_job(
                     extra = await spec.prepare(deps, payload)
                 except Exception as exc:  # reading the pages first is a help, not a must
                     jlog.warning("job.prepare_failed", error=f"{type(exc).__name__}: {exc}")
+                    if spec.prepare_required:
+                        finish.error = f"Couldn't get ready: {exc or type(exc).__name__}"
+                        audit.write("failed", error=finish.error)
+                        store.fail(job.id, finish.error)
+                        return "failed"
                     extra = ""
                 if extra:
                     prompt = f"{prompt}\n\n{extra}"

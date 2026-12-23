@@ -397,6 +397,13 @@ def make_browser(settings: Any, profile_dir: Path) -> Any:
     return BrowserHub(profile_dir)
 
 
+def joes_chrome(settings: Any, browser: Any) -> Any:
+    """Joe's Chrome for a task that needs his logins: the shared browser if it is that already, else a new hub."""
+    if getattr(browser, "mode", "") == ChromeHub.mode:
+        return browser
+    return ChromeHub(Relay(settings.openclaw_dir, profile=settings.openclaw_browser_profile))
+
+
 class ChromeHub:
     """Same interface as task_agent.browser.BrowserHub, on Joe's everyday Chrome."""
 

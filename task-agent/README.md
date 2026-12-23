@@ -69,6 +69,19 @@ DuckDuckGo and Bing as backups.
    type and start) is one promotion with both links plus the feed's `always_include` links; it starts 12 days
    before the show. Any show whose own link is in a promotion already (done, queued or cancelled) is left alone.
 
+## Sync events (template `sync-events`)
+Puts the upcoming shows on Joe's OpenComedy page on his other event pages. The pages are in `config/event-sync.json`.
+
+1. Code (`event_sync.py`) reads OpenComedy in Joe's Chrome (it refuses plain web readers) and compares it by start time
+   with Eventbrite, Meetup and Luma's public pages. If OpenComedy can't be read, the task fails and changes nothing.
+2. Code adds a ticket for each missing date to the shop product through the Shopify Admin API, with the last ticket's
+   price and `tickets_per_show` places. A ticket with the right date but another time is reported, not changed.
+3. The agent (`tasks/sync.py`) checks Facebook and LinkedIn, which only show their events when logged in, and adds the
+   missing shows, copying an earlier show where the site can. It always uses **Joe's everyday Chrome** (`joes_chrome`),
+   whatever `BROWSER` says. A site that is logged out is reported as `needs_login`: log in there and run it again.
+
+Nothing is ever changed or deleted, so a cancelled show has to be taken down by hand. Prices aren't compared.
+
 ## Affiliate links (template `promote-affiliate-link`)
 Give it one of your referral links (the ones that pay you when someone signs up). It keeps promoting that link
 on a schedule until you pause it, and keeps a notebook per link so each run carries on from the last.

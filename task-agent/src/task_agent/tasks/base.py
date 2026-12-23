@@ -84,7 +84,11 @@ class TaskSpec:
     max_minutes: int | None = None
     # (max steps, max minutes) read when a job runs, for a task type whose limits are in a settings file.
     limits: Callable[[], tuple[int, int]] | None = None
+    # True: when `prepare` fails the job fails, instead of the agent starting without that text.
+    prepare_required: bool = False
     uses_browser: bool = False
+    # True: works in Joe's everyday Chrome (his logins) even when agents otherwise use their own browser.
+    joes_chrome: bool = False
     # False: a step only a person can do ends the job with the reason, instead of parking it for a day.
     waits_for_joe: bool = True
 

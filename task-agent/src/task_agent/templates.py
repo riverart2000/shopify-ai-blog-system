@@ -128,6 +128,16 @@ BUILTINS: tuple[Template, ...] = (
         builtin=True,
     ),
     Template(
+        "sync-events",
+        "Sync my events",
+        "Takes the upcoming shows on your OpenComedy page and adds any that are missing to the Bio Luxe Lab tickets, "
+        "Facebook, LinkedIn, Eventbrite, Meetup and Luma. Uses your everyday Chrome, so be logged in there. The pages "
+        "are listed in config/event-sync.json.",
+        "sync_events",
+        "Put my upcoming shows on all my event pages. {notes?}",
+        builtin=True,
+    ),
+    Template(
         "promote-affiliate-link",
         "Promote an affiliate link",
         "Give it one of your referral links. It reads the offer, then keeps promoting it on a schedule: posts on "
