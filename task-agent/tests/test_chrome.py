@@ -238,6 +238,23 @@ async def test_a_closed_tab_is_noticed_and_reopened(relay: FakeOpenClaw) -> None
     assert fresh.tab == "t3"
 
 
+async def test_a_tab_lost_on_the_way_to_another_site_is_replaced(relay: FakeOpenClaw) -> None:
+    hub = hub_for(relay)
+    page = await hub.page("job:1")
+    await page.goto("https://linkedin.example/")
+    real = relay.__call__
+
+    async def swapped(cmd: list[str], stdin: str | None, timeout: float) -> tuple[int, str, str]:
+        if "navigate" in cmd:
+            return 1, json.dumps({"error": 'tab not found: browser tab "t2" not found.'}), ""
+        return await real(cmd, stdin, timeout)
+
+    hub.relay = Relay(Path("/nowhere"), node="node", runner=swapped)
+    await page.goto("https://meetup.example/")
+    assert page.opened and page.url == "https://meetup.example/"
+    assert relay.tabs == {"t1": "https://mail.example.com/", "t3": "https://meetup.example/"}  # no tab left behind
+
+
 def test_settings_choose_the_browser(tmp_path: Path) -> None:
     chrome = make_browser(SimpleNamespace(browser="chrome", openclaw_dir=tmp_path, openclaw_browser_profile="chrome"),
                           tmp_path / "shared")  # fmt: skip

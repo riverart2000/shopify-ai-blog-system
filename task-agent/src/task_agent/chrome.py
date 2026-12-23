@@ -222,17 +222,30 @@ class RelayPage:
     async def goto(self, url: str, wait_until: str = "domcontentloaded", timeout: float = 45_000) -> None:
         seconds = max(30.0, timeout / 1000 + 15)
         if self.tab is None or self._closed:
-            data = await self._hub._call("open", url, timeout=seconds)
-            self.tab = _tab_id(data)
-            if not self.tab:
-                raise RelayError("Chrome opened a tab but didn't say which one.")
-            self._closed = False
-            self._hub._known(self.tab)
-            self._seen(data)
-            self._title = str(data.get("title") or "")
+            await self._open(url, seconds)
         else:
-            await self.call("navigate", url, timeout=seconds)
+            try:
+                await self.call("navigate", url, timeout=seconds)
+            except RelayError:
+                # Moving to another site can make Chrome swap the tab, and OpenClaw then loses it: use a new one.
+                if self._hub.offline:
+                    raise
+                old = self.tab
+                await self._open(url, seconds)
+                with contextlib.suppress(RelayError):
+                    await self._hub._call("close", old)
         self.refs = None
+
+    async def _open(self, url: str, seconds: float) -> None:
+        data = await self._hub._call("open", url, timeout=seconds)
+        tab = _tab_id(data)
+        if not tab:
+            raise RelayError("Chrome opened a tab but didn't say which one.")
+        self.tab = tab
+        self._closed = False
+        self._hub._known(tab)
+        self._seen(data)
+        self._title = str(data.get("title") or "")
 
     async def title(self) -> str:
         return self._title

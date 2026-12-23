@@ -360,7 +360,7 @@ async def open_page(ctx: RunContext[JobDeps], url: str) -> str:
     try:
         await page.goto(url, wait_until="domcontentloaded", timeout=45_000)
     except Exception as exc:
-        return f"[Couldn't open {url}: {type(exc).__name__}. Check the address or try again.]"
+        return f"[Couldn't open {url}: {_why(exc)}. Check the address or try again.]"
     await asyncio.sleep(1.5)
     return await snapshot(ctx.deps)
 
