@@ -6,6 +6,7 @@ No real browser, model or internet: a fake browser hub, scripted models and a mo
 from __future__ import annotations
 
 from datetime import UTC, datetime, timedelta
+from types import SimpleNamespace
 from typing import Any
 from zoneinfo import ZoneInfo
 
@@ -13,7 +14,7 @@ import httpx
 import pytest
 import respx
 from pydantic import SecretStr
-from pydantic_ai import ModelResponse, ToolCallPart, ToolReturnPart
+from pydantic_ai import ModelResponse, ModelRetry, ToolCallPart, ToolReturnPart
 from pydantic_ai.messages import ModelRequest
 from pydantic_ai.models.function import AgentInfo, FunctionModel
 
@@ -27,8 +28,15 @@ from task_agent.promotion import (
     target_skip,
 )
 from task_agent.tasks import TASKS
-from task_agent.tasks.base import Finish
-from task_agent.tasks.promote import PromotePayload, plan_finished
+from task_agent.tasks.base import Finish, JobDeps
+from task_agent.tasks.promote import (
+    PlacePayload,
+    PromotePayload,
+    PromotionPlan,
+    check_plan,
+    plan_finished,
+    render_post_prompt,
+)
 from task_agent.templates import TemplateStore
 from task_agent.tools import browser as b
 from task_agent.tools import web
@@ -128,6 +136,22 @@ def promote_job(
 async def finish_plan(store, settings, job_id, output) -> None:
     store.finish(job_id, output)
     await plan_finished(Finish(store, settings, store.require(job_id), "done", output=output))
+
+
+async def test_lessons_without_a_date_can_be_promoted(store, settings):
+    output = plan_output(now(), [{"kind": "group", "name": "London hobbies", "url": "https://fb.test/g"}])
+    output["event"] |= {"starts_at": "", "ends_at": ""}
+    ctx = SimpleNamespace(deps=JobDeps(1, settings, None))
+    with pytest.raises(ModelRetry, match="ongoing"):  # a date it just couldn't find is still asked for
+        check_plan(ctx, PromotionPlan.model_validate(output | {"places": []}))
+    output["event"]["ongoing"] = True
+    check_plan(ctx, PromotionPlan.model_validate(output | {"places": []}))
+    job_id = promote_job(store)
+    await finish_plan(store, settings, job_id, output)
+    targets = PromotionStore(store).for_promotion(job_id)
+    assert targets and all(t["status"] == "queued" for t in targets)
+    place = PlacePayload.model_validate(store.require(targets[0]["job_id"]).payload)
+    assert "never make one up" in render_post_prompt(place)
 
 
 # ── template and payload ────────────────────────────────────────────────────

@@ -106,7 +106,8 @@ class PromotePayload(BaseModel):
 
 class EventDetails(BaseModel):
     title: str = Field(min_length=3, max_length=200)
-    starts_at: str = Field(description="Start in UK time, e.g. 2026-11-15T19:00")
+    starts_at: str = Field("", description="Start in UK time, e.g. 2026-11-15T19:00. Blank only if it's ongoing")
+    ongoing: bool = Field(False, description="True only for something without a date, e.g. lessons people book anytime")
     ends_at: str = Field("", description="End in UK time, if known")
     venue: str = ""
     address: str = ""
@@ -134,7 +135,7 @@ class Place(BaseModel):
 class PromotionPlan(BaseModel):
     event: EventDetails
     places: list[Place] = Field(default_factory=list, max_length=30)
-    notes: str = Field("", max_length=1_500, description="Anything Joe should know (missing details, doubts)")
+    notes: str = Field("", max_length=4_000, description="Anything Joe should know (missing details, doubts)")
 
 
 class PlacePayload(BaseModel):
@@ -207,6 +208,7 @@ join, post or change anything while planning.
 1. Work out the event's details from the event pages given to you: title, start and end (UK time, like
    2026-11-15T19:00), venue, address, town, online or not, price, the best link for people to book, organiser,
    a plain description and the picture's address. Use only what the pages say; leave unknown details blank.
+   Something without a date (lessons, a class people book anytime) is ongoing: true, with start and end blank.
 2. Find good places to promote it (up to the number asked):
    - kind "listing": free event listing websites and "what's on" pages where an organiser can add an event
      (for example Eventbrite, Meetup, AllEvents, local council, newspaper, radio or venue what's-on pages). Only
@@ -376,8 +378,12 @@ def render_plan_prompt(payload: PromotePayload) -> str:
 
 def check_plan(ctx: RunContext[JobDeps], plan: PromotionPlan) -> PromotionPlan:
     tz = ZoneInfo(ctx.deps.settings.store_timezone)
-    if parse_local(plan.event.starts_at, tz) is None:
-        raise ModelRetry(f"starts_at '{plan.event.starts_at}' isn't a date and time like 2026-11-15T19:00.")
+    undated = plan.event.ongoing and not plan.event.starts_at.strip()
+    if not undated and parse_local(plan.event.starts_at, tz) is None:
+        raise ModelRetry(
+            f"starts_at '{plan.event.starts_at}' isn't a date and time like 2026-11-15T19:00. "
+            "If this has no date at all, such as lessons, leave it blank and set ongoing to true."
+        )
     seen = _seen(ctx.deps)
     unseen = [p.url for p in plan.places if not _known(host_of(p.url), seen)]
     if unseen:
@@ -629,6 +635,9 @@ def render_post_prompt(p: PlacePayload) -> str:
         f"Joe's accounts: {' '.join(p.post_from.split()) or '(the shared browser logins)'}",
         f"Handles to tag: {' '.join(p.tag.split()) or '(none)'}",
         f"Email for new sign-ups: {p.signup_email or _signup_fallback(p)}",
+        "It's ongoing, with no date: say so, never make one up. If a form insists on a date, the status is skipped."
+        if event.ongoing
+        else "",
         "It's our own event." if p.my_event else "Someone else runs this event: share it, don't list it as ours.",
         f"Event picture: {'ready for upload_event_image' if p.image_path else 'none'}",
         f"Notes from Joe: {p.notes}" if p.notes.strip() else "",
