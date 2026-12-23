@@ -3,7 +3,7 @@
 The model sees each page as a compact list of its links, buttons and fields, each with a ref like `e12`, and acts
 by ref. Code keeps a few hard lines the model can't cross:
 - passwords are only ever typed by code from the Keychain (`type_saved_login`), never seen or invented by the model;
-- payment card fields are refused;
+- payment card fields are refused, and so is any button that buys something or starts a paid plan or free trial;
 - addresses on this Mac or the local network, and the sites in `browser_blocked_hosts` (task_agent.config), are
   refused: a page there is never shown to the model or acted on, however the browser got to it;
 - an affiliate job never opens one of Joe's own referral links, and fills in nothing on such a link's site.
@@ -46,6 +46,35 @@ _STATIC = re.compile(r'^StaticText "(.*)"$')
 _DIALOG = re.compile(r"^- (dialog|alertdialog)\b")
 _COVERED = re.compile(r"covered|intercepts pointer events|not interactable", re.I)
 _PAYMENT = re.compile(r"card.?number|cc-|cvc|cvv|security.?code|expir|iban|sort.?code|account.?number", re.I)
+
+# A button that costs money, by its own words…
+_BUYS = re.compile(
+    r"\bfree trial\b|\btry\b.{0,30}\bfree\b|\bupgrade\b|\bbuy now\b|\bpay now\b|\bplace (your |my )?order\b"
+    r"|\b(start|confirm|complete)\b.{0,20}\b(trial|subscription|purchase|payment)\b|\band save \d+ ?%",
+    re.I,
+)
+# …or because the page is the last step of a sale, where any button but these may be the one ("Continue").
+_SALE = re.compile(
+    r"auto-?renew|trial will begin|you agree to (upgrade|subscribe|pay)|charged until|subscription recap"
+    r"|billed (every|monthly|annually|yearly)",
+    re.I,
+)
+_LEAVES = re.compile(
+    r"^\W*(close|cancel|not now|no,? thanks|no thank you|maybe later|skip|back|go back|dismiss)\W*$", re.I
+)
+CLICK_TEXT = """el => {
+  const b = el.closest('button, a, [role=button]') || el;
+  return {button: (b.innerText || b.value || b.getAttribute('aria-label') || '').slice(0, 300),
+          page: document.body.innerText};
+}"""
+COSTS_MONEY = (
+    "this would buy something or start a paid plan or trial, and only Joe may do that. Close it and leave this site; "
+    "say in your result that the site wants a paid plan, and what its limit is"
+)
+
+
+def costs_money(button: str, page_text: str) -> bool:
+    return bool(_BUYS.search(button) or (_SALE.search(page_text) and not _LEAVES.match(button)))
 
 
 class NeedsJoe(Exception):  # noqa: N818 (it's a hand-over, not an error)
@@ -401,6 +430,9 @@ async def click(ctx: RunContext[JobDeps], ref: str) -> str:
     locator = None
     try:
         locator = await _locate(ctx.deps, ref)
+        text = await locator.evaluate(CLICK_TEXT) or {}
+        if costs_money(str(text.get("button") or ""), str(text.get("page") or "")):
+            raise _ToolProblem(f"Refused: {COSTS_MONEY}.")
         await locator.click(timeout=10_000)
     except _ToolProblem as exc:
         return await _failed(ctx.deps, f"click {ref}", str(exc))
@@ -537,6 +569,10 @@ async def press_key(ctx: RunContext[JobDeps], key: str) -> str:
         return "[Use a key name like Enter, Tab, Escape or ArrowDown.]"
     page = await _page(ctx.deps)
     try:
+        if re.search(r"enter|space", key, re.I):  # they press whatever button has the focus
+            text = await page.evaluate(f"() => ({CLICK_TEXT})(document.activeElement || document.body)") or {}
+            if costs_money(str(text.get("button") or ""), str(text.get("page") or "")):
+                return await _failed(ctx.deps, f"press {key}", f"Refused: {COSTS_MONEY}.")
         await page.keyboard.press(key)
     except Exception as exc:
         return await _failed(ctx.deps, f"press {key}", f"Pressing {key} didn't work ({_why(exc)})")

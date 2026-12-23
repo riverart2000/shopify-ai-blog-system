@@ -15,6 +15,7 @@ import pytest
 from task_agent.accounts import prefill
 from task_agent.browser import BrowserHub
 from task_agent.chrome import ChromeHub, Relay, RelayError, make_browser
+from task_agent.tasks.base import JobDeps
 from task_agent.tools import browser as tools
 from task_agent.tools.browser import NeedsJoe
 
@@ -492,3 +493,41 @@ async def test_a_failed_action_shows_openclaws_own_words(relay) -> None:
     with pytest.raises(RelayError) as caught:
         await Relay(Path("/openclaw"), node="node", runner=runner).call("batch", "--actions-file", "-", stdin="[]")
     assert str(caught.value) == 'Element "e11" is not editable: this control does not support text input.'
+
+
+MEETUP_SALE = 'By clicking "Continue", you agree to upgrade to a paid, auto-renewing Meetup Standard subscription.'
+
+
+@pytest.mark.parametrize(("button", "page", "refused"), [
+    ("Try free for 7 days", "Your current plan limits you to 2 events per month.", True),
+    ("Continue and save 50%", "Your current plan limits you to 2 events per month.", True),
+    ("Continue", MEETUP_SALE, True),
+    ("", MEETUP_SALE, True),  # an icon with no words could be anything
+    ("Close", MEETUP_SALE, False),
+    ("Not now", MEETUP_SALE, False),
+    ("Publish", "Free live stand-up. Tickets £5.", False),
+    ("Continue", "Step 1 of 3: event details", False),
+    ("Next Month", "Start Thu, Dec 24", False),
+])  # fmt: skip
+def test_buttons_that_cost_money(button: str, page: str, refused: bool) -> None:
+    assert tools.costs_money(button, page) is refused
+
+
+async def test_a_paid_plan_is_never_clicked_or_entered(relay, settings, monkeypatch) -> None:
+    monkeypatch.setattr(tools, "SETTLE_SECONDS", 0)
+    real = relay.__call__
+
+    async def on_sale_page(cmd: list[str], stdin: str | None, timeout: float) -> tuple[int, str, str]:
+        if "evaluate" in cmd and "innerText" in " ".join(cmd):
+            return 0, json.dumps({"ok": True, "result": {"button": "Continue", "page": MEETUP_SALE}}), ""
+        return await real(cmd, stdin, timeout)
+
+    hub = hub_for(relay)
+    hub.relay = Relay(Path("/nowhere"), node="node", runner=on_sale_page)
+    page = await hub.page("job:1")
+    await page.goto("https://meetup.example/")
+    await page.aria_snapshot()
+    ctx = SimpleNamespace(deps=JobDeps(1, settings, None, browser=hub))  # type: ignore[arg-type]
+    for reply in (await tools.click(ctx, "e1"), await tools.press_key(ctx, "Enter")):  # type: ignore[arg-type]
+        assert "only Joe may do that" in reply
+    assert relay.commands("click") == [] and relay.commands("press") == [] and relay.commands("batch") == []
