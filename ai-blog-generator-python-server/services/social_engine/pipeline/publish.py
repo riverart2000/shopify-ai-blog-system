@@ -144,6 +144,38 @@ async def _upload_assets(publisher, store_id: str, asset_ids: set[str], post_id:
     return uploaded
 
 
+async def _add_pinterest_covers(store_id: str, post_id: str, targets: list[dict]) -> None:
+    """Pinterest refuses a video without a picture after it, so give a bare video one of its own frames."""
+    from ..creatives.storage import finalize_file, media_path, resolve_media_path, temp_path_for
+    from ..creatives.video import find_binary, run_tool
+
+    for target in targets:
+        if target["provider"] != "pinterest":
+            continue
+        assets = await post_store.get_assets(target.get("media_ids") or [])
+        if [a["kind"] for a in assets] != ["video"]:
+            continue
+        video = assets[0]
+        final = media_path(store_id, post_id, video["format"], 0, "jpg")
+        tmp = temp_path_for(final)
+        # One second in, past any fade from black; a shorter video gives its first frame.
+        start = "1" if int(video["duration_ms"] or 0) > 1500 else "0"
+        try:
+            await run_tool([find_binary("ffmpeg"), "-hide_banner", "-nostdin", "-y", "-loglevel", "error",
+                            "-ss", start, "-i", str(resolve_media_path(video["path"])),
+                            "-frames:v", "1", "-q:v", "2", str(tmp)], timeout=60)
+            stored = finalize_file(tmp, final)
+        finally:
+            tmp.unlink(missing_ok=True)
+        cover_id = await post_store.add_asset(store_id, {
+            "post_id": post_id, "kind": "image", "format": video["format"], "role": "thumbnail",
+            "path": stored.path, "mime": "image/jpeg", "width": video["width"], "height": video["height"],
+            "bytes": stored.bytes, "sha256": stored.sha256, "source": "ffmpeg:video_frame",
+        })
+        target["media_ids"] = [video["id"], cover_id]
+        await post_store.update_target(target["id"], media_ids=target["media_ids"])   # a retry reuses it
+
+
 async def publish_post(store_id: str, post_id: str) -> dict[str, Any]:
     from ..publishers import get_publisher, server_name
     from ..publishers.base import OutboundPost, OutboundTarget
@@ -219,6 +251,7 @@ async def publish_post(store_id: str, post_id: str) -> dict[str, Any]:
             # Lists and the calendar show the post when it actually went out.
             await post_store.update_post(store_id, post_id, scheduled_at=now)
 
+        await _add_pinterest_covers(store_id, post_id, pending)
         asset_ids = {aid for t in pending for aid in t.get("media_ids") or []}
         media = await _upload_assets(publisher, store_id, asset_ids, post_id)
 

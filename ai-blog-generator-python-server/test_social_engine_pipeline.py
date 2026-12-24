@@ -9,6 +9,7 @@ import pytest
 from db.social_engine import config_store, observability
 from db.social_engine import posts as post_store
 from db.social_engine import products as product_store
+from services.social_engine.creatives.video import ffmpeg_available
 from services.social_engine.errors import ValidationError
 from services.social_engine.pipeline import actions
 from services.social_engine.pipeline.channels import pick_board
@@ -196,6 +197,42 @@ async def test_publish_stopped_mid_send_is_picked_up_again_without_a_second_post
     target = (await post_store.get_post(se_db, post_id))["targets"][0]
     assert result["status"] == "scheduled" and target["status"] == "scheduled"
     assert target["external_id"] == sent[0][0].external_id and len(sent) == 1   # found, not sent twice
+
+
+@pytest.mark.skipif(not ffmpeg_available(), reason="ffmpeg/ffprobe not installed")
+@pytest.mark.asyncio
+async def test_pinterest_video_is_sent_with_a_cover_image(se_db, monkeypatch):
+    import subprocess
+
+    from services.social_engine.creatives.storage import media_path
+    from services.social_engine.creatives.video import find_binary
+    from services.social_engine.pipeline.publish import publish_post
+    from services.social_engine.publishers.dry_run import DryRunPublisher
+
+    post_id = await _approved_facebook_post(se_db)
+    path = media_path(se_db, post_id, "vertical", 0, "mp4")
+    subprocess.run([find_binary("ffmpeg"), "-loglevel", "error", "-f", "lavfi", "-i", "testsrc=s=108x192:d=2",
+                    "-pix_fmt", "yuv420p", str(path)], check=True)
+    video_id = await post_store.add_asset(se_db, {
+        "post_id": post_id, "kind": "video", "format": "vertical", "path": str(path), "mime": "video/mp4",
+        "width": 108, "height": 192, "duration_ms": 2000,
+    })
+    when = int(time.time()) + 3 * 3600
+    await post_store.replace_targets(se_db, post_id, [
+        {"channel_id": "pin", "provider": "pinterest", "caption": "Hi", "scheduled_at": when,
+         "media_ids": [video_id], "settings": {"board": "b1"}},
+        {"channel_id": "fb", "provider": "facebook", "caption": "Hi", "scheduled_at": when, "media_ids": [video_id]},
+    ])
+    send = DryRunPublisher.create_posts
+    sent = {}
+
+    async def spy(self, post):
+        sent.update({t.provider: [(m.kind, m.mime) for m in t.media] for t in post.targets})
+        return await send(self, post)
+
+    monkeypatch.setattr(DryRunPublisher, "create_posts", spy)
+    await publish_post(se_db, post_id)
+    assert sent == {"pinterest": [("video", "video/mp4"), ("image", "image/jpeg")], "facebook": [("video", "video/mp4")]}
 
 
 @pytest.mark.asyncio
