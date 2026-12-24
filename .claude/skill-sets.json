@@ -1,0 +1,30 @@
+{
+  "default": [
+    "graphify",
+    "shopify-plugin:shopify",
+    "superpowers:brainstorming",
+    "superpowers:writing-plans",
+    "superpowers:executing-plans",
+    "superpowers:systematic-debugging",
+    "superpowers:test-driven-development"
+  ],
+  "marketing": [
+    "marketing:campaign-plan",
+    "marketing:draft-content",
+    "marketing:email-sequence",
+    "marketing:performance-report",
+    "marketing:seo-audit",
+    "social-media-skills:analytics-and-reporting",
+    "social-media-skills:caption-writer",
+    "social-media-skills:hook-writer",
+    "social-media-skills:short-form-video-script",
+    "social-media-skills:social-strategy",
+    "social-media-skills:ugc-and-influencer"
+  ],
+  "theme": [
+    "impeccable",
+    "liquid-theme-a11y",
+    "liquid-theme-standards",
+    "shopify-liquid-themes"
+  ]
+}
