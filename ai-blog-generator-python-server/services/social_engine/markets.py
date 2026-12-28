@@ -109,6 +109,10 @@ query MarketPrices($ids: [ID!]!) {
         maxVariantPricing { price { amount currencyCode } compareAtPrice { amount } }
       }
     }
+    ... on ProductVariant {
+      id
+      contextualPricing(context: {country: US}) { price { amount currencyCode } compareAtPrice { amount } }
+    }
   }
 }"""
 
@@ -120,6 +124,14 @@ def _gid(product: dict) -> str:
     return f"gid://shopify/Product/{product.get('product_id')}"
 
 
+def _amount(value: dict | None) -> float | None:
+    try:
+        number = float((value or {}).get("amount"))
+    except (TypeError, ValueError):
+        return None
+    return number if number > 0 else None
+
+
 async def us_prices(sctx: Any, products: list[dict], *, graphql: Any = None) -> dict[str, dict[str, float | None]]:
     """Shopify's own US dollar prices (what a US visitor sees on the site), by product id."""
     if not products:
@@ -129,9 +141,32 @@ async def us_prices(sctx: Any, products: list[dict], *, graphql: Any = None) -> 
 
         graphql = shopify_client.graphql_request
     by_gid = {_gid(p): str(p["product_id"]) for p in products}
-    data = await graphql(sctx.store_config, PRICES_QUERY, {"ids": list(by_gid)})
+    # Shopify's product-wide range includes sold-out options, so a partly sold-out product is priced from the
+    # options that can still be bought.
+    options: dict[str, str] = {}
+    for product in products:
+        variants = [v for v in product.get("variants") or [] if v.get("gid")]
+        in_stock = [v["gid"] for v in variants if v.get("available")]
+        if 0 < len(in_stock) < len(variants):
+            del by_gid[_gid(product)]
+            options.update(dict.fromkeys(in_stock, str(product["product_id"])))
+    ids = [*by_gid, *options]
+    nodes: list[dict] = []
+    for start in range(0, len(ids), 100):
+        data = await graphql(sctx.store_config, PRICES_QUERY, {"ids": ids[start:start + 100]})
+        nodes += (data or {}).get("nodes") or []
     found: dict[str, dict[str, float | None]] = {}
-    for node in (data or {}).get("nodes") or []:
+    for node in nodes:
+        if node and node.get("id") in options:
+            pricing = node.get("contextualPricing") or {}
+            if (pricing.get("price") or {}).get("currencyCode") == "USD" and (price := _amount(pricing["price"])):
+                pid = options[node["id"]]
+                compare = _amount(pricing.get("compareAtPrice"))
+                known = found.setdefault(pid, {"price_min": price, "price_max": price, "compare_at_max": None})
+                known["price_min"], known["price_max"] = min(known["price_min"], price), max(known["price_max"], price)
+                if compare and compare > price:
+                    known["compare_at_max"] = max(known["compare_at_max"] or 0, compare)
+            continue
         if not node or node.get("id") not in by_gid:
             continue
         pricing = node.get("contextualPricing") or {}
@@ -141,17 +176,10 @@ async def us_prices(sctx: Any, products: list[dict], *, graphql: Any = None) -> 
         if price.get("currencyCode") != "USD":
             continue  # not a US price: show none rather than a wrong one
 
-        def amount(value: dict | None) -> float | None:
-            try:
-                number = float((value or {}).get("amount"))
-            except (TypeError, ValueError):
-                return None
-            return number if number > 0 else None
-
         found[by_gid[node["id"]]] = {
-            "price_min": amount(price),
-            "price_max": amount(high.get("price")),
-            "compare_at_max": amount(high.get("compareAtPrice")) or amount(low.get("compareAtPrice")),
+            "price_min": _amount(price),
+            "price_max": _amount(high.get("price")),
+            "compare_at_max": _amount(high.get("compareAtPrice")) or _amount(low.get("compareAtPrice")),
         }
     return found
 

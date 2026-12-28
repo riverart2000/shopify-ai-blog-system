@@ -296,9 +296,9 @@ def test_normalize_sale_discount_and_prices():
     assert product["product_id"] == "7" and product["gid"] == "gid://shopify/Product/7"
     assert product["url"] == "https://bioluxelab.com/products/product-7"
     assert (product["price_min"], product["price_max"], product["currency"]) == (16.0, 30.0, "GBP")
-    assert product["compare_at_max"] == 29.99          # the 0.00 compare-at price is ignored
+    assert product["compare_at_max"] == 20.0           # the 0.00 compare-at and the sold-out Large are ignored
     assert product["on_sale"] is True
-    assert product["discount_pct"] == 33.3              # (29.99 - 19.99) / 29.99
+    assert product["discount_pct"] == 20.0              # (20 - 16) / 20
     assert [v["id"] for v in product["variants"]] == ["71", "72", "73"]
     assert product["variants"][2]["compare_at_price"] is None
     assert product["description"] == "Calming blend & more"
@@ -390,6 +390,31 @@ def test_normalize_collection_counts_and_members():
 
 def _p(**kwargs) -> dict:
     return normalize_product(make_node(10, **kwargs), storefront_url=STOREFRONT)
+
+
+def _two_options(small_available: bool, small_price: str = "10.00") -> dict:
+    node = make_node(9, variants=[
+        {"id": "gid://shopify/ProductVariant/91", "title": "Small", "price": small_price, "compareAtPrice": "15.00",
+         "availableForSale": small_available, "image": {"url": "https://cdn/small.jpg?v=1"}},
+        {"id": "gid://shopify/ProductVariant/92", "title": "Large", "price": "30.00", "compareAtPrice": None,
+         "availableForSale": True, "image": {"url": "https://cdn/large.jpg?v=1"}},
+    ])
+    node["featuredMedia"] = {"image": {"url": "https://cdn/small.jpg?v=2"}}
+    node["media"] = {"nodes": [{"image": {"url": f"https://cdn/{name}.jpg?v=2"}} for name in ("small", "large", "room")]}
+    return normalize_product(node, storefront_url=STOREFRONT)
+
+
+def test_sold_out_option_gives_no_price_sale_or_photo_and_no_false_events():
+    both, sold_out = _two_options(True), _two_options(False)
+    assert both["price_min"] == 10.0 and both["on_sale"] and "small.jpg" in both["featured_image_url"]
+    assert (sold_out["price_min"], sold_out["price_max"], sold_out["on_sale"]) == (30.0, 30.0, False)
+    assert not any("small.jpg" in image["url"] for image in sold_out["images"])
+    assert "small.jpg" not in sold_out["featured_image_url"]
+    assert any("room.jpg" in image["url"] for image in sold_out["images"])   # not tied to an option: stays
+    for old, new in ((both, sold_out), (sold_out, both)):   # a restock must not be posted as a price drop or sale
+        names = {name for name, _ in changes.diff(old, new, initial_import=False)}
+        assert not names & {"price_drop", "price_increase", "sale_started", "sale_ended"}
+    assert "price_drop" in {n for n, _ in changes.diff(both, _two_options(True, "8.00"), initial_import=False)}
 
 
 def test_diff_new_product_and_initial_import():

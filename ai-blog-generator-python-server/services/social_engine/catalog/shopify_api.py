@@ -113,7 +113,7 @@ fragment CatalogProduct on Product {{
     nodes {{ ... on Video {{ duration sources {{ url format width height }} }} }}
   }}
   variants(first: {VARIANTS_PER_PRODUCT}) {{
-    nodes {{ id legacyResourceId title price compareAtPrice sku availableForSale {quantity} }}
+    nodes {{ id legacyResourceId title price compareAtPrice sku availableForSale {quantity} image {{ url }} }}
   }}
   priceRangeV2 {{ minVariantPrice {{ amount currencyCode }} maxVariantPrice {{ amount currencyCode }} }}
   collections(first: {COLLECTIONS_PER_PRODUCT}) {{ nodes {{ id legacyResourceId handle title }} }}

@@ -51,6 +51,14 @@ def _base(product: dict) -> dict[str, Any]:
     return {"title": product.get("title") or "", "handle": product.get("handle") or ""}
 
 
+def _repriced(previous: dict, new: dict) -> bool:
+    """Did any option's own price change? An option selling out or coming back also moves the product's
+    price range, and that must not be announced as a price drop or a sale."""
+    old, now = ({str(v.get("id")): (v.get("price"), v.get("compare_at_price")) for v in p.get("variants") or []}
+                for p in (previous, new))
+    return not old or not now or old != now
+
+
 def removed_event(previous: dict, reason: str) -> Event:
     """`product_removed` for a product that was deleted, archived or unpublished."""
     return PRODUCT_REMOVED, {
@@ -97,8 +105,9 @@ def diff(previous: dict | None, new: dict, *, initial_import: bool) -> list[Even
     if was_deleted:
         return events  # a restored product is "published", not a price/stock change
 
+    repriced = _repriced(previous, new)
     old_price, new_price = _price(previous.get("price_min")), _price(new.get("price_min"))
-    if old_price > 0 and new_price > 0 and old_price != new_price:
+    if repriced and old_price > 0 and new_price > 0 and old_price != new_price:
         change = round((new_price - old_price) / old_price * 100, 6)
         details = {
             **_base(new), "old_price": old_price, "new_price": new_price, "pct": round(abs(change), 1),
@@ -111,7 +120,7 @@ def diff(previous: dict | None, new: dict, *, initial_import: bool) -> list[Even
             events.append((PRICE_INCREASE, details))
 
     old_sale, new_sale = bool(previous.get("on_sale")), bool(new.get("on_sale"))
-    if new_sale != old_sale:
+    if repriced and new_sale != old_sale:
         events.append((SALE_STARTED if new_sale else SALE_ENDED, {
             **_base(new),
             "old_discount_pct": _price(previous.get("discount_pct")),

@@ -196,6 +196,17 @@ def _sale_figures(variants: list[dict]) -> tuple[float | None, float]:
     return compare_at_max, float(discount.quantize(Decimal("0.1"), ROUND_HALF_UP))
 
 
+def _drop_sold_out_images(images: list[dict], variant_nodes: list[dict]) -> list[dict]:
+    """Photos without those that only show sold-out options. Photos not linked to an option stay."""
+    linked: dict[bool, set[str]] = {True: set(), False: set()}
+    for node in variant_nodes:
+        url = str((node.get("image") or {}).get("url") or "")
+        if url:
+            linked[bool(node.get("availableForSale"))].add(_image_key(url))
+    sold_out = linked[False] - linked[True]
+    return [image for image in images if _image_key(image["url"]) not in sold_out] or images
+
+
 def _is_published(node: dict) -> bool:
     """Published to the Online Store. Unknown (fields not fetched) counts as published."""
     if "publishedAt" not in node and "onlineStoreUrl" not in node:
@@ -228,7 +239,10 @@ def normalize_product(node: dict, *, storefront_url: str, default_currency: str 
     status = str(node.get("status") or "ACTIVE").upper()
     published = _is_published(node)
 
-    variants = [_variant(item) for item in connection_nodes(node.get("variants"))]
+    variant_nodes = connection_nodes(node.get("variants"))
+    variants = [_variant(item) for item in variant_nodes]
+    in_stock_variants = [v for v in variants if v["available"]]
+    partly_sold_out = 0 < len(in_stock_variants) < len(variants)
     price_range = node.get("priceRangeV2") or node.get("priceRange") or {}
     min_price = _money(price_range.get("minVariantPrice"))
     max_price = _money(price_range.get("maxVariantPrice"))
@@ -237,15 +251,21 @@ def normalize_product(node: dict, *, storefront_url: str, default_currency: str 
         min_price = min(variant_prices) if variant_prices else 0.0
     if max_price is None:
         max_price = max(variant_prices) if variant_prices else min_price
+    if partly_sold_out:   # posts must never quote the price of an option nobody can buy
+        prices = [v["price"] for v in in_stock_variants if v["price"] is not None]
+        if prices:
+            min_price, max_price = min(prices), max(prices)
     currency = str(
         (price_range.get("minVariantPrice") or {}).get("currencyCode") or default_currency or DEFAULT_CURRENCY
     ).upper()
-    compare_at_max, discount_pct = _sale_figures(variants)
+    compare_at_max, discount_pct = _sale_figures(in_stock_variants or variants)
 
     featured = _image_from(node.get("featuredMedia")) or _image_from(node.get("featuredImage"))
     gallery = [_image_from(item) for item in connection_nodes(node.get("media"))]
     gallery += [_image_from(item) for item in connection_nodes(node.get("images"))]
     images = _dedupe_images([featured, *gallery])
+    if partly_sold_out:
+        images = _drop_sold_out_images(images, variant_nodes)
 
     collections = [
         {

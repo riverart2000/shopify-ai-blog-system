@@ -198,8 +198,10 @@ async def publish_post(store_id: str, post_id: str) -> dict[str, Any]:
             status = await refresh_post_status(store_id, post_id)
             return {"status": status, "created": 0}
 
-        from .freshness import apply_verdict, check_post
+        from .freshness import apply_verdict, check_post, refresh_from_shopify
 
+        if post.get("product_ids"):
+            await refresh_from_shopify(store_id, post["product_ids"])
         verdict, reason = await check_post(store_id, post)
         if verdict != "ok":
             await apply_verdict(store_id, post, verdict, reason)

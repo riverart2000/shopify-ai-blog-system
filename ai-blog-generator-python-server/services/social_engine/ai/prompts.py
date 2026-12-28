@@ -304,15 +304,16 @@ def variants_line(product: dict) -> str:
     happens to say, so a true "six colours" can be flagged as invented.
     """
     variants = [v for v in (product.get("variants") or []) if isinstance(v, dict)]
-    titles = [str(v.get("title") or "").strip() for v in variants]
-    titles = [t for t in titles if t and t.lower() != "default title"]
-    if len(titles) < 2:
+    options = [(str(v.get("title") or "").strip(), v.get("available") is not False) for v in variants]
+    options = [(t, in_stock) for t, in_stock in options if t and t.lower() != "default title"]
+    if len(options) < 2:
         return ""
+    titles = [t for t, in_stock in options if in_stock]
     shown = ", ".join(titles[:24]) + (" …" if len(titles) > 24 else "")
-    line = f"- Variants ({len(titles)} options; only these exist): {shown}"
-    sold_out = [t for t, v in zip(titles, variants) if v.get("available") is False]
+    line = f"- Variants in stock ({len(titles)} options; only these can be bought): {shown or 'none'}"
+    sold_out = [t for t, in_stock in options if not in_stock]
     if sold_out:
-        line += f"\n- Out of stock: {', '.join(sold_out[:8])}"
+        line += f"\n- Sold out (never name, show or offer these): {', '.join(sold_out)}"
     return line
 
 

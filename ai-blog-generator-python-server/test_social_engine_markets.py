@@ -53,6 +53,19 @@ async def test_us_posts_show_shopifys_dollar_prices_and_american_english():
 
 
 @pytest.mark.asyncio
+async def test_us_price_ignores_sold_out_options():
+    async def shopify(_store, _query, variables):
+        assert variables["ids"] == ["gid://shopify/ProductVariant/2"]
+        return {"nodes": [{"id": "gid://shopify/ProductVariant/2", "contextualPricing": {
+            "price": {"amount": "40.0", "currencyCode": "USD"}, "compareAtPrice": {"amount": "50.0"}}}]}
+
+    product = {**PRODUCTS[0], "variants": [{"gid": "gid://shopify/ProductVariant/1", "available": False},
+                                           {"gid": "gid://shopify/ProductVariant/2", "available": True}]}
+    _, shown, _, _ = await apply_market(sctx(), [product], {}, "US", graphql=shopify)
+    assert (shown[0]["price_min"], shown[0]["price_max"], shown[0]["compare_at_max"]) == (40.0, 40.0, 50.0)
+
+
+@pytest.mark.asyncio
 async def test_us_posts_without_any_us_price_show_no_prices():
     async def broken(store, query, variables):
         raise RuntimeError("Shopify is down")

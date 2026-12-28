@@ -131,6 +131,33 @@ async def test_freshness_detects_price_change_and_sell_out(se_db):
     assert (await check_post(se_db, post))[0] == "sold_out"
 
 
+def test_option_selling_out_makes_a_post_stale_but_a_restock_does_not():
+    def snap(*in_stock):
+        return product_snapshot([{"product_id": "1", "title": "Mat", "price_min": 10, "available": True, "variants": [
+            {"id": v, "available": v in in_stock} for v in ("red", "blue")]}])
+
+    assert compare(snap("red", "blue"), snap("red"))[0] == "changed"
+    assert compare(snap("red"), snap("red", "blue"))[0] == "ok"
+    before_this_check = {"1": {k: v for k, v in snap("red")["1"].items() if k != "variants"}}
+    assert compare(before_this_check, snap("blue"))[0] == "ok"
+
+
+@pytest.mark.asyncio
+async def test_publish_rereads_shopify_and_skips_a_product_that_just_sold_out(se_db, monkeypatch):
+    from services.social_engine.catalog import sync
+    from services.social_engine.pipeline.publish import publish_post
+
+    post_id = await _approved_facebook_post(se_db)
+
+    async def sold_out(store_id, product_ids, **_):
+        assert product_ids == ["1"]
+        await _product(store_id, available=False)
+
+    monkeypatch.setattr(sync, "refresh_products", sold_out)
+    assert (await publish_post(se_db, post_id))["verdict"] == "sold_out"
+    assert (await post_store.get_post(se_db, post_id))["status"] == "cancelled"
+
+
 def test_compare_sale_status_change():
     before = {"1": {"price_min": 10.0, "compare_at_max": None, "on_sale": False, "available": True, "title": "A"}}
     after = {"1": {**before["1"], "on_sale": True, "compare_at_max": 12.0}}

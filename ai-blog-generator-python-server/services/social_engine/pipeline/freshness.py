@@ -5,6 +5,7 @@ publishing — and while a post waits in Postiz — the snapshot is compared wit
 the latest synced catalogue:
 
 * product sold out / removed → the post is skipped (Outfy skips sold-out items)
+* an option (size, colour) sold out → the post is pulled back and regenerated
 * price or sale status changed → the post is pulled back and regenerated
 """
 from __future__ import annotations
@@ -29,11 +30,24 @@ def compare(snapshot: dict[str, dict], current: dict[str, dict]) -> tuple[str, s
         now = current.get(pid)
         if now is None or not now["available"]:
             return "sold_out", f"'{before.get('title') or pid}' is no longer available"
+        if set(before.get("variants") or []) - set(now.get("variants") or []):
+            return "changed", f"an option of '{before.get('title') or pid}' sold out"
         if abs(now["price_min"] - before["price_min"]) >= 0.01:
             return "changed", f"'{before.get('title') or pid}' price changed from {before['price_min']} to {now['price_min']}"
         if now["on_sale"] != before["on_sale"] or (now["compare_at_max"] or 0) != (before["compare_at_max"] or 0):
             return "changed", f"'{before.get('title') or pid}' sale status changed"
     return "ok", ""
+
+
+async def refresh_from_shopify(store_id: str, product_ids: list[str]) -> dict[str, Any]:
+    """Re-read products straight from Shopify: stock-only changes don't always reach the incremental sync."""
+    from ..catalog.sync import refresh_products
+
+    try:
+        return {"refresh": await refresh_products(store_id, product_ids, correlation_id=f"freshness:{store_id}")}
+    except Exception as exc:  # stale-but-synced data is still checked
+        logger.warning("Freshness refresh failed for %s: %s", store_id, exc, extra={"store_id": store_id})
+        return {"refresh_error": f"{type(exc).__name__}: {exc}"}
 
 
 async def check_post(store_id: str, post: dict) -> tuple[str, str]:
@@ -82,19 +96,11 @@ async def sweep_scheduled(store_id: str) -> dict[str, Any]:
     posts = await post_store.list_posts(store_id, statuses=("scheduled", "publishing", "approved"),
                                         scheduled_from=now, limit=300)
     results: dict[str, Any] = {"checked": 0, "sold_out": 0, "changed": 0}
-    # Re-read products going out in the next ~day straight from Shopify (stock-only
-    # changes don't always reach the incremental sync).
+    # Products going out in the next ~day.
     soon = {str(pid) for row in posts if (row.get("scheduled_at") or 0) <= now + 26 * 3600
             for pid in row.get("product_ids") or []}
     if soon:
-        from ..catalog.sync import refresh_products
-
-        try:
-            results["refresh"] = await refresh_products(store_id, sorted(soon)[:60],
-                                                        correlation_id=f"freshness:{store_id}")
-        except Exception as exc:  # stale-but-synced data is still checked below
-            results["refresh_error"] = f"{type(exc).__name__}: {exc}"
-            logger.warning("Freshness refresh failed for %s: %s", store_id, exc, extra={"store_id": store_id})
+        results.update(await refresh_from_shopify(store_id, sorted(soon)[:60]))
     for row in posts:
         post = await post_store.get_post(store_id, row["id"])
         if not post:

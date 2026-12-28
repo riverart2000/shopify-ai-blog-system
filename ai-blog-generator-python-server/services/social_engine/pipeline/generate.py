@@ -42,6 +42,7 @@ def product_snapshot(products: list[dict]) -> dict[str, dict]:
             "on_sale": bool(p.get("on_sale")),
             "available": bool(p.get("available")),
             "title": p.get("title", ""),
+            "variants": sorted(str(v.get("id")) for v in p.get("variants") or [] if v.get("available")),
         }
         for p in products
     }

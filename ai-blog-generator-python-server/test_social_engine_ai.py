@@ -625,8 +625,8 @@ def test_products_block_lists_the_real_variants():
         {"title": "0.3cm Purple", "available": False},
     ]}
     block = products_block([mat], BrandKit(), include_price=False)
-    assert "Variants (3 options; only these exist): 0.6cm Black, 0.6cm Pink, 0.3cm Purple" in block
-    assert "Out of stock: 0.3cm Purple" in block
+    assert "Variants in stock (2 options; only these can be bought): 0.6cm Black, 0.6cm Pink\n" in block
+    assert "Sold out (never name, show or offer these): 0.3cm Purple" in block
     assert "Variants" not in products_block([MAGNESIUM], BrandKit(), include_price=False)
     assert "Variants" not in products_block([{**MAGNESIUM, "variants": [{"title": "Default Title"}]}], BrandKit(), include_price=False)
 
