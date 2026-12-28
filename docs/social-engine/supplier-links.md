@@ -14,6 +14,10 @@ When a supplier renames, removes or replaces options, DSers can't order ours any
 - **Listing gone:** the same place lists others who deliver to `catalog.supplier_country`. Choosing one lines up its
   options for approval; approving moves the whole product to that supplier.
 
+DSers allows a limited number of requests a day per account (500 in December 2026, reset at midnight UTC, shared with
+every DSers assistant). A check of 199 products uses about 240, so the sync buttons skip it within 12 hours of the last
+one, and a check that hits the limit waits for the reset.
+
 Links are read back after saving, and an unclear write is never repeated. Products on DSers' Advanced mapping are
 relinked by hand in DSers. After a relink DSers may change the shop price, if its Automatic Price Update is on.
 

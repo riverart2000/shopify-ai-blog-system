@@ -16,7 +16,7 @@ from db.social_engine import products as product_store
 from db.social_engine import supplier_stock
 from services.social_engine import http as se_http
 from services.social_engine.catalog import dsers, supplier_links, suppliers
-from services.social_engine.errors import ConfigurationError, ExternalServiceError, ValidationError
+from services.social_engine.errors import ConfigurationError, ExternalServiceError, RateLimited, ValidationError
 
 
 def _variant(vid, title, stock):
@@ -37,6 +37,7 @@ class FakeDsers:
         self.details: dict[str, dict] = {}      # supplier listing → its options and variants
         self.links: list[dict] = []             # apply_product_mapping calls
         self.keeps_links = True
+        self.error = "try later"
 
     def handler(self, request: httpx.Request) -> httpx.Response:
         if request.url.path == "/oauth/token":
@@ -57,7 +58,7 @@ class FakeDsers:
         tool, args = body["params"]["name"], body["params"]["arguments"]
         self.calls.append(tool)
         if args.get("dsers_product_id") in self.broken:
-            result = {"isError": True, "content": [{"type": "text", "text": "try later"}]}
+            result = {"isError": True, "content": [{"type": "text", "text": self.error}]}
         else:
             result = {"content": [{"type": "text", "text": json.dumps(getattr(self, tool)(args))}]}
         event = f"event: message\ndata: {json.dumps({'jsonrpc': '2.0', 'id': body['id'], 'result': result})}\n\n"
@@ -215,7 +216,7 @@ async def test_skips_without_a_login_or_for_another_shop(fake, se_db):
     assert "skipped" in await suppliers.sync_supplier_stock(se_db)
 
 
-async def test_products_route_filters_and_sync_queues_the_check(fake, se_db):
+async def test_products_route_filters_and_sync_queues_the_check(fake, se_db, monkeypatch):
     from db.social_engine import jobs as job_store
     from routes.social_engine import content
 
@@ -223,6 +224,9 @@ async def test_products_route_filters_and_sync_queues_the_check(fake, se_db):
     page = await content.products(store_id=se_db, supplier_problems=True)
     assert [row["title"] for row in page["products"]] == ["Ankle wrap", "Massager"]
     assert page["suppliers"]["connected"] and page["suppliers"]["problems"] == 2
+    await content.products_sync(content.SyncRequest(store_id=se_db))   # just checked: not again
+    assert {job["type"] for job in await job_store.list_jobs()} == {"catalog.sync"}
+    monkeypatch.setattr(content, "SUPPLIER_CHECK_EVERY", -5)
     await content.products_sync(content.SyncRequest(store_id=se_db))
     assert {job["type"] for job in await job_store.list_jobs()} == {"catalog.sync", "catalog.suppliers"}
 
@@ -382,3 +386,15 @@ def test_option_pairs_line_our_choices_up_with_the_suppliers():
     assert supplier_links.option_pairs(mapping, detail, {"33": "5;2;9"}, replace=False)
     with pytest.raises(ValidationError):
         supplier_links.option_pairs(mapping, detail, {"33": "6;2;9"}, replace=False)
+
+
+async def test_used_up_daily_limit_stops_the_check_until_it_resets(fake, se_db):
+    await suppliers.sync_supplier_stock(se_db)
+    fake.broken.add("d1")
+    fake.error = ('{"code":"RATE_LIMITED","message":"quota","rate_limit":{"limit":500,"reset_at":"2099-01-01T00:00:00Z"}}')
+    fake.calls.clear()
+    with pytest.raises(RateLimited) as stopped:
+        await suppliers.sync_supplier_stock(se_db)
+    assert stopped.value.retry_at == 4070908800 + 60 and "500 requests" in stopped.value.message
+    assert fake.calls.count("get_managed_store_product") == 1   # doesn't keep asking
+    assert len(await supplier_stock.list_stock(se_db)) == 3

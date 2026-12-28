@@ -15,6 +15,7 @@ import secrets
 import time
 import webbrowser
 from contextlib import contextmanager
+from datetime import datetime, timezone
 from http.server import BaseHTTPRequestHandler, HTTPServer
 from pathlib import Path
 from typing import Any
@@ -24,7 +25,7 @@ import httpx
 
 from db.base import get_db_path
 
-from ..errors import ConfigurationError, ExternalServiceError
+from ..errors import ConfigurationError, ExternalServiceError, RateLimited
 from ..http import TRANSPORT_OVERRIDES, CallContext, ServiceClient
 
 SERVICE = "dsers"
@@ -164,6 +165,19 @@ def _rpc_message(response: httpx.Response) -> dict:
     raise ExternalServiceError(SERVICE, "DSers sent an empty answer")
 
 
+def _rate_limited(text: str) -> RateLimited:
+    """DSers allows a number of requests a day per account, shared with every other DSers assistant."""
+    try:
+        limit = json.loads(text)["rate_limit"]
+        retry_at = int(datetime.fromisoformat(limit["reset_at"].replace("Z", "+00:00")).timestamp()) + 60
+        allowed = f" ({limit['limit']} requests)"
+    except (ValueError, KeyError, TypeError, AttributeError):
+        retry_at, allowed = int(time.time()) + 3600, ""
+    when = datetime.fromtimestamp(retry_at, timezone.utc).strftime("%d %b %H:%M UTC")
+    return RateLimited(f"DSers' request limit{allowed} is used up. It works again from {when}.",
+                       retry_at=max(retry_at, int(time.time()) + 60))
+
+
 class DsersClient:
     def __init__(self, call_context: CallContext | None = None) -> None:
         self._ctx = call_context
@@ -211,6 +225,8 @@ class DsersClient:
         result = message.get("result") or {}
         text = "".join(part.get("text", "") for part in result.get("content") or [] if part.get("type") == "text")
         if result.get("isError"):
+            if '"RATE_LIMITED"' in text:
+                raise _rate_limited(text)
             raise ExternalServiceError(SERVICE, f"{tool}: {text[:500]}", status_code=None)
         if isinstance(result.get("structuredContent"), dict):
             return result["structuredContent"]

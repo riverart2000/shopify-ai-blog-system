@@ -200,7 +200,7 @@ export default function ProductsPage() {
           <div className="sa-spread">
             <span className="sa-small sa-muted">
               Last synced {data.counts.last_synced_at ? <TimeText epoch={data.counts.last_synced_at} tz={tz} relative /> : "never"}. Product changes arrive instantly through Shopify webhooks; a sync runs every 15 minutes as a safety net.{" "}
-              {!data.suppliers.connected ? "DSers isn't connected, so supplier stock isn't checked." : <>Supplier stock last checked in DSers {data.suppliers.checked_at ? <TimeText epoch={data.suppliers.checked_at} tz={tz} relative /> : "never"}; both sync buttons check it again, which takes a few minutes.</>}
+              {!data.suppliers.connected ? "DSers isn't connected, so supplier stock isn't checked." : <>Supplier stock last checked in DSers {data.suppliers.checked_at ? <TimeText epoch={data.suppliers.checked_at} tz={tz} relative /> : "never"}; it is checked daily. Both sync buttons check it again if that was over 12 hours ago, because DSers limits requests per day.</>}
             </span>
             <div className="sa-row">
               <Form method="post"><Hidden values={{ intent: "sync" }} /><button type="submit" className="sa-btn" disabled={busy}>{isSubmitting("sync") ? "Starting…" : "Sync now"}</button></Form>

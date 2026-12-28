@@ -11,12 +11,15 @@ from pydantic import BaseModel, Field
 from db.social_engine import config_store, jobs as job_store, observability
 from db.social_engine import posts as post_store
 from db.social_engine import products as product_store
+from db.social_engine import supplier_stock as stock_store
 from services.social_engine.errors import NotFoundError, ValidationError
 from services.social_engine.jobs.queue import enqueue
 from services.social_engine.pipeline import actions
 from services.social_engine.settings import load_settings, save_settings
 
 from .common import require_api_key, resolve_store_id
+
+SUPPLIER_CHECK_EVERY = 12 * 3600
 
 router = APIRouter(prefix="/api/social-engine", dependencies=[Depends(require_api_key)])
 
@@ -88,8 +91,11 @@ async def products_sync(payload: SyncRequest) -> dict[str, Any]:
     job_id, created = await enqueue(job_type, {"reason": "manual", "full": payload.full}, store_id=sid,
                                     dedupe_key=f"{job_type}:manual:{sid}", priority=10)
     # Its own job: DSers takes minutes and may be down, and neither may hold up the Shopify sync.
-    await enqueue("catalog.suppliers", {"reason": "manual"}, store_id=sid,
-                  dedupe_key=f"periodic:sync_supplier_stock:{sid}", priority=10)
+    # One check is about half of DSers' requests for a day, so a recent one is not repeated.
+    last_check = max((row["checked_at"] for row in (await stock_store.list_stock(sid)).values()), default=0)
+    if last_check < time.time() - SUPPLIER_CHECK_EVERY:
+        await enqueue("catalog.suppliers", {"reason": "manual"}, store_id=sid,
+                      dedupe_key=f"periodic:sync_supplier_stock:{sid}", priority=10)
     return {"ok": True, "job_id": job_id, "already_queued": not created}
 
 
