@@ -28,7 +28,8 @@ from ..errors import ConfigurationError, ExternalServiceError
 from ..http import TRANSPORT_OVERRIDES, CallContext, ServiceClient
 
 SERVICE = "dsers"
-SCOPES = "store:read supplier:read product:read product:write product:mapping"   # no orders, billing or settings
+# What DSers' tools/list declares for the tools we call. No orders or billing; only products can be changed.
+SCOPES = "user:read store:read supplier:read settings:read plan:read product:read product:write"
 PROTOCOL_VERSION = "2025-06-18"
 _RENEW_BEFORE_SECONDS = 120
 _LOGIN_AGAIN = "DSers needs you to log in again (cli dsers-login)."
