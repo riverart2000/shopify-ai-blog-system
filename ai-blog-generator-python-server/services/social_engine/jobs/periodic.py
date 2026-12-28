@@ -33,6 +33,7 @@ PERIODIC_TASKS: list[PeriodicTask] = [
     PeriodicTask("sync_channels", "channels.sync", 3600),
     PeriodicTask("sync_catalog_incremental", "catalog.sync", 900, needs_catalog=True),
     PeriodicTask("sync_catalog_full", "catalog.sync_full", 86400, needs_catalog=True),
+    PeriodicTask("sync_supplier_stock", "catalog.suppliers", 86400, needs_catalog=True),
     PeriodicTask("evaluate_campaigns", "campaigns.evaluate", 300, priority=5),
     PeriodicTask("auto_occasion_promotions", "promotions.auto_occasions", 3600, priority=6, needs_catalog=True),
     PeriodicTask("reconcile_posts", "posts.reconcile", 600, priority=3),

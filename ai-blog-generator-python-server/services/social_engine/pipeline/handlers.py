@@ -44,6 +44,31 @@ async def catalog_sync_full(ctx: JobContext) -> dict:
     return await sync_catalog(ctx.store_id, full=True, correlation_id=ctx.id)
 
 
+@job("catalog.refresh", lane="shopify", max_attempts=3, timeout_seconds=300)
+async def catalog_refresh(ctx: JobContext) -> dict:
+    """Re-read a few products from Shopify after their stock was changed."""
+    from ..catalog.sync import refresh_products
+
+    return await refresh_products(ctx.store_id, list(ctx.payload.get("product_ids") or []), correlation_id=ctx.id)
+
+
+@job("catalog.suppliers", lane="dsers", max_attempts=3, timeout_seconds=3600, backoff_base=300)
+async def catalog_suppliers(ctx: JobContext) -> dict:
+    """Read what every product's supplier has in stock from DSers."""
+    from ..catalog.suppliers import sync_supplier_stock
+
+    return await sync_supplier_stock(ctx.store_id, correlation_id=ctx.id, heartbeat=ctx.heartbeat)
+
+
+@job("catalog.supplier_choice", lane="dsers", max_attempts=2, timeout_seconds=900, backoff_base=60)
+async def catalog_supplier_choice(ctx: JobContext) -> dict:
+    """Line a replacement supplier's options up with ours, for the owner to approve (local model)."""
+    from ..catalog.suppliers import choose_supplier
+
+    return await choose_supplier(ctx.store_id, ctx.payload["product_id"], ctx.payload["supplier_product_id"],
+                                 correlation_id=ctx.id)
+
+
 @job("catalog.webhook", lane="shopify", max_attempts=4, timeout_seconds=300, backoff_base=30)
 async def catalog_webhook(ctx: JobContext) -> dict:
     """Process one stored Shopify webhook delivery."""

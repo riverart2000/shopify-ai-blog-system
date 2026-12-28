@@ -1,0 +1,358 @@
+"""Supplier stock from DSers: the login, the check, the page's comparison and the two stock buttons.
+
+DSers is an in-memory fake MCP server; nothing here touches the network.
+"""
+from __future__ import annotations
+
+import json
+import stat
+import time
+from urllib.parse import parse_qs
+
+import httpx
+import pytest
+
+from db.social_engine import products as product_store
+from db.social_engine import supplier_stock
+from services.social_engine import http as se_http
+from services.social_engine.catalog import dsers, supplier_links, suppliers
+from services.social_engine.errors import ConfigurationError, ExternalServiceError, ValidationError
+
+
+def _variant(vid, title, stock):
+    return {"id": vid, "title": title, "inventory_quantity": stock, "available": stock > 0}
+
+
+class FakeDsers:
+    def __init__(self):
+        self.token, self.refreshes, self.updates, self.calls = "good", 0, [], []
+        self.shop = "bioluxe-test"
+        self.updated = None      # override the acknowledged count
+        self.broken: set[str] = set()
+        # dsers id → (variant ids, {variant: supplier quantity}, supplier listing)
+        self.products = {"d1": (["11", "12"], {"11": 82, "12": 46}, "s1"),
+                         "d2": (["21"], {}, "s2"), "d3": (["31"], {}, "s3")}
+        self.listings = {"s2": "OffLine", "s3": "OnSelling"}
+        self.mappings: dict[str, dict] = {}     # dsers id → get_store_product_mapping answer
+        self.details: dict[str, dict] = {}      # supplier listing → its options and variants
+        self.links: list[dict] = []             # apply_product_mapping calls
+        self.keeps_links = True
+
+    def handler(self, request: httpx.Request) -> httpx.Response:
+        if request.url.path == "/oauth/token":
+            form = parse_qs(request.content.decode())
+            if form["refresh_token"] != ["r1"]:
+                return httpx.Response(400, json={"error": "invalid_grant"})
+            self.refreshes += 1
+            return httpx.Response(200, json={"access_token": self.token, "refresh_token": "r2", "expires_in": 3600})
+        if request.headers["authorization"] != f"Bearer {self.token}":
+            return httpx.Response(401, json={"error": "invalid_token"})
+        body = json.loads(request.content)
+        if body["method"] == "initialize":
+            return httpx.Response(200, json={"id": body["id"], "result": {"protocolVersion": "2025-06-18"}},
+                                  headers={"mcp-session-id": "sess"})
+        assert request.headers["mcp-session-id"] == "sess"
+        if "id" not in body:
+            return httpx.Response(202)
+        tool, args = body["params"]["name"], body["params"]["arguments"]
+        self.calls.append(tool)
+        if args.get("dsers_product_id") in self.broken:
+            result = {"isError": True, "content": [{"type": "text", "text": "try later"}]}
+        else:
+            result = {"content": [{"type": "text", "text": json.dumps(getattr(self, tool)(args))}]}
+        event = f"event: message\ndata: {json.dumps({'jsonrpc': '2.0', 'id': body['id'], 'result': result})}\n\n"
+        return httpx.Response(200, text=event, headers={"content-type": "text/event-stream"})
+
+    def list_stores(self, args):
+        return {"stores": [{"dsers_store_id": "9", "sales_store_id": self.shop}]}
+
+    def list_managed_store_products(self, args):
+        ids = list(self.products)
+        page = ids[2:] if args.get("cursor") else ids[:2]
+        return {"items": [{"dsers_product_id": i, "mapped_supplier_product_list": [
+            {"supplier_platform_id": "ali", "supplier_product_id": self.products[i][2]}]} for i in page],
+            "pagination": {"has_more": not args.get("cursor"), "next_cursor": "" if args.get("cursor") else "p2"}}
+
+    def get_managed_store_product(self, args):
+        variants, stock, _ = self.products[args["dsers_product_id"]]
+        return {"sales_product_variant_list": [{"sales_product_variant_id": v} for v in variants],
+                "sales_product_variant_effective_supplier_inventory_list": [
+                    {"sales_product_variant_id": v, "sales_product_variant_effective_supplier_inventory_quantity": q}
+                    for v, q in stock.items()]}
+
+    def get_store_product_mapping(self, args):
+        return self.mappings.get(args["dsers_product_id"], {"mapping_type": "Advanced", "mapping": []})
+
+    def apply_product_mapping(self, args):
+        self.links.append(args)
+        if self.keeps_links:
+            stock = self.products[args["dsers_product_id"]][1]
+            for change in args["mapping"]:
+                row = next(r for r in self.mappings[args["dsers_product_id"]]["mapping"]
+                           if r["sales_product_variant_id"] == change["sales_product_variant_id"])
+                row["mappings"] = change["mappings"]
+                if change["mappings"]:
+                    stock[change["sales_product_variant_id"]] = 6
+        return {}
+
+    def search_ai_mapping_candidates(self, args):
+        assert args["ship_to"] == "GB"
+        quote = {"amount": "1.41", "currency": "USD", "min_days": 2, "max_days": 7, "ship_from": "UK"}
+        base = {"supplier_platform_id": "ali", "supplier_platform_name": "AliExpress", "supplier_product_title": "Wrap",
+                "supplier_product_min_price_amount": "15", "supplier_product_max_price_amount": "35",
+                "supplier_product_currency": "USD"}
+        return {"candidates": [
+            {**base, "supplier_product_id": "s9", "supplier_product_inventory_quantity": 40,
+             "supplier_product_freight_quotes": [{**quote, "amount": "28.57"}, quote]},
+            {**base, "supplier_product_id": "s8", "supplier_product_inventory_quantity": 40,
+             "supplier_product_freight_quotes": []}]}   # doesn't deliver here
+
+    def batch_get_supplier_products(self, args):
+        assert args["country"] == "GB"
+        return {"items": [{"request_id": i["request_id"], "status": "success", "detail": {
+            "supplier_product_listing_status": self.listings.get(i["supplier_product_id"], "OnSelling"),
+            **self.details.get(i["supplier_product_id"], {})}} for i in args["items"]]}
+
+    def update_managed_store_product(self, args):
+        assert args["stock_auto_sync_action"] == "keep"
+        self.updates.append({u["sales_product_variant_id"]: u["sales_product_variant_inventory_quantity"]
+                             for u in args["stock_updates"]})
+        return {"stock_variants_updated": len(args["stock_updates"]) if self.updated is None else self.updated}
+
+
+def _auth(**changes):
+    dsers._write_auth({"base_url": "https://dsers.test", "client_id": "c", "access_token": "good",
+                       "refresh_token": "r1", "expires_at": int(time.time()) + 3600, **changes})
+
+
+@pytest.fixture
+async def fake(se_db):
+    for pid, title, variants in (("1", "Headband", [_variant("11", "Grey", 975), _variant("12", "Black", 0)]),
+                                 ("2", "Ankle wrap", [_variant("21", "1pc", 5)]),
+                                 ("3", "Massager", [_variant("31", "Default Title", 0)])):
+        await product_store.upsert_product(se_db, {"product_id": pid, "title": title, "handle": title,
+                                                   "available": True, "variants": variants})
+    server = FakeDsers()
+    se_http.TRANSPORT_OVERRIDES["dsers"] = httpx.MockTransport(server.handler)
+    _auth()
+    return server
+
+
+pytestmark = pytest.mark.anyio
+
+
+async def test_check_compares_every_option_and_explains_missing_suppliers(fake, se_db):
+    assert await suppliers.sync_supplier_stock(se_db) == {"checked": 3, "failed": 0, "problems": 2, "relinked": 0}
+    views = await suppliers.supplier_views(se_db)
+    assert views["1"]["state"] == "could_sell" and views["1"]["can_match"]
+    assert [(o["title"], o["shop"], o["supplier"], o["state"]) for o in views["1"]["options"]] == [
+        ("Black", 0, 46, "could_sell"), ("Grey", 975, 82, "shop_too_high")]
+    assert (views["2"]["state"], views["2"]["listing"]) == ("selling_unavailable", "gone")
+    assert not views["2"]["can_match"] and views["2"]["can_zero"]
+    assert (views["3"]["state"], views["3"]["listing"]) == ("unavailable", "relink")
+    assert not fake.updates   # checking never changes the shop
+
+
+async def test_one_unreadable_product_keeps_its_last_numbers(fake, se_db):
+    await suppliers.sync_supplier_stock(se_db)
+    fake.broken = {"d1"}
+    assert (await suppliers.sync_supplier_stock(se_db))["failed"] == 1
+    assert (await supplier_stock.list_stock(se_db))["1"]["quantities"] == {"11": 82, "12": 46}
+    fake.broken = {"d1", "d2", "d3"}
+    with pytest.raises(ExternalServiceError):
+        await suppliers.sync_supplier_stock(se_db)
+
+
+async def test_products_no_longer_in_dsers_are_forgotten(fake, se_db):
+    await suppliers.sync_supplier_stock(se_db)
+    del fake.products["d3"]
+    await suppliers.sync_supplier_stock(se_db)
+    assert set(await supplier_stock.list_stock(se_db)) == {"1", "2"}
+
+
+async def test_match_uses_fresh_numbers_and_zeroes_options_without_a_supplier(fake, se_db):
+    await suppliers.sync_supplier_stock(se_db)
+    fake.products["d1"] = (["11", "12"], {"11": 80}, "s1")
+    assert await suppliers.set_shop_stock(se_db, "1", "match") == {"options": 2, "total": 80}
+    assert fake.updates == [{"11": 80, "12": 0}]
+
+
+async def test_zero_and_refusals(fake, se_db):
+    await suppliers.sync_supplier_stock(se_db)
+    with pytest.raises(ValidationError):
+        await suppliers.set_shop_stock(se_db, "2", "match")   # no numbers: never guess
+    assert not fake.updates
+    await suppliers.set_shop_stock(se_db, "2", "zero")
+    assert fake.updates == [{"21": 0}]
+    fake.updated = 0
+    with pytest.raises(ExternalServiceError):   # DSers accepted the call but changed nothing
+        await suppliers.set_shop_stock(se_db, "2", "zero")
+
+
+async def test_expired_or_refused_login_renews_itself_once(fake, se_db):
+    _auth(expires_at=0, access_token="old")
+    await suppliers.sync_supplier_stock(se_db)
+    assert fake.refreshes == 1
+    assert stat.S_IMODE(dsers.auth_path().stat().st_mode) == 0o600
+    _auth(access_token="revoked")   # not expired, but DSers says 401
+    await suppliers.sync_supplier_stock(se_db)
+    assert fake.refreshes == 2
+    _auth(access_token="revoked", refresh_token="dead")
+    with pytest.raises(ConfigurationError):
+        await suppliers.sync_supplier_stock(se_db)
+
+
+async def test_skips_without_a_login_or_for_another_shop(fake, se_db):
+    fake.shop = "someone-else"
+    assert "skipped" in await suppliers.sync_supplier_stock(se_db)
+    dsers.auth_path().unlink()
+    assert "skipped" in await suppliers.sync_supplier_stock(se_db)
+
+
+async def test_products_route_filters_and_sync_queues_the_check(fake, se_db):
+    from db.social_engine import jobs as job_store
+    from routes.social_engine import content
+
+    await suppliers.sync_supplier_stock(se_db)
+    page = await content.products(store_id=se_db, supplier_problems=True)
+    assert [row["title"] for row in page["products"]] == ["Ankle wrap", "Massager"]
+    assert page["suppliers"]["connected"] and page["suppliers"]["problems"] == 2
+    await content.products_sync(content.SyncRequest(store_id=se_db))
+    assert {job["type"] for job in await job_store.list_jobs()} == {"catalog.sync", "catalog.suppliers"}
+
+
+# --- Broken supplier links -------------------------------------------------
+
+def _mapping(options, rows, pairs, supplier="s3"):
+    """options: ids of our options; rows: {variant: [value per option]}; pairs: {(option, value): (theirs, value)}."""
+    return {"mapping_type": "Basic", "sales_product_title": "Bowl", "mapping": [
+        {"sales_product_variant_id": vid, "sales_product_variant_name": " / ".join(values), "sales_product_variant_options": [
+            {"option_id": o, "option_value_id": v, "option_value_name": v} for o, v in zip(options, values)]}
+        for vid, values in rows.items()],
+        "basic_option_maps": [{"supplier_platform_id": "ali", "supplier_product_id": supplier, "option_pairs": [
+            {"sales_option_id": o, "sales_option_value_id": v, "supplier_option_id": so, "supplier_option_value_id": sv}
+            for (o, v), (so, sv) in pairs.items()]}]}
+
+
+def _detail(**options):
+    """One variant per combination: _detail(color={"1": "Red"}, plug={"9": "USB"})."""
+    from itertools import product
+    return {"supplier_product_title": "Theirs", "supplier_product_option_list": [
+        {"supplier_product_option_id": o, "supplier_product_option_value_list": [
+            {"supplier_product_option_value_id": i, "supplier_product_option_value_name": n} for i, n in values.items()]}
+        for o, values in options.items()],
+        "supplier_product_variant_list": [
+            {"supplier_product_variant_id": ";".join(i for i, _ in combo), "supplier_product_variant_name": "-".join(n for _, n in combo),
+             "supplier_product_variant_options": [n for _, n in combo], "supplier_product_variant_inventory_quantity": 6}
+            for combo in product(*(v.items() for v in options.values()))]}
+
+
+COLOUR = {("c", "Red"): ("color", "1"), ("c", "Blue"): ("color", "2")}
+
+
+@pytest.mark.parametrize("mapping, detail, expected", [
+    # renamed, only words added
+    (_mapping(["c"], {"31": ["Lotus bowl"]}, {("c", "Lotus bowl"): ("color", "1")}), _detail(color={"1": "Lotus singing bowl"}), {"31": "1"}),
+    # the supplier dropped a choice of which we only ever had one
+    (_mapping(["c", "p"], {"31": ["Red", "USB"]}, {**COLOUR, ("p", "USB"): ("plug", "9")}), _detail(color={"1": "RED"}), {"31": "1"}),
+    # ... but not one our customers choose between
+    (_mapping(["c", "p"], {"31": ["Red", "USB"], "32": ["Red", "EU"]}, {**COLOUR, ("p", "USB"): ("plug", "9")}), _detail(color={"1": "Red"}), None),
+    # the same id now names something else, or a different amount
+    (_mapping(["c"], {"31": ["Red"]}, COLOUR), _detail(color={"1": "Pink"}), None),
+    (_mapping(["c"], {"31": ["Red"]}, COLOUR), _detail(color={"1": "Red 2pcs"}), None),
+    (_mapping(["c"], {"31": ["box"]}, {("c", "box"): ("color", "1")}), _detail(color={"1": "no box"}), None),
+    # two could be meant
+    (_mapping(["c"], {"31": ["Red"]}, COLOUR), _detail(color={"1": "Dark red", "3": "Light red"}), None),
+    # one option is clear and one is gone: the listing may be another product now
+    (_mapping(["c"], {"31": ["Red"], "32": ["Blue"]}, COLOUR), _detail(color={"1": "Red"}), None),
+    # the supplier added a choice we never offered
+    (_mapping(["c"], {"31": ["Red"]}, COLOUR), _detail(color={"1": "Red"}, size={"5": "S", "6": "L"}), None),
+])
+async def test_only_unmistakable_matches_are_clear(mapping, detail, expected):
+    assert supplier_links.clear_matches(mapping, detail) == expected
+
+
+async def test_sync_relinks_a_clear_match_and_reads_the_new_stock(fake, se_db):
+    fake.mappings["d3"] = _mapping(["c"], {"31": ["Red"]}, COLOUR)
+    fake.details["s3"] = _detail(color={"1": "Dark red"})
+    assert (await suppliers.sync_supplier_stock(se_db))["relinked"] == 1
+    [call] = fake.links
+    [link] = call["mapping"][0]["mappings"]
+    assert (call["mapping_type"], link["supplier_product_variant_id"], link["is_default"]) == ("Basic", "1", True)
+    assert link["supplier_product_variant_options"] == [{"option_id": "color", "option_value_id": "1"}]
+    row = (await supplier_stock.list_stock(se_db))["3"]
+    assert (row["quantities"], row["listing"], row["fix"]) == ({"31": 6}, "", {})
+    assert not fake.updates
+
+
+async def test_a_link_dsers_did_not_keep_is_not_reported_as_fixed(fake, se_db):
+    fake.mappings["d3"] = _mapping(["c"], {"31": ["Red"]}, COLOUR)
+    fake.details["s3"] = _detail(color={"1": "Red"})
+    fake.keeps_links = False
+    assert (await suppliers.sync_supplier_stock(se_db))["relinked"] == 0
+    assert len(fake.links) == 1   # tried once, never repeated
+
+
+@pytest.fixture
+def model(monkeypatch):
+    """The local model: answers with `replies`, counting how often it is asked."""
+    class Model:
+        asked, matches = 0, [{"option": 1, "supplier_option": 1, "reason": "Both red."}]
+
+        async def structured(self, task, request, schema, *, ctx, postprocess, **_):
+            self.asked += 1
+            answer = schema.model_validate({"matches": self.matches})
+            postprocess(answer)
+            return answer, None
+
+    model = Model()
+    monkeypatch.setattr(supplier_links, "get_router", lambda ctx: model)
+    return model
+
+
+async def test_unclear_match_waits_for_approval(fake, se_db, model):
+    fake.mappings["d3"] = _mapping(["c"], {"31": ["Red"]}, COLOUR)
+    fake.details["s3"] = _detail(color={"7": "Crimson", "8": "Green"})
+    await suppliers.sync_supplier_stock(se_db)
+    await suppliers.sync_supplier_stock(se_db)
+    assert not fake.links and model.asked == 1   # asked again only when the options change
+    fix = (await suppliers.supplier_views(se_db))["3"]["fix"]
+    assert (fix["kind"], fix["options"][0]["suggested"], fix["options"][0]["reason"]) == ("options", "7", "Both red.")
+
+    for supplier, links in (("s3", {}), ("s3", {"31": "99"}), ("s3", {"99": "7"}), ("other", {"31": "7"})):
+        with pytest.raises(ValidationError):
+            await suppliers.approve_links(se_db, "3", supplier, links)
+    fake.details["s3"] = _detail(color={"7": "Black", "8": "Green"})   # renamed after the owner saw it
+    with pytest.raises(ValidationError):
+        await suppliers.approve_links(se_db, "3", "s3", {"31": "7"})
+    assert not fake.links
+    fake.details["s3"] = _detail(color={"7": "Crimson", "8": "Green"})
+    await suppliers.approve_links(se_db, "3", "s3", {"31": "8"})   # the owner overrules the model
+    assert fake.links[0]["mapping"][0]["mappings"][0]["supplier_product_variant_id"] == "8"
+    assert (await suppliers.supplier_views(se_db))["3"]["fix"] is None
+
+
+async def test_model_that_invents_or_fails_leaves_the_choice_open(fake, se_db, model):
+    fake.mappings["d3"] = _mapping(["c"], {"31": ["Red"]}, COLOUR)
+    fake.details["s3"] = _detail(color={"7": "Crimson"})
+    model.matches = [{"option": 1, "supplier_option": 5}]
+    await suppliers.sync_supplier_stock(se_db)
+    fix = (await supplier_stock.list_stock(se_db))["3"]["fix"]
+    assert fix["options"][0]["suggested"] == "" and len(fix["choices"]) == 1 and not fake.links
+
+
+async def test_dead_listing_offers_suppliers_and_moves_the_whole_product(fake, se_db, model):
+    fake.products["d2"] = (["21", "22"], {}, "s2")
+    fake.mappings["d2"] = _mapping(["c"], {"21": ["Red"], "22": ["Blue"]}, COLOUR, supplier="s2")
+    await suppliers.sync_supplier_stock(se_db)
+    fix = (await supplier_stock.list_stock(se_db))["2"]["fix"]
+    assert [s["product_id"] for s in fix["suppliers"]] == ["s9"]
+    assert fix["suppliers"][0]["delivery"] == "1.41 USD, 2–7 days from UK"
+    fake.details["s9"] = _detail(color={"1": "Red"})
+    with pytest.raises(ValidationError):
+        await suppliers.choose_supplier(se_db, "2", "s8")
+    await suppliers.choose_supplier(se_db, "2", "s9")
+    await suppliers.sync_supplier_stock(se_db)   # keeps the owner's choice
+    assert not fake.links
+    await suppliers.approve_links(se_db, "2", "s9", {"21": "1"})
+    assert [(c["sales_product_variant_id"], len(c["mappings"])) for c in fake.links[0]["mapping"]] == [("21", 1), ("22", 0)]

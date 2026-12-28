@@ -3,10 +3,10 @@ import { Form, Link, useActionData, useLoaderData, useSearchParams } from "react
 
 import { useSocial } from "../components/social/context";
 import { ActionBanner, Badge, EmptyState, Hidden, Kpi, LoadError, TimeText, useBusy } from "../components/social/ui";
-import { formatMoney, formatNumber } from "../components/social/vocab";
+import { formatMoney, formatNumber, type Tone } from "../components/social/vocab";
 import {
   errorMessage, formBool, formString, runIntent, safeId, seFetch,
-  type Collection, type Product, type ProductCounts, type ProductsResponse,
+  type Collection, type Product, type ProductCounts, type ProductsResponse, type SupplierFix, type SupplierSummary, type SupplierView,
 } from "../lib/social-engine.server";
 import { authenticate } from "../shopify.server";
 
@@ -17,6 +17,15 @@ const ORDERS: Array<[string, string]> = [
   ["recently_posted", "Recently posted"], ["discount", "Biggest discount"], ["updated", "Recently updated"],
 ];
 
+const SUPPLIER_STATES: Record<SupplierView["state"], [string, Tone]> = {
+  selling_unavailable: ["Selling something you can't get", "critical"],
+  unavailable: ["Supplier has none", "warning"],
+  could_sell: ["Could be selling", "attention"],
+  shop_too_high: ["Shop shows too many", "info"],
+  ok: ["OK", "success"],
+};
+const OPTIONS_SHOWN = 4;
+
 export const loader = async ({ request }: LoaderFunctionArgs) => {
   await authenticate.admin(request);
   const url = new URL(request.url);
@@ -26,6 +35,7 @@ export const loader = async ({ request }: LoaderFunctionArgs) => {
     order: url.searchParams.get("order") || "title",
     available_only: url.searchParams.get("available_only") === "1",
     on_sale_only: url.searchParams.get("on_sale_only") === "1",
+    supplier_problems: url.searchParams.get("supplier_problems") === "1",
     page: Math.max(1, Number(url.searchParams.get("page") || 1) || 1),
     page_size: Math.min(100, Math.max(1, Number(url.searchParams.get("page_size") || 50) || 50)),
   };
@@ -35,7 +45,7 @@ export const loader = async ({ request }: LoaderFunctionArgs) => {
   } catch (error) {
     return {
       products: [] as Product[], page: query.page, page_size: query.page_size, counts: {} as ProductCounts,
-      collections: [] as Collection[], query, error: errorMessage(error),
+      collections: [] as Collection[], suppliers: { connected: true, problems: 0, checked_at: 0 } as SupplierSummary, query, error: errorMessage(error),
     };
   }
 };
@@ -50,6 +60,30 @@ export const action = async ({ request }: ActionFunctionArgs) => {
       await seFetch("/products/exclude", { body: { product_id: safeId(formString(form, "product_id")), excluded } });
       return { message: excluded ? "Excluded from automation. Campaigns will skip this product." : "Included in automation again." };
     }
+    if (intent === "supplier_match" || intent === "supplier_zero") {
+      const result = await seFetch<{ total: number }>("/products/supplier-stock", {
+        body: { product_id: safeId(formString(form, "product_id")), action: intent === "supplier_match" ? "match" : "zero" },
+        timeoutMs: 120_000,
+      });
+      return { message: `Shop stock set to ${result.total}. It can take a minute to show here.` };
+    }
+    if (intent === "supplier_links") {
+      const links = Object.fromEntries([...form.entries()]
+        .filter(([key, value]) => key.startsWith("link:") && typeof value === "string" && value)
+        .map(([key, value]) => [key.slice(5), String(value)]));
+      if (!Object.keys(links).length) throw new Error("Choose the supplier's option for at least one of yours.");
+      const result = await seFetch<{ linked: number }>("/products/supplier-links", {
+        body: { product_id: safeId(formString(form, "product_id")), supplier_product_id: safeId(formString(form, "supplier_product_id")), links },
+        timeoutMs: 120_000,
+      });
+      return { message: `Supplier link saved for ${result.linked} ${result.linked === 1 ? "option" : "options"}. DSers will order from it from now on.` };
+    }
+    if (intent === "supplier_choice") {
+      await seFetch("/products/supplier-choice", {
+        body: { product_id: safeId(formString(form, "product_id")), supplier_product_id: safeId(formString(form, "supplier_product_id")) },
+      });
+      return { message: "Matching that supplier's options with yours. Reload in a few minutes to approve them; nothing changes until you do." };
+    }
     if (intent === "sync" || intent === "sync_full") {
       const result = await seFetch<{ already_queued: boolean }>("/products/sync", { body: { full: intent === "sync_full" } });
       return {
@@ -61,6 +95,81 @@ export const action = async ({ request }: ActionFunctionArgs) => {
     throw new Error(`Unknown action "${intent}".`);
   });
 };
+
+function SupplierFixForm({ productId, fix, busy }: { productId: string; fix: SupplierFix; busy: boolean }) {
+  return (
+    <details>
+      <summary className="sa-small">Fix supplier link</summary>
+      <div className="sa-stack-sm">
+        {fix.kind === "options" && fix.supplier ? (
+          <Form method="post" preventScrollReset className="sa-stack-sm">
+            <Hidden values={{ intent: "supplier_links", product_id: productId, supplier_product_id: fix.supplier.product_id }} />
+            <div className="sa-small">
+              {fix.replace ? "New supplier: " : "Supplier: "}
+              {fix.supplier.url ? <a href={fix.supplier.url} target="_blank" rel="noreferrer">{fix.supplier.title}</a> : fix.supplier.title}
+            </div>
+            {fix.options?.map((option) => (
+              <label key={`${fix.supplier?.product_id}:${option.id}:${option.suggested}`} className="sa-stack-sm sa-small">
+                <span>{option.title === "Default Title" ? "This product" : option.title} is ordered as</span>
+                <select name={`link:${option.id}`} defaultValue={option.suggested}>
+                  <option value="">Not linked</option>
+                  {fix.choices?.map((choice) => (
+                    <option key={choice.id} value={choice.id}>{choice.title} ({choice.price} {choice.currency}, {choice.stock ?? 0} in stock)</option>
+                  ))}
+                </select>
+                {option.reason ? <span className="sa-muted">Suggested by the local model: {option.reason}</span> : <span className="sa-muted">No suggestion. Please choose.</span>}
+              </label>
+            ))}
+            {fix.replace ? <div className="sa-small sa-muted">This moves the whole product to the new supplier. Options left as &quot;Not linked&quot; can&apos;t be ordered.</div> : null}
+            <div><button type="submit" className="sa-btn sa-btn-sm" disabled={busy}>Approve links</button></div>
+          </Form>
+        ) : null}
+        {fix.suppliers ? (
+          <div className="sa-small">{fix.suppliers.length ? (fix.replace ? "Or choose another supplier:" : "The supplier stopped selling this. Others who do:") : "The supplier stopped selling this, and DSers found no one else who delivers it."}</div>
+        ) : null}
+        {fix.suppliers?.map((supplier) => (
+          <Form key={supplier.product_id} method="post" preventScrollReset className="sa-row">
+            <Hidden values={{ intent: "supplier_choice", product_id: productId, supplier_product_id: supplier.product_id }} />
+            {supplier.image ? <img src={supplier.image} alt="" width={48} height={48} loading="lazy" /> : null}
+            <div className="sa-small">
+              <div>{supplier.url ? <a href={supplier.url} target="_blank" rel="noreferrer">{supplier.title}</a> : supplier.title}</div>
+              <div className="sa-muted">{supplier.price}{supplier.price_max !== supplier.price ? `–${supplier.price_max}` : ""} {supplier.currency}, {formatNumber(supplier.stock)} in stock. Delivery {supplier.delivery}.</div>
+            </div>
+            <button type="submit" className="sa-btn sa-btn-sm" disabled={busy}>Use this supplier</button>
+          </Form>
+        ))}
+      </div>
+    </details>
+  );
+}
+
+function SupplierCell({ product, busy }: { product: Product; busy: boolean }) {
+  const supplier = product.supplier;
+  if (!supplier) return <span className="sa-small sa-muted">Not checked</span>;
+  const [label, tone] = SUPPLIER_STATES[supplier.state];
+  const hidden = supplier.options.length - OPTIONS_SHOWN;
+  return (
+    <div className="sa-stack-sm">
+      <div><Badge tone={tone}>{label}</Badge></div>
+      {supplier.options.slice(0, OPTIONS_SHOWN).map((option) => (
+        <div key={option.title} className="sa-small sa-nowrap">
+          {option.title === "Default Title" ? "" : `${option.title}: `}{option.shop ?? "—"} / {option.supplier ?? "no supplier"}
+        </div>
+      ))}
+      {hidden > 0 ? <div className="sa-small sa-muted">+{hidden} more</div> : null}
+      {supplier.fix ? <SupplierFixForm productId={product.product_id} fix={supplier.fix} busy={busy} /> : null}
+      {supplier.listing === "gone" && !supplier.fix ? <div className="sa-small sa-muted">The supplier&apos;s listing is gone. Choose another in DSers.</div> : null}
+      {supplier.listing === "relink" && !supplier.fix ? <div className="sa-small sa-muted">The supplier still sells this, but DSers has lost the link. Relink it in DSers.</div> : null}
+      {supplier.can_match || supplier.can_zero ? (
+        <Form method="post" preventScrollReset className="sa-row">
+          <input type="hidden" name="product_id" value={product.product_id} />
+          {supplier.can_match ? <button type="submit" name="intent" value="supplier_match" className="sa-btn sa-btn-sm" disabled={busy} title="Give every option the stock its supplier has now. Options with no supplier go to 0.">Match supplier</button> : null}
+          {supplier.can_zero ? <button type="submit" name="intent" value="supplier_zero" className="sa-btn sa-btn-sm" disabled={busy} title="Take every option of this product off sale.">Set to 0</button> : null}
+        </Form>
+      ) : null}
+    </div>
+  );
+}
 
 export default function ProductsPage() {
   const data = useLoaderData<typeof loader>();
@@ -85,11 +194,13 @@ export default function ProductsPage() {
             <Kpi label="In stock" value={formatNumber(data.counts.available)} />
             <Kpi label="On sale" value={formatNumber(data.counts.on_sale)} />
             <Kpi label="Never posted" value={formatNumber(data.counts.never_posted)} />
+            <Kpi label="Supplier problems" value={data.suppliers.checked_at ? formatNumber(data.suppliers.problems) : "—"} />
             <Kpi label="Photos need changing" value={formatNumber(data.counts.photos_blocked ?? 0)} />
           </div>
           <div className="sa-spread">
             <span className="sa-small sa-muted">
-              Last synced {data.counts.last_synced_at ? <TimeText epoch={data.counts.last_synced_at} tz={tz} relative /> : "never"}. Product changes arrive instantly through Shopify webhooks; a sync runs every 15 minutes as a safety net.
+              Last synced {data.counts.last_synced_at ? <TimeText epoch={data.counts.last_synced_at} tz={tz} relative /> : "never"}. Product changes arrive instantly through Shopify webhooks; a sync runs every 15 minutes as a safety net.{" "}
+              {!data.suppliers.connected ? "DSers isn't connected, so supplier stock isn't checked." : <>Supplier stock last checked in DSers {data.suppliers.checked_at ? <TimeText epoch={data.suppliers.checked_at} tz={tz} relative /> : "never"}; both sync buttons check it again, which takes a few minutes.</>}
             </span>
             <div className="sa-row">
               <Form method="post"><Hidden values={{ intent: "sync" }} /><button type="submit" className="sa-btn" disabled={busy}>{isSubmitting("sync") ? "Starting…" : "Sync now"}</button></Form>
@@ -107,6 +218,7 @@ export default function ProductsPage() {
             </select>
             <label className="sa-check"><input type="checkbox" name="available_only" value="1" defaultChecked={data.query.available_only} /><span>In stock</span></label>
             <label className="sa-check"><input type="checkbox" name="on_sale_only" value="1" defaultChecked={data.query.on_sale_only} /><span>On sale</span></label>
+            <label className="sa-check"><input type="checkbox" name="supplier_problems" value="1" defaultChecked={data.query.supplier_problems} /><span>Supplier problems</span></label>
             <button type="submit" className="sa-btn">Apply</button>
           </Form>
         </div>
@@ -119,7 +231,7 @@ export default function ProductsPage() {
               <table className="sa-table">
                 <thead>
                   <tr>
-                    <th>Product</th><th className="num">Price</th><th>Stock</th><th>Collections</th><th>Last posted</th>
+                    <th>Product</th><th className="num">Price</th><th>Stock</th><th>Shop / supplier</th><th>Collections</th><th>Last posted</th>
                     <th className="num">Posts</th><th>Automation</th><th />
                   </tr>
                 </thead>
@@ -153,6 +265,7 @@ export default function ProductsPage() {
                         ) : null}
                         {product.total_inventory !== null && product.total_inventory !== undefined ? <div className="sa-small sa-muted">{formatNumber(product.total_inventory)} units</div> : null}
                       </td>
+                      <td><SupplierCell product={product} busy={busy} /></td>
                       <td className="sa-small">{product.collections.map((collection) => collection.title).join(", ") || "—"}</td>
                       <td className="sa-nowrap sa-small"><TimeText epoch={product.last_posted_at} tz={tz} relative /></td>
                       <td className="num">{formatNumber(product.post_count)}</td>

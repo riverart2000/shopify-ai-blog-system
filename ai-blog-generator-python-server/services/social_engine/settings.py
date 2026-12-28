@@ -335,6 +335,8 @@ class CatalogSettings(_Model):
     no product catalogue (a consultancy, a performer); it posts brand content only, and every job that needs
     Shopify is skipped for it."""
     source: Literal["shopify", "none"] = "shopify"
+    dsers_url: str = Field("https://ai.dsers.com", max_length=200)   # where supplier stock is read (cli dsers-login)
+    supplier_country: str = Field("GB", min_length=2, max_length=2)  # suppliers must deliver here
 
 
 class BrandContentKind(_Model):

@@ -583,6 +583,20 @@ CREATE TABLE IF NOT EXISTS social_founder_books (
 );
 """
 
+# What each product's supplier has, from DSers. No entry in quantities_json = DSers finds no supplier for that option.
+_V11_SUPPLIER_STOCK = """
+CREATE TABLE IF NOT EXISTS social_supplier_stock (
+    store_id         TEXT NOT NULL,
+    product_id       TEXT NOT NULL,
+    dsers_product_id TEXT NOT NULL,
+    quantities_json  TEXT NOT NULL DEFAULT '{}',
+    listing          TEXT NOT NULL DEFAULT '',
+    fix_json         TEXT NOT NULL DEFAULT '{}',   -- a broken supplier link waiting for the owner (catalog/supplier_links.py)
+    checked_at       INTEGER NOT NULL,
+    PRIMARY KEY (store_id, product_id)
+);
+"""
+
 MIGRATIONS: tuple[Migration, ...] = (
     Migration(1, "core tables", _V1_CORE),
     Migration(2, "founder videos", _V2_FOUNDER_VIDEOS),
@@ -594,6 +608,7 @@ MIGRATIONS: tuple[Migration, ...] = (
     Migration(8, "founder video scripts", _V8_FOUNDER_SCRIPTS),
     Migration(9, "founder notes and script length", _V9_FOUNDER_NOTES),
     Migration(10, "founder books", _V10_FOUNDER_BOOKS),
+    Migration(11, "supplier stock", _V11_SUPPLIER_STOCK),
 )
 
 LATEST_VERSION = MIGRATIONS[-1].version

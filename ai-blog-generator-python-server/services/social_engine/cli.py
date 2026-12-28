@@ -162,6 +162,15 @@ async def cmd_sync(args) -> None:
         _print(await sync_channels(store_id))
 
 
+async def cmd_dsers_login(args) -> None:
+    from .catalog import dsers
+    from .settings import load_settings
+
+    settings = await load_settings(await _store_id(args.store))
+    await asyncio.to_thread(dsers.login, settings.catalog.dsers_url.rstrip("/"))
+    print("DSers connected.")
+
+
 async def cmd_evaluate(args) -> None:
     from .campaigns.engine import evaluate_campaign, evaluate_due_campaigns
 
@@ -296,6 +305,9 @@ def main(argv: list[str] | None = None) -> None:
     p.add_argument("what", choices=["catalog", "channels"])
     p.add_argument("--full", action="store_true")
     p.set_defaults(func=cmd_sync)
+
+    p = sub.add_parser("dsers-login", help="connect DSers (opens the browser once), so supplier stock can be read")
+    p.set_defaults(func=cmd_dsers_login)
 
     p = sub.add_parser("evaluate", help="evaluate campaigns")
     p.add_argument("--campaign", default="")

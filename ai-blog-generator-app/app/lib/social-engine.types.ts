@@ -276,7 +276,30 @@ export type Product = {
   synced_at?: number;
   deleted_at?: number | null;
   photos?: { audited: number; claims: number; blocked: boolean } | null;
+  supplier?: SupplierView | null;
 };
+
+export type SupplierState = "selling_unavailable" | "unavailable" | "could_sell" | "shop_too_high" | "ok";
+
+export type SupplierView = {
+  state: SupplierState;
+  options: Array<{ title: string; shop: number | null; supplier: number | null; state: SupplierState }>;
+  listing: "" | "gone" | "relink"; fix: SupplierFix | null;
+  checked_at: number; can_match: boolean; can_zero: boolean;
+};
+
+export type SupplierFix = {
+  kind: "options" | "supplier"; replace?: boolean;
+  supplier?: { platform_id: string; product_id: string; title: string; url: string };
+  options?: Array<{ id: string; title: string; suggested: string; reason: string }>;
+  choices?: Array<{ id: string; title: string; stock: number | null; price: string; currency: string }>;
+  suppliers?: Array<{
+    product_id: string; title: string; image: string; url: string; price: string; price_max: string; currency: string;
+    stock: number; delivery: string;
+  }>;
+};
+
+export type SupplierSummary = { connected: boolean; problems: number; checked_at: number };
 
 export type ProductCounts = {
   total?: number; available?: number; on_sale?: number; never_posted?: number; last_synced_at?: number;
@@ -287,6 +310,7 @@ export type Collection = { id: string; title: string; products_count: number };
 
 export type ProductsResponse = {
   products: Product[]; page: number; page_size: number; counts: ProductCounts; collections: Collection[];
+  suppliers: SupplierSummary;
 };
 
 export type ProductEvent = {

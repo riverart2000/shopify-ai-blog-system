@@ -120,6 +120,7 @@ async def list_products(
     order: str = "title",
     limit: int = 50,
     offset: int = 0,
+    product_ids: Iterable[str] | None = None,
 ) -> list[dict]:
     clauses = ["store_id=?", "deleted_at IS NULL"]
     params: list[Any] = [store_id]
@@ -138,6 +139,10 @@ async def list_products(
     if collection_id:
         clauses.append("collections_json LIKE ?")
         params.append(f'%"id":"{collection_id}"%')
+    if product_ids is not None:
+        ids = list(product_ids)
+        clauses.append(f"product_id IN ({','.join('?' * len(ids))})")
+        params.extend(ids)
     order_sql = {
         "title": "title COLLATE NOCASE ASC",
         "newest": "shopify_created_at DESC",

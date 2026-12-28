@@ -835,3 +835,27 @@ def post_repair_prompt(
         'Reply with: {"caption": "the corrected caption"'
         + (', "title": "the corrected title"}' if title_max > 0 else "}"),
     ])
+
+
+# ---------------------------------------------------------------------------
+# Supplier options
+# ---------------------------------------------------------------------------
+
+def supplier_match_prompt(title: str, ours: list[str], supplier_title: str, theirs: list[str], *, photos: bool) -> str:
+    def numbered(names: list[str]) -> list[str]:
+        return [f"{number}. {name}" for number, name in enumerate(names, 1)]
+
+    return "\n".join([
+        "A supplier changed the options of a product our shop sells. For each of our options, find the supplier option "
+        "that is the same item, so customers receive exactly what they ordered.",
+        "", f"Our product: {title}", "Our options:", *numbered(ours),
+        "", f"Supplier's product: {supplier_title}", "Supplier's options:", *numbered(theirs),
+        *(["", f"Photos: first one for each of our {len(ours)} options in order, then one for each of the supplier's "
+           f"{len(theirs)} options in order."] if photos else []),
+        "",
+        "Colour, size, number of pieces and plug must agree. If no supplier option is the same item, or you are not "
+        "sure, answer 0. A wrong match is worse than none.",
+        "",
+        'Reply with: {"matches": [{"option": 1, "supplier_option": 2, "reason": "one short sentence"}]}',
+        "Give one entry for each of our options.",
+    ])

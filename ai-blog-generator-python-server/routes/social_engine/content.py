@@ -26,13 +26,20 @@ router = APIRouter(prefix="/api/social-engine", dependencies=[Depends(require_ap
 @router.get("/products")
 async def products(
     store_id: str = "", search: str = "", collection_id: str = "", available_only: bool = False,
-    on_sale_only: bool = False, order: str = "title", page: int = 1, page_size: int = 48,
+    on_sale_only: bool = False, supplier_problems: bool = False, order: str = "title", page: int = 1,
+    page_size: int = 48,
 ) -> dict[str, Any]:
     sid = await resolve_store_id(store_id)
     page_size = max(1, min(page_size, 200))
+    from services.social_engine.catalog import dsers
+    from services.social_engine.catalog.suppliers import PROBLEM_STATES, supplier_views
+
+    suppliers = await supplier_views(sid)
+    problems = [pid for pid, view in suppliers.items() if view["state"] in PROBLEM_STATES]
     rows = await product_store.list_products(
         sid, search=search, collection_id=collection_id, available_only=available_only,
         on_sale_only=on_sale_only, order=order, limit=page_size, offset=(max(page, 1) - 1) * page_size,
+        product_ids=problems if supplier_problems else None,
     )
     from db.social_engine import photos as photo_store
 
@@ -42,6 +49,7 @@ async def products(
         row["excluded"] = str(row["product_id"]) in excluded
         row.pop("description", None)
         row["variants"] = len(row.get("variants") or [])
+        row["supplier"] = suppliers.get(row["product_id"])
         audit = photos.get(str(row["product_id"]))
         row["photos"] = ({"audited": audit["audited"], "claims": audit["claims"],
                           "blocked": audit["claims"] >= audit["audited"]} if audit else None)
@@ -50,6 +58,8 @@ async def products(
     return {
         "products": rows, "page": page, "page_size": page_size,
         "counts": counts,
+        "suppliers": {"connected": dsers.is_connected(), "problems": len(problems),
+                      "checked_at": max((view["checked_at"] for view in suppliers.values()), default=0)},
         "collections": [{"id": c["collection_id"], "title": c["title"], "products_count": c["products_count"]}
                         for c in await product_store.list_collections(sid)],
     }
@@ -77,7 +87,61 @@ async def products_sync(payload: SyncRequest) -> dict[str, Any]:
     job_type = "catalog.sync_full" if payload.full else "catalog.sync"
     job_id, created = await enqueue(job_type, {"reason": "manual", "full": payload.full}, store_id=sid,
                                     dedupe_key=f"{job_type}:manual:{sid}", priority=10)
+    # Its own job: DSers takes minutes and may be down, and neither may hold up the Shopify sync.
+    await enqueue("catalog.suppliers", {"reason": "manual"}, store_id=sid,
+                  dedupe_key=f"periodic:sync_supplier_stock:{sid}", priority=10)
     return {"ok": True, "job_id": job_id, "already_queued": not created}
+
+
+class SupplierStockRequest(BaseModel):
+    store_id: str = ""
+    product_id: str
+    action: Literal["zero", "match"]
+
+
+@router.post("/products/supplier-stock")
+async def supplier_stock(payload: SupplierStockRequest) -> dict[str, Any]:
+    """The owner's buttons: take a product off sale, or give it the stock its supplier has."""
+    from services.social_engine.catalog.suppliers import set_shop_stock
+
+    sid = await resolve_store_id(payload.store_id)
+    result = await set_shop_stock(sid, payload.product_id, payload.action)
+    # Shopify needs a moment to show the new number; its webhook usually gets here first.
+    await enqueue("catalog.refresh", {"product_ids": [payload.product_id]}, store_id=sid, run_in=5, priority=10)
+    return {"ok": True, **result}
+
+
+class SupplierLinksRequest(BaseModel):
+    store_id: str = ""
+    product_id: str
+    supplier_product_id: str
+    links: dict[str, str] = Field(max_length=200)   # our option → the supplier's option
+
+
+@router.post("/products/supplier-links")
+async def supplier_links(payload: SupplierLinksRequest) -> dict[str, Any]:
+    """The owner approved which supplier option each of ours is ordered from."""
+    from services.social_engine.catalog.suppliers import approve_links
+
+    sid = await resolve_store_id(payload.store_id)
+    await approve_links(sid, payload.product_id, payload.supplier_product_id, payload.links)
+    return {"ok": True, "linked": len(payload.links)}
+
+
+class SupplierChoiceRequest(BaseModel):
+    store_id: str = ""
+    product_id: str
+    supplier_product_id: str
+
+
+@router.post("/products/supplier-choice")
+async def supplier_choice(payload: SupplierChoiceRequest) -> dict[str, Any]:
+    """The owner picked a replacement supplier; its options are lined up for approval in the background."""
+    sid = await resolve_store_id(payload.store_id)
+    await enqueue("catalog.supplier_choice", {"product_id": payload.product_id,
+                                              "supplier_product_id": payload.supplier_product_id},
+                  store_id=sid, dedupe_key=f"supplier_choice:{sid}:{payload.product_id}", priority=10)
+    return {"ok": True}
 
 
 class ExcludeRequest(BaseModel):
