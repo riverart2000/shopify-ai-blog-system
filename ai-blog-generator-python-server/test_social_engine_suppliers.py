@@ -85,6 +85,12 @@ class FakeDsers:
 
     def apply_product_mapping(self, args):
         self.links.append(args)
+        pairs = {(p["sales_option_id"], p["sales_option_value_id"]) for m in args["basic_option_maps"] for p in m["option_pairs"]}
+        for change in args["mapping"]:   # DSers refuses a link without a pair for each of our options
+            row = next(r for r in self.mappings[args["dsers_product_id"]]["mapping"]
+                       if r["sales_product_variant_id"] == change["sales_product_variant_id"])
+            assert not change["mappings"] or {(o["option_id"], o["option_value_id"])
+                                              for o in row["sales_product_variant_options"]} <= pairs
         if self.keeps_links:
             stock = self.products[args["dsers_product_id"]][1]
             for change in args["mapping"]:
@@ -356,3 +362,23 @@ async def test_dead_listing_offers_suppliers_and_moves_the_whole_product(fake, s
     assert not fake.links
     await suppliers.approve_links(se_db, "2", "s9", {"21": "1"})
     assert [(c["sales_product_variant_id"], len(c["mappings"])) for c in fake.links[0]["mapping"]] == [("21", 1), ("22", 0)]
+
+
+def test_option_pairs_line_our_choices_up_with_the_suppliers():
+    detail = _detail(size={"5": "S", "6": "L"}, color={"1": "Red", "2": "Blue"}, plug={"9": "USB"})
+    mapping = _mapping(["c", "s"], {"31": ["Red", "S"], "32": ["Red", "L"], "33": ["Blue", "S"]}, {})
+    pairs = supplier_links.option_pairs(mapping, detail, {"31": "5;1;9", "32": "6;1;9", "33": "5;2;9"}, replace=True)
+    assert {(p["sales_option_value_id"], p["supplier_option_id"], p["supplier_option_value_id"]) for p in pairs} == {
+        ("Red", "color", "1"), ("Blue", "color", "2"), ("S", "size", "5"), ("L", "size", "6")}
+    # a choice of ours the supplier no longer has, and a new link that contradicts one that still works
+    with pytest.raises(ValidationError):
+        supplier_links.option_pairs(_mapping(["c", "p"], {"31": ["Red", "USB"]}, {}), _detail(color={"1": "Red"}), {"31": "1"}, replace=False)
+    mapping = _mapping(["c", "s"], {"31": ["Red", "S"], "32": ["Red", "L"], "33": ["Blue", "S"]}, {})
+    for vid, size in (("31", "5"), ("32", "6")):
+        next(r for r in mapping["mapping"] if r["sales_product_variant_id"] == vid)["mappings"] = [{
+            "is_default": True, "supplier_product_variant_options": [
+                {"option_id": "size", "option_value_id": size}, {"option_id": "color", "option_value_id": "1"},
+                {"option_id": "plug", "option_value_id": "9"}]}]
+    assert supplier_links.option_pairs(mapping, detail, {"33": "5;2;9"}, replace=False)
+    with pytest.raises(ValidationError):
+        supplier_links.option_pairs(mapping, detail, {"33": "6;2;9"}, replace=False)

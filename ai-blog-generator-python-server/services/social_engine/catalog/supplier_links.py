@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import logging
 import re
+from itertools import permutations
 from typing import Any
 
 from pydantic import BaseModel, Field
@@ -142,6 +143,47 @@ async def _supplier_product(api: DsersClient, ctx: StoreContext, platform: str, 
     return item.get("detail") or {}
 
 
+def option_pairs(mapping: dict, detail: dict, links: dict[str, str], *, replace: bool) -> list[dict]:
+    """Which supplier option value each of our option values stands for. DSers saves no link without these.
+
+    Options that still work keep their pairs, so the new ones have to agree with them.
+    """
+    variants = {v["supplier_product_variant_id"]: v for v in detail["supplier_product_variant_list"]}
+    rows: list[tuple[dict[str, str], dict[str, str]]] = []
+    for row in mapping["mapping"]:
+        theirs = links.get(row["sales_product_variant_id"])
+        if theirs:
+            options = _variant_options(detail, variants[theirs])
+        elif replace or not row.get("mappings"):
+            continue
+        else:
+            options = next((m["supplier_product_variant_options"] for m in row["mappings"] if m.get("is_default")), [])
+        rows.append(({o["option_id"]: o["option_value_id"] for o in row["sales_product_variant_options"]},
+                     {o["option_id"]: o["option_value_id"] for o in options}))
+    ours, theirs_ids = list(rows[0][0]), [o["supplier_product_option_id"] for o in detail["supplier_product_option_list"]]
+    before = {p["sales_option_id"]: p["supplier_option_id"] for m in mapping.get("basic_option_maps") or []
+              for p in m.get("option_pairs") or []}
+
+    def pairs_for(chosen: tuple[str, ...]) -> dict[tuple[str, str], tuple[str, str]] | None:
+        found: dict[tuple[str, str], tuple[str, str]] = {}
+        for mine, supplier in rows:
+            for our_id, their_id in zip(ours, chosen):
+                pair = (their_id, supplier.get(their_id, ""))
+                if not pair[1] or found.setdefault((our_id, mine[our_id]), pair) != pair:
+                    return None
+        fixed = set(theirs_ids) - set(chosen)
+        return found if all(len({supplier.get(i) for _, supplier in rows}) == 1 for i in fixed) else None
+
+    # options that belonged together before come first
+    for chosen in sorted(permutations(theirs_ids, len(ours)),
+                         key=lambda c: -sum(before.get(a) == b for a, b in zip(ours, c))):
+        if found := pairs_for(chosen):
+            return [{"sales_option_id": a, "sales_option_value_id": b, "supplier_option_id": c, "supplier_option_value_id": d}
+                    for (a, b), (c, d) in found.items()]
+    raise ValidationError("DSers can't save this link here, because the supplier's choices don't line up with yours "
+                          "(for example, one of your choices no longer exists there). Relink it by hand in DSers.")
+
+
 async def write_links(api: DsersClient, dsers_product_id: str, mapping: dict, platform: str, supplier_product: str,
                       detail: dict, links: dict[str, str], *, replace: bool = False) -> None:
     """Save the links and read them back. `replace` moves the whole product to this supplier."""
@@ -160,7 +202,9 @@ async def write_links(api: DsersClient, dsers_product_id: str, mapping: dict, pl
     if replace:   # Basic mapping allows one main supplier, so no option may stay with the old one
         changes += [{"sales_product_variant_id": ours_id, "mappings": []} for ours_id in sorted(ours - set(links))]
     await api.call("apply_product_mapping", {
-        "dsers_product_id": dsers_product_id, "mapping_type": "Basic", "mapping": changes}, writes=True)
+        "dsers_product_id": dsers_product_id, "mapping_type": "Basic", "mapping": changes,
+        "basic_option_maps": [{"supplier_platform_id": platform, "supplier_product_id": supplier_product,
+                               "option_pairs": option_pairs(mapping, detail, links, replace=replace)}]}, writes=True)
     saved = {row["sales_product_variant_id"]: {m["supplier_product_variant_id"] for m in row.get("mappings") or []
                                                if m["supplier_product_id"] == supplier_product}
              for row in (await _mapping(api, dsers_product_id)).get("mapping") or []}

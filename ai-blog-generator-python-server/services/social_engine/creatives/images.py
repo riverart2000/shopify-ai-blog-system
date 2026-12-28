@@ -44,6 +44,9 @@ def is_shopify_cdn(url: str) -> bool:
     return host.endswith("cdn.shopify.com") or parsed.path.startswith("/cdn/shop/") or "/s/files/" in parsed.path
 
 
+USER_AGENT = "shop-image-fetcher/1.0"   # AliExpress refuses HTTP libraries' default names
+
+
 def sized_url(url: str, width: int = DEFAULT_WIDTH) -> str:
     """Ask Shopify's CDN for a `width`-pixel rendition (replaces any width/height)."""
     if not url.lower().startswith(("http://", "https://")) or not is_shopify_cdn(url):
@@ -185,6 +188,7 @@ class ImageFetcher:
         async with self._semaphore:
             response = await self._http().request(
                 "GET", target, operation="download_image", ctx=self.ctx, timeout=self.timeout,
+                headers={"User-Agent": USER_AGENT},
             )
         declared = response.headers.get("content-length", "")
         size = len(response.content)
