@@ -144,23 +144,71 @@ async def _bulk_quantities(api: DsersClient, managed: list[dict], stored: dict[s
     return out
 
 
-async def _save_fresh(api: DsersClient, store_id: str, product_id: str, dsers_store: str, dsers_id: str) -> None:
-    detail = await api.call("get_managed_store_product", {"dsers_store_id": dsers_store, "dsers_product_id": dsers_id})
-    await stock_store.save_stock(store_id, product_id, dsers_id, _quantities(detail), links={})
+async def _set_stock(api: DsersClient, store_id: str, product_id: str, ids: dict, detail: dict, action: str,
+                     why: str = "") -> dict:
+    """Write every option's shop stock: 0, or what the supplier has (0 for an option without one)."""
+    quantities = _quantities(detail)
+    updates = [{"sales_product_variant_id": str(v["sales_product_variant_id"]),
+                "sales_product_variant_inventory_quantity":
+                    quantities.get(str(v["sales_product_variant_id"]), 0) if action == "match" else 0}
+               for v in detail["sales_product_variant_list"]]
+    for start in range(0, len(updates), 100):
+        batch = updates[start:start + 100]
+        done = await api.call("update_managed_store_product", {
+            **ids, "stock_updates": batch, "stock_auto_sync_action": "keep"}, writes=True)
+        if done.get("stock_variants_updated") != len(batch):
+            raise ExternalServiceError(
+                "dsers", f"DSers changed {done.get('stock_variants_updated')} of {len(batch)} options. "
+                "Check the product in Shopify.", status_code=None)
+    total = sum(u["sales_product_variant_inventory_quantity"] for u in updates)
+    await record(store_id, "catalog", product_id, f"Shop stock set to {total} ({why or action}) through DSers",
+                 stage="catalog.suppliers", data={"action": action, "updates": updates})
+    return {"options": len(updates), "total": total}
+
+
+async def _auto_stock(api: DsersClient, store_id: str, product_id: str, ids: dict, action: str, why: str) -> bool:
+    """Take a product off sale while its supplier is gone, or put it back. False when DSers refused; tried again next check."""
+    try:
+        detail = await api.call("get_managed_store_product", ids)
+        await _set_stock(api, store_id, product_id, ids, detail, action, why)
+        return True
+    except RateLimited:
+        raise
+    except ExternalServiceError as exc:
+        logger.warning("Shop stock of product %s could not be set (%s): %s", product_id, why, exc,
+                       extra={"store_id": store_id})
+        return False
+
+
+async def _save_fresh(api: DsersClient, store_id: str, product_id: str, dsers_store: str, dsers_id: str, *,
+                      was_gone: bool) -> None:
+    ids = {"dsers_store_id": dsers_store, "dsers_product_id": dsers_id}
+    detail = await api.call("get_managed_store_product", ids)
+    # "gone" is kept until the shop stock is back, so the next check tries again
+    await stock_store.save_stock(store_id, product_id, dsers_id, _quantities(detail), links={},
+                                 listing="gone" if was_gone else "")
+    if was_gone and await _auto_stock(api, store_id, product_id, ids, "match", "new supplier"):
+        await stock_store.set_listings(store_id, {product_id: ""})
+
+
+async def _is_gone(store_id: str, product_id: str) -> bool:
+    return (await stock_store.list_stock(store_id)).get(product_id, {}).get("listing") == "gone"
 
 
 async def approve_links(store_id: str, product_id: str, supplier_product: str, links: dict[str, str]) -> None:
     ctx = await load_store_context(store_id)
+    was_gone = await _is_gone(store_id, product_id)
     async with DsersClient(ctx.call_context()) as api:
         dsers_id = await supplier_links.approve(api, ctx, product_id, supplier_product, links)
-        await _save_fresh(api, store_id, product_id, await _dsers_store_id(api, ctx), dsers_id)
+        await _save_fresh(api, store_id, product_id, await _dsers_store_id(api, ctx), dsers_id, was_gone=was_gone)
 
 
 async def choose_supplier(store_id: str, product_id: str, supplier_product: str, *, correlation_id: str = "") -> dict:
     ctx = await load_store_context(store_id, correlation_id=correlation_id)
+    was_gone = await _is_gone(store_id, product_id)
     async with DsersClient(ctx.call_context(correlation_id)) as api:
         if dsers_id := await supplier_links.choose_supplier(api, ctx, product_id, supplier_product):
-            await _save_fresh(api, store_id, product_id, await _dsers_store_id(api, ctx), dsers_id)
+            await _save_fresh(api, store_id, product_id, await _dsers_store_id(api, ctx), dsers_id, was_gone=was_gone)
     return {"product_id": product_id}
 
 
@@ -169,17 +217,19 @@ async def sync_supplier_stock(
 ) -> dict:
     """Read every product's supplier stock from DSers, and relink options whose supplier only renamed them.
 
-    Changes no shop stock itself.
+    Shop stock changes only for a product whose supplier is gone (to 0) or has been replaced or come back.
     """
     if not is_connected():
         return {"skipped": "DSers isn't connected"}
     ctx = await load_store_context(store_id, correlation_id=correlation_id)
+    products = await product_store.list_products(store_id, statuses=(), limit=1000)
     product_of = {str(variant["id"]): product["product_id"]
-                  for product in await product_store.list_products(store_id, statuses=(), limit=1000)
+                  for product in products
                   for variant in product.get("variants") or []}
     variants_of: dict[str, set[str]] = {}
     for variant_id, product_id in product_of.items():
         variants_of.setdefault(product_id, set()).add(variant_id)
+    on_sale = {str(p["product_id"]) for p in products if any(v["available"] for v in p.get("variants") or [])}
     checked: dict[str, int] = {}
     missing: dict[str, list[tuple[str, str]]] = {}
     failed = 0
@@ -190,8 +240,8 @@ async def sync_supplier_stock(
         if not dsers_store:
             return {"skipped": "this shop isn't in the connected DSers account"}
         managed = await _managed_products(api, dsers_store)
-        stored = await stock_store.list_stock(store_id)
-        in_bulk = await _bulk_quantities(api, managed, stored, variants_of)
+        before = await stock_store.list_stock(store_id)
+        in_bulk = await _bulk_quantities(api, managed, before, variants_of)
         for number, item in enumerate(managed):
             if heartbeat and number % 10 == 0:
                 await heartbeat()
@@ -221,7 +271,13 @@ async def sync_supplier_stock(
                 unlinked[product_id] = str(item["dsers_product_id"])
             if not quantities:
                 missing[product_id] = _supplier_pairs(item)
-            await stock_store.save_stock(store_id, product_id, str(item["dsers_product_id"]), quantities, links=links)
+            listing = before.get(product_id, {}).get("listing", "")
+            if quantities and (listing != "gone" or await _auto_stock(
+                    api, store_id, product_id, {"dsers_store_id": dsers_store, "dsers_product_id": str(item["dsers_product_id"])},
+                    "match", "supplier is back")):
+                listing = ""
+            await stock_store.save_stock(store_id, product_id, str(item["dsers_product_id"]), quantities, links=links,
+                                         listing=listing)
         if managed and failed == len(managed):
             raise ExternalServiceError("dsers", "no product could be read from DSers")
         stored = await stock_store.list_stock(store_id)
@@ -231,6 +287,13 @@ async def sync_supplier_stock(
         suppliers_of = {str(i["dsers_product_id"]): _supplier_pairs(i) for i in managed}
         listings = await supplier_links.supplier_products(
             api, ctx.settings.catalog.supplier_country, {p for d in unlinked.values() for p in suppliers_of[d]})
+        # an unreadable listing keeps its last state
+        states = {p: state for p, state in _listing_states(missing, listings).items() if state}
+        await stock_store.set_listings(store_id, states)
+        for product_id in (p for p, state in states.items() if state == "gone" and p in on_sale):
+            await _auto_stock(api, store_id, product_id,   # first, so nobody can buy it while we look for another supplier
+                              {"dsers_store_id": dsers_store, "dsers_product_id": stored[product_id]["dsers_product_id"]},
+                              "zero", "supplier is gone")
         for product_id, dsers_id in unlinked.items():
             if heartbeat:
                 await heartbeat()
@@ -238,12 +301,12 @@ async def sync_supplier_stock(
                 if await supplier_links.repair(api, ctx, product_id, dsers_id, stored[product_id]["fix"], listings):
                     relinked += 1
                     missing.pop(product_id, None)
-                    await _save_fresh(api, store_id, product_id, dsers_store, dsers_id)
+                    await _save_fresh(api, store_id, product_id, dsers_store, dsers_id,
+                                      was_gone=states.get(product_id) == "gone")
             except RateLimited:
                 raise
             except (ExternalServiceError, ValidationError) as exc:
                 logger.warning("DSers product %s could not be relinked: %s", dsers_id, exc)
-        await stock_store.set_listings(store_id, _listing_states(missing, listings))
     if not failed:
         await stock_store.delete_except(store_id, checked)
     problems = sum(1 for view in (await supplier_views(store_id)).values() if view["state"] in PROBLEM_STATES)
@@ -273,21 +336,7 @@ async def set_shop_stock(store_id: str, product_id: str, action: str) -> dict:
         quantities = _quantities(detail)
         if action == "match" and not quantities:
             raise ValidationError("DSers has no supplier stock for this product now, so there is nothing to match.")
-        updates = [{"sales_product_variant_id": str(v["sales_product_variant_id"]),
-                    "sales_product_variant_inventory_quantity":
-                        quantities.get(str(v["sales_product_variant_id"]), 0) if action == "match" else 0}
-                   for v in detail["sales_product_variant_list"]]
-        for start in range(0, len(updates), 100):
-            batch = updates[start:start + 100]
-            done = await api.call("update_managed_store_product", {
-                **ids, "stock_updates": batch, "stock_auto_sync_action": "keep"}, writes=True)
-            if done.get("stock_variants_updated") != len(batch):
-                raise ExternalServiceError(
-                    "dsers", f"DSers changed {done.get('stock_variants_updated')} of {len(batch)} options. "
-                    "Check the product in Shopify.", status_code=None)
+        done = await _set_stock(api, store_id, product_id, ids, detail, action)
     await stock_store.save_stock(store_id, product_id, stock["dsers_product_id"], quantities,
                                  listing="" if quantities else stock["listing"])
-    total = sum(u["sales_product_variant_inventory_quantity"] for u in updates)
-    await record(store_id, "catalog", product_id, f"Shop stock set to {total} ({action}) through DSers",
-                 stage="catalog.suppliers", data={"action": action, "updates": updates})
-    return {"options": len(updates), "total": total}
+    return done

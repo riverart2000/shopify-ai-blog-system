@@ -11,6 +11,8 @@ When a supplier renames, removes or replaces options, DSers can't order ours any
   option id and a name that only gained words, and only one supplier option may fit.
 - **Anything else:** "Fix supplier link" on the product. The local model suggests an option with its reason, the owner
   approves, because a wrong link sends the wrong item.
+- **Listing gone:** the product's shop stock goes to 0 first, so nobody can buy it in the meantime. It is set to the
+  supplier's stock again when a new supplier is linked (by the job or the owner) or the old one comes back.
 - **Listing gone, same product found:** the product moves to the first supplier that passes every check. The local model
   compares the main photos of all 20 listings DSers finds (each once), then matches every option by photo and name (none may be left over or shared). Then each
   option's price must be within `catalog.auto_supplier_cost_change_pct` of the cost Shopify has for ours, and delivery at

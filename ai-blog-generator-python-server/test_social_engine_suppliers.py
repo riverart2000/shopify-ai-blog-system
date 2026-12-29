@@ -161,7 +161,7 @@ async def test_check_compares_every_option_and_explains_missing_suppliers(fake, 
     assert (views["2"]["state"], views["2"]["listing"]) == ("selling_unavailable", "gone")
     assert not views["2"]["can_match"] and views["2"]["can_zero"]
     assert (views["3"]["state"], views["3"]["listing"]) == ("unavailable", "relink")
-    assert not fake.updates   # checking never changes the shop
+    assert fake.updates == [{"21": 0}]   # only the product whose supplier is gone
 
 
 async def test_one_unreadable_product_keeps_its_last_numbers(fake, se_db):
@@ -183,6 +183,7 @@ async def test_products_no_longer_in_dsers_are_forgotten(fake, se_db):
 
 async def test_match_uses_fresh_numbers_and_zeroes_options_without_a_supplier(fake, se_db):
     await suppliers.sync_supplier_stock(se_db)
+    fake.updates.clear()
     fake.products["d1"] = (["11", "12"], {"11": 80}, "s1")
     assert await suppliers.set_shop_stock(se_db, "1", "match") == {"options": 2, "total": 80}
     assert fake.updates == [{"11": 80, "12": 0}]
@@ -190,6 +191,7 @@ async def test_match_uses_fresh_numbers_and_zeroes_options_without_a_supplier(fa
 
 async def test_zero_and_refusals(fake, se_db):
     await suppliers.sync_supplier_stock(se_db)
+    fake.updates.clear()
     with pytest.raises(ValidationError):
         await suppliers.set_shop_stock(se_db, "2", "match")   # no numbers: never guess
     assert not fake.updates
@@ -296,7 +298,7 @@ async def test_sync_relinks_a_clear_match_and_reads_the_new_stock(fake, se_db):
     assert link["supplier_product_variant_options"] == [{"option_id": "color", "option_value_id": "1"}]
     row = (await supplier_stock.list_stock(se_db))["3"]
     assert (row["quantities"], row["listing"], row["fix"]) == ({"31": 6}, "", {})
-    assert not fake.updates
+    assert fake.updates == [{"21": 0}]   # product 2 is gone; the relinked one keeps its stock
 
 
 async def test_a_link_dsers_did_not_keep_is_not_reported_as_fixed(fake, se_db):
@@ -393,6 +395,7 @@ async def test_dead_listing_offers_suppliers_and_moves_the_whole_product(fake, s
     assert not fake.links
     await suppliers.approve_links(se_db, "2", "s9", {"21": "1"})
     assert [(c["sales_product_variant_id"], len(c["mappings"])) for c in fake.links[0]["mapping"]] == [("21", 1), ("22", 0)]
+    assert fake.updates[-1] == {"21": 6, "22": 0}
 
 
 def test_option_pairs_line_our_choices_up_with_the_suppliers():
@@ -427,6 +430,37 @@ async def test_used_up_daily_limit_stops_the_check_until_it_resets(fake, se_db):
     assert len(await supplier_stock.list_stock(se_db)) == 3
 
 
+async def test_a_product_whose_supplier_is_gone_comes_off_sale_until_it_has_one(fake, se_db):
+    await product_store.upsert_product(se_db, {"product_id": "2", "title": "Wrap", "handle": "w", "available": True,
+                                               "variants": [_variant("21", "One", 9)]})
+    await suppliers.sync_supplier_stock(se_db)
+    assert fake.updates == [{"21": 0}]            # 3's supplier still sells, so it is left alone
+    assert (await suppliers.supplier_views(se_db))["2"]["listing"] == "gone"
+
+    fake.products["d2"] = (["21"], {"21": 5}, "s2")
+    fake.updated = 0                              # DSers refuses: tried again at the next check
+    await suppliers.sync_supplier_stock(se_db)
+    fake.updated = None
+    await suppliers.sync_supplier_stock(se_db)
+    await suppliers.sync_supplier_stock(se_db)
+    assert fake.updates == [{"21": 0}, {"21": 5}, {"21": 5}]
+    assert (await suppliers.supplier_views(se_db))["2"]["listing"] == ""
+
+
+async def test_used_up_requests_still_take_a_gone_product_off_sale(fake, se_db, monkeypatch):
+    await product_store.upsert_product(se_db, {"product_id": "2", "title": "Wrap", "handle": "w", "available": True,
+                                               "variants": [_variant("21", "One", 9)]})
+
+    async def stop(*args):
+        raise RateLimited("used up", retry_at=0)
+
+    monkeypatch.setattr(supplier_links, "repair", stop)
+    with pytest.raises(RateLimited):
+        await suppliers.sync_supplier_stock(se_db)
+    assert fake.updates == [{"21": 0}]
+    assert (await supplier_stock.list_stock(se_db))["2"]["listing"] == "gone"
+
+
 # --- Many products a request ------------------------------------------------
 
 @pytest.fixture
@@ -442,7 +476,8 @@ def bulk(fake, monkeypatch):
 async def _full_reads(fake, se_db):
     fake.calls.clear()
     await suppliers.sync_supplier_stock(se_db)
-    return fake.calls.count("get_managed_store_product")
+    # taking the gone product 2 off sale reads it once more
+    return fake.calls.count("get_managed_store_product") - fake.calls.count("update_managed_store_product")
 
 
 async def test_known_links_are_checked_in_bulk(bulk, se_db):
@@ -503,6 +538,7 @@ async def test_the_same_product_elsewhere_replaces_a_dead_listing(same_product, 
     [call] = same_product.links
     [link] = call["mapping"][0]["mappings"]
     assert (link["supplier_product_id"], link["supplier_product_variant_id"]) == ("s9", "1")
+    assert same_product.updates[-1] == {"21": 6}   # back on sale
     row = (await supplier_stock.list_stock(se_db))["2"]
     assert (row["quantities"], row["listing"], row["fix"]) == ({"21": 6}, "", {})
 
@@ -537,6 +573,7 @@ async def test_choosing_the_same_product_links_it_at_once(same_product, se_db, m
     same_product.costs = costs
     await suppliers.choose_supplier(se_db, "2", "s9")
     row = (await supplier_stock.list_stock(se_db))["2"]
+    assert same_product.updates == [{"21": 0}, {"21": 6}]
     assert len(same_product.links) == 1 and (row["quantities"], row["fix"]) == ({"21": 6}, {})
 
 
