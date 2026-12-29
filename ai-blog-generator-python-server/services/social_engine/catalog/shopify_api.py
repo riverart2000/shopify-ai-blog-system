@@ -228,6 +228,17 @@ def _graphql_error(operation: str, errors: list[dict]) -> Exception:
 # Client
 # ---------------------------------------------------------------------------
 
+VARIANT_COSTS_QUERY = """
+query VariantCosts($id: ID!) {
+  product(id: $id) {
+    variants(first: 100) {
+      nodes { legacyResourceId price inventoryItem { unitCost { amount currencyCode } } }
+    }
+  }
+}
+"""
+
+
 class ShopifyCatalogClient:
     """Authenticated, read-only Admin GraphQL access for one store. Use as `async with`."""
 
@@ -419,6 +430,13 @@ class ShopifyCatalogClient:
         """One product by numeric id or gid; None when it no longer exists."""
         data = await self._query(product_query, {"id": product_gid(product_id)}, operation="products.get")
         return data.get("product") or None
+
+    async def variant_costs(self, product_id: str | int) -> dict[str, tuple[float, float, str]]:
+        """{variant: (our price, what it costs us, currency)}, for the variants whose cost Shopify knows."""
+        data = await self.execute(VARIANT_COSTS_QUERY, {"id": product_gid(product_id)}, operation="products.costs")
+        nodes = ((data.get("product") or {}).get("variants") or {}).get("nodes") or []
+        return {str(n["legacyResourceId"]): (float(n["price"]), float(cost["amount"]), cost["currencyCode"])
+                for n in nodes if (cost := (n.get("inventoryItem") or {}).get("unitCost"))}
 
     async def fetch_market_publications(self) -> list[tuple[list[str], str]]:
         """(country codes, catalog publication id) for each active market that has a catalog."""

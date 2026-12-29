@@ -7,7 +7,8 @@ from .connection import connect, dumps, now, rows_to_dicts
 
 
 async def save_stock(store_id: str, product_id: str, dsers_product_id: str, quantities: dict[str, int],
-                     *, listing: str = "") -> None:
+                     *, listing: str = "", links: dict | None = None) -> None:
+    """`links`: as read from DSers now; None keeps the ones stored."""
     async with connect() as conn:
         await conn.execute(
             """INSERT INTO social_supplier_stock
@@ -16,6 +17,9 @@ async def save_stock(store_id: str, product_id: str, dsers_product_id: str, quan
                quantities_json=excluded.quantities_json, listing=excluded.listing, checked_at=excluded.checked_at""",
             (store_id, product_id, dsers_product_id, dumps(quantities), listing, now()),
         )
+        if links is not None:
+            await conn.execute("UPDATE social_supplier_stock SET links_json=?, links_read_at=? WHERE store_id=? AND product_id=?",
+                               (dumps(links), now(), store_id, product_id))
         await conn.commit()
 
 
@@ -36,7 +40,7 @@ async def set_fix(store_id: str, product_id: str, fix: dict) -> None:
 async def list_stock(store_id: str) -> dict[str, dict]:
     async with connect() as conn:
         async with conn.execute("SELECT * FROM social_supplier_stock WHERE store_id=?", (store_id,)) as cur:
-            rows = rows_to_dicts(await cur.fetchall(), {"quantities": {}, "fix": {}})
+            rows = rows_to_dicts(await cur.fetchall(), {"quantities": {}, "fix": {}, "links": {}})
     return {row["product_id"]: row for row in rows}
 
 

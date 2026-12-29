@@ -2,7 +2,7 @@ import type { ActionFunctionArgs, LoaderFunctionArgs } from "react-router";
 import { Form, Link, useActionData, useLoaderData, useSearchParams } from "react-router";
 
 import { useSocial } from "../components/social/context";
-import { ActionBanner, Badge, EmptyState, Hidden, Kpi, LoadError, TimeText, useBusy } from "../components/social/ui";
+import { ActionBanner, Badge, EmptyState, Hidden, Kpi, LoadError, TimeText, useBusy, usePolling } from "../components/social/ui";
 import { formatMoney, formatNumber, type Tone } from "../components/social/vocab";
 import {
   errorMessage, formBool, formString, runIntent, safeId, seFetch,
@@ -82,7 +82,7 @@ export const action = async ({ request }: ActionFunctionArgs) => {
       await seFetch("/products/supplier-choice", {
         body: { product_id: safeId(formString(form, "product_id")), supplier_product_id: safeId(formString(form, "supplier_product_id")) },
       });
-      return { message: "Matching that supplier's options with yours. Reload in a few minutes to approve them; nothing changes until you do." };
+      return { message: "Matching that supplier's options with yours. The same item at a similar price is linked straight away; otherwise the options appear under the product for you to approve, usually within a minute." };
     }
     if (intent === "sync" || intent === "sync_full") {
       const result = await seFetch<{ already_queued: boolean }>("/products/sync", { body: { full: intent === "sync_full" } });
@@ -96,7 +96,10 @@ export const action = async ({ request }: ActionFunctionArgs) => {
   });
 };
 
-function SupplierFixForm({ productId, fix, busy }: { productId: string; fix: SupplierFix; busy: boolean }) {
+const isMatching = (choice: SupplierView["choice"]) => choice?.status === "queued" || choice?.status === "running";
+
+function SupplierFixForm({ productId, fix, choice, busy }: { productId: string; fix: SupplierFix; choice: SupplierView["choice"]; busy: boolean }) {
+  const matching = isMatching(choice);
   return (
     <details>
       <summary className="sa-small">Fix supplier link</summary>
@@ -134,8 +137,14 @@ function SupplierFixForm({ productId, fix, busy }: { productId: string; fix: Sup
             <div className="sa-small">
               <div>{supplier.url ? <a href={supplier.url} target="_blank" rel="noreferrer">{supplier.title}</a> : supplier.title}</div>
               <div className="sa-muted">{supplier.price}{supplier.price_max !== supplier.price ? `–${supplier.price_max}` : ""} {supplier.currency}, {formatNumber(supplier.stock)} in stock. Delivery {supplier.delivery}.</div>
+              {supplier.difference ? <div className="sa-small sa-muted">Looks different: {supplier.difference}</div> : null}
+              <div role="status">
+                {choice?.supplier_product_id === supplier.product_id && matching ? (choice.error ? `Waiting to try again: ${choice.error}` : "Matching its options with yours…")
+                  : choice?.supplier_product_id === supplier.product_id && choice.status === "failed" ? `That didn't work: ${choice.error}`
+                  : fix.supplier?.product_id === supplier.product_id ? "Options matched. Check them above and press Approve links." : null}
+              </div>
             </div>
-            <button type="submit" className="sa-btn sa-btn-sm" disabled={busy}>Use this supplier</button>
+            <button type="submit" className="sa-btn sa-btn-sm" disabled={busy || matching}>{fix.supplier?.product_id === supplier.product_id ? "Match again" : "Use this supplier"}</button>
           </Form>
         ))}
       </div>
@@ -157,7 +166,7 @@ function SupplierCell({ product, busy }: { product: Product; busy: boolean }) {
         </div>
       ))}
       {hidden > 0 ? <div className="sa-small sa-muted">+{hidden} more</div> : null}
-      {supplier.fix ? <SupplierFixForm productId={product.product_id} fix={supplier.fix} busy={busy} /> : null}
+      {supplier.fix ? <SupplierFixForm productId={product.product_id} fix={supplier.fix} choice={supplier.choice} busy={busy} /> : null}
       {supplier.listing === "gone" && !supplier.fix ? <div className="sa-small sa-muted">The supplier&apos;s listing is gone. Choose another in DSers.</div> : null}
       {supplier.listing === "relink" && !supplier.fix ? <div className="sa-small sa-muted">The supplier still sells this, but DSers has lost the link. Relink it in DSers.</div> : null}
       {supplier.can_match || supplier.can_zero ? (
@@ -176,6 +185,7 @@ export default function ProductsPage() {
   const result = useActionData<typeof action>();
   const { tz } = useSocial();
   const { busy, isSubmitting } = useBusy();
+  usePolling(data.products.some((product) => product.supplier?.fix && isMatching(product.supplier.choice)), 5_000);
   const [params] = useSearchParams();
   const pageLink = (page: number) => {
     const next = new URLSearchParams(params);

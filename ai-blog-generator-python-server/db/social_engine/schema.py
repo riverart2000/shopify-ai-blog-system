@@ -597,6 +597,12 @@ CREATE TABLE IF NOT EXISTS social_supplier_stock (
 );
 """
 
+# Which supplier option each of ours is linked to, so stock can be read for many products in one request.
+_V12_SUPPLIER_LINKS = """
+ALTER TABLE social_supplier_stock ADD COLUMN links_json TEXT NOT NULL DEFAULT '{}';
+ALTER TABLE social_supplier_stock ADD COLUMN links_read_at INTEGER NOT NULL DEFAULT 0;
+"""
+
 MIGRATIONS: tuple[Migration, ...] = (
     Migration(1, "core tables", _V1_CORE),
     Migration(2, "founder videos", _V2_FOUNDER_VIDEOS),
@@ -609,6 +615,7 @@ MIGRATIONS: tuple[Migration, ...] = (
     Migration(9, "founder notes and script length", _V9_FOUNDER_NOTES),
     Migration(10, "founder books", _V10_FOUNDER_BOOKS),
     Migration(11, "supplier stock", _V11_SUPPLIER_STOCK),
+    Migration(12, "supplier links", _V12_SUPPLIER_LINKS),
 )
 
 LATEST_VERSION = MIGRATIONS[-1].version

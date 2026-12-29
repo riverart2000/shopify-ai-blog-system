@@ -39,6 +39,10 @@ async def products(
 
     suppliers = await supplier_views(sid)
     problems = [pid for pid, view in suppliers.items() if view["state"] in PROBLEM_STATES]
+    for job in reversed(await job_store.list_jobs(store_id=sid, job_type="catalog.supplier_choice", limit=500)):
+        if view := suppliers.get(job["payload"]["product_id"]):   # the newest choice wins
+            view["choice"] = {"supplier_product_id": job["payload"]["supplier_product_id"],
+                              "status": job["status"], "error": job["last_error"]}
     rows = await product_store.list_products(
         sid, search=search, collection_id=collection_id, available_only=available_only,
         on_sale_only=on_sale_only, order=order, limit=page_size, offset=(max(page, 1) - 1) * page_size,

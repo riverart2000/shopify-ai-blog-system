@@ -15,7 +15,7 @@ import pytest
 from db.social_engine import products as product_store
 from db.social_engine import supplier_stock
 from services.social_engine import http as se_http
-from services.social_engine.catalog import dsers, supplier_links, suppliers
+from services.social_engine.catalog import dsers, supplier_cost, supplier_links, suppliers
 from services.social_engine.errors import ConfigurationError, ExternalServiceError, RateLimited, ValidationError
 
 
@@ -76,7 +76,11 @@ class FakeDsers:
 
     def get_managed_store_product(self, args):
         variants, stock, _ = self.products[args["dsers_product_id"]]
-        return {"sales_product_variant_list": [{"sales_product_variant_id": v} for v in variants],
+        return {"product_mapping_type": "MapBas", "sales_product_ship_to_country_code": "UK",
+                "primary_supplier_product_variant_mapping_list": [
+                    {"sales_product_variant_id": v, "supplier_product_variant_id": f"o{v}",
+                     "supplier_product_variant_inventory_quantity": q} for v, q in stock.items()],
+                "sales_product_variant_list": [{"sales_product_variant_id": v} for v in variants],
                 "sales_product_variant_effective_supplier_inventory_list": [
                     {"sales_product_variant_id": v, "sales_product_variant_effective_supplier_inventory_quantity": q}
                     for v, q in stock.items()]}
@@ -309,7 +313,12 @@ def model(monkeypatch):
     class Model:
         asked, matches = 0, [{"option": 1, "supplier_option": 1, "reason": "Both red."}]
 
-        async def structured(self, task, request, schema, *, ctx, postprocess, **_):
+        same, compared = True, 0
+
+        async def structured(self, task, request, schema, *, ctx, postprocess=None, **_):
+            if postprocess is None:
+                self.compared += 1
+                return schema.model_validate({"same_product": self.same, "difference": "Six tubes."}), None
             self.asked += 1
             answer = schema.model_validate({"matches": self.matches})
             postprocess(answer)
@@ -340,6 +349,24 @@ async def test_unclear_match_waits_for_approval(fake, se_db, model):
     await suppliers.approve_links(se_db, "3", "s3", {"31": "8"})   # the owner overrules the model
     assert fake.links[0]["mapping"][0]["mappings"][0]["supplier_product_variant_id"] == "8"
     assert (await suppliers.supplier_views(se_db))["3"]["fix"] is None
+
+
+async def test_products_page_shows_the_newest_supplier_choice(fake, se_db):
+    from db.social_engine import jobs
+    from routes.social_engine import content
+
+    await suppliers.sync_supplier_stock(se_db)
+    for supplier in ("s8", "s9"):
+        await content.supplier_choice(content.SupplierChoiceRequest(store_id=se_db, product_id="2", supplier_product_id=supplier))
+        job = await jobs.claim_next(owner="w", lease_seconds=60)
+        if supplier == "s8":
+            await jobs.fail(job["id"], "w", error_type="X", error="boom")
+            async with jobs.connect() as conn:
+                await conn.execute("UPDATE social_jobs SET created_at=created_at-5")
+                await conn.commit()
+    views = {row["product_id"]: row["supplier"] for row in (await content.products(store_id=se_db))["products"]}
+    assert views["2"]["choice"] == {"supplier_product_id": "s9", "status": "running", "error": ""}
+    assert "choice" not in views["1"]
 
 
 async def test_model_that_invents_or_fails_leaves_the_choice_open(fake, se_db, model):
@@ -398,3 +425,122 @@ async def test_used_up_daily_limit_stops_the_check_until_it_resets(fake, se_db):
     assert stopped.value.retry_at == 4070908800 + 60 and "500 requests" in stopped.value.message
     assert fake.calls.count("get_managed_store_product") == 1   # doesn't keep asking
     assert len(await supplier_stock.list_stock(se_db)) == 3
+
+
+# --- Many products a request ------------------------------------------------
+
+@pytest.fixture
+def bulk(fake, monkeypatch):
+    """Product 1's links are known after one check, and nothing is due a full read."""
+    monkeypatch.setattr(suppliers, "FULL_READ_CHECKS", 10**9)
+    monkeypatch.setattr(suppliers.math, "ceil", lambda _: 0)
+    fake.details["s1"] = {"supplier_product_variant_list": [
+        {"supplier_product_variant_id": o, "supplier_product_variant_inventory_quantity": q} for o, q in (("o11", 7), ("o12", 0))]}
+    return fake
+
+
+async def _full_reads(fake, se_db):
+    fake.calls.clear()
+    await suppliers.sync_supplier_stock(se_db)
+    return fake.calls.count("get_managed_store_product")
+
+
+async def test_known_links_are_checked_in_bulk(bulk, se_db):
+    assert await _full_reads(bulk, se_db) == 3
+    assert await _full_reads(bulk, se_db) == 2   # 2 and 3 have no working link
+    assert (await supplier_stock.list_stock(se_db))["1"]["quantities"] == {"11": 7, "12": 0}
+
+
+@pytest.mark.parametrize("change", ["option gone", "listing gone", "other supplier", "new option of ours"])
+async def test_a_change_is_read_in_full(bulk, se_db, change):
+    await suppliers.sync_supplier_stock(se_db)
+    if change == "option gone":
+        bulk.details["s1"]["supplier_product_variant_list"].pop()
+    elif change == "listing gone":
+        bulk.listings["s1"] = "OffLine"
+    elif change == "other supplier":
+        bulk.products["d1"] = (*bulk.products["d1"][:2], "s7")
+    else:
+        await product_store.upsert_product(se_db, {"product_id": "1", "title": "Headband", "handle": "h", "available": True,
+                                                   "variants": [_variant(v, v, 1) for v in ("11", "12", "13")]})
+    assert await _full_reads(bulk, se_db) == 3
+    assert (await supplier_stock.list_stock(se_db))["1"]["quantities"] == {"11": 82, "12": 46}
+
+
+async def test_links_read_longest_ago_are_read_again(fake, se_db):
+    assert await _full_reads(fake, se_db) == 3
+    assert await _full_reads(fake, se_db) == 3   # the only linked product is always the oldest
+
+
+# --- A new supplier without asking -----------------------------------------
+
+@pytest.fixture
+def same_product(fake, model, monkeypatch):
+    """Product 2's listing is gone, and s9 sells it for 15 USD (12 GBP) + 1.41 USD delivery."""
+    fake.mappings["d2"] = {**_mapping(["c"], {"21": ["Blue"]}, {("c", "Blue"): ("color", "9")}, supplier="s2"),
+                           "sales_product_main_image_url": "https://cdn.shopify.com/ours.png"}
+    fake.details["s9"] = _detail(color={"1": "B 4 Tube", "2": "B 6 Tube"})
+    for variant in fake.details["s9"]["supplier_product_variant_list"]:
+        variant |= {"supplier_product_variant_price_amount": "15", "supplier_product_variant_currency": "USD"}
+    fake.costs = {"21": (40.0, 11.0, "GBP")}
+    fake.photos = ["photo"]
+
+    async def photos(ctx, urls):
+        return fake.photos
+
+    async def costs(self, product_id):
+        return fake.costs
+
+    monkeypatch.setattr(supplier_links, "_photos", photos)
+    monkeypatch.setattr(supplier_cost.ShopifyCatalogClient, "variant_costs", costs)
+    se_http.TRANSPORT_OVERRIDES["ecb"] = httpx.MockTransport(lambda request: httpx.Response(
+        200, text="<Cube currency='USD' rate='1.25'/><Cube currency='GBP' rate='1.0'/>"))
+    return fake
+
+
+async def test_the_same_product_elsewhere_replaces_a_dead_listing(same_product, se_db):
+    assert (await suppliers.sync_supplier_stock(se_db))["relinked"] == 1
+    [call] = same_product.links
+    [link] = call["mapping"][0]["mappings"]
+    assert (link["supplier_product_id"], link["supplier_product_variant_id"]) == ("s9", "1")
+    row = (await supplier_stock.list_stock(se_db))["2"]
+    assert (row["quantities"], row["listing"], row["fix"]) == ({"21": 6}, "", {})
+
+
+@pytest.mark.parametrize("doubt", ["photo", "no photos", "option", "dearer", "cheaper", "cost unknown", "delivery", "no rate"])
+async def test_any_doubt_leaves_the_choice_to_the_owner(same_product, se_db, model, doubt):
+    if doubt == "photo":
+        model.same = False
+    elif doubt == "no photos":
+        same_product.photos = []
+    elif doubt == "option":
+        model.matches = [{"option": 1, "supplier_option": 0, "reason": "Two pieces."}]
+    elif doubt in ("dearer", "cheaper"):
+        same_product.costs = {"21": (40.0, 9.0 if doubt == "dearer" else 17.0, "GBP")}
+    elif doubt == "cost unknown":
+        same_product.costs = {}
+    elif doubt == "delivery":
+        same_product.costs = {"21": (5.0, 11.0, "GBP")}
+    else:
+        se_http.TRANSPORT_OVERRIDES["ecb"] = httpx.MockTransport(lambda request: httpx.Response(200, text="<html>"))
+    for _ in range(2):
+        assert (await suppliers.sync_supplier_stock(se_db))["relinked"] == 0
+    assert not same_product.links
+    assert model.compared == (0 if doubt == "no photos" else 1)   # one look per listing
+    [supplier] = (await supplier_stock.list_stock(se_db))["2"]["fix"]["suppliers"]
+    assert supplier["product_id"] == "s9" and supplier.get("difference") == {"photo": "Six tubes.", "no photos": None}.get(doubt, "")
+
+
+async def test_choosing_the_same_product_links_it_at_once(same_product, se_db, model):
+    costs, same_product.costs = same_product.costs, {}
+    await suppliers.sync_supplier_stock(se_db)
+    same_product.costs = costs
+    await suppliers.choose_supplier(se_db, "2", "s9")
+    row = (await supplier_stock.list_stock(se_db))["2"]
+    assert len(same_product.links) == 1 and (row["quantities"], row["fix"]) == ({"21": 6}, {})
+
+
+def test_the_page_lists_the_picked_supplier_and_the_same_product_first():
+    found = [{"product_id": str(n), "same": n == 8} for n in range(10)]
+    shown = supplier_links.shown_fix({"suppliers": found, "supplier": {"product_id": "9"}})["suppliers"]
+    assert [s["product_id"] for s in shown] == ["9", "8", "0", "1", "2"]

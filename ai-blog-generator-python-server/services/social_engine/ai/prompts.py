@@ -841,6 +841,16 @@ def post_repair_prompt(
 # Supplier options
 # ---------------------------------------------------------------------------
 
+def same_product_prompt(title: str, supplier_title: str) -> str:
+    return "\n".join([
+        f"Photo 1 is the product our shop sells: {title}. Photo 2 is a supplier's listing: {supplier_title}.",
+        "Would a customer who ordered from photo 1 be sent the same item: same design, parts, printed brand and "
+        "features? Another model of the same kind of product is not the same. If you are not sure, answer false.",
+        "",
+        'Reply with: {"same_product": true, "difference": "the clearest difference in one short sentence, or empty"}',
+    ])
+
+
 def supplier_match_prompt(title: str, ours: list[str], supplier_title: str, theirs: list[str], *, photos: bool) -> str:
     def numbered(names: list[str]) -> list[str]:
         return [f"{number}. {name}" for number, name in enumerate(names, 1)]

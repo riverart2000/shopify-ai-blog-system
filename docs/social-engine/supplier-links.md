@@ -10,16 +10,24 @@ When a supplier renames, removes or replaces options, DSers can't order ours any
 - **Clear match:** relinked by the job itself. Every broken option of the product must still have the same supplier
   option id and a name that only gained words, and only one supplier option may fit.
 - **Anything else:** "Fix supplier link" on the product. The local model suggests an option with its reason, the owner
-  approves. The model never writes a link itself, because a wrong one sends the wrong item.
-- **Listing gone:** the same place lists others who deliver to `catalog.supplier_country`. Choosing one lines up its
+  approves, because a wrong link sends the wrong item.
+- **Listing gone, same product found:** the product moves to the first supplier that passes every check. The local model
+  compares the main photos of all 20 listings DSers finds (each once), then matches every option by photo and name (none may be left over or shared). Then each
+  option's price must be within `catalog.auto_supplier_cost_change_pct` of the cost Shopify has for ours, and delivery at
+  most `catalog.auto_supplier_shipping_pct` of our price (`supplier_cost.py`, at the European Central Bank's daily rate).
+  Moves are in the activity log. "Use this supplier" runs the same checks and links at once when they pass. Products
+  with more than 12 option photos in total are left to the owner.
+- **Listing gone, otherwise:** the same place lists others who deliver to `catalog.supplier_country`. Choosing one lines up its
   options for approval; approving moves the whole product to that supplier.
 
 DSers allows a limited number of requests a day per account (500 in December 2026, reset at midnight UTC, shared with
-every DSers assistant). A check of 199 products uses about 240, so the sync buttons skip it within 12 hours of the last
+every DSers assistant), so stock is read for ten products a request, using the option links stored at the last full read
+(`links_json`). DSers counts stock per delivery country, so each product is asked for in its own. A product is read in
+full, one request, when its links are unknown or changed, and otherwise once in 7 checks. The sync buttons skip it within 12 hours of the last
 one, and a check that hits the limit waits for the reset.
 
 Links are read back after saving, and an unclear write is never repeated. Products on DSers' Advanced mapping are
 relinked by hand in DSers. After a relink DSers may change the shop price, if its Automatic Price Update is on.
 
-Code: `services/social_engine/catalog/{dsers,suppliers,supplier_links}.py`, `db/social_engine/supplier_stock.py`,
+Code: `services/social_engine/catalog/{dsers,suppliers,supplier_links,supplier_cost}.py`, `db/social_engine/supplier_stock.py`,
 `test_social_engine_suppliers.py`, `app/routes/app.social.products.tsx`.
