@@ -13,9 +13,12 @@ When a supplier renames, removes or replaces options, DSers can't order ours any
   approves, because a wrong link sends the wrong item.
 - **Listing gone:** the product's shop stock goes to 0 first, so nobody can buy it in the meantime. It is set to the
   supplier's stock again when a new supplier is linked (by the job or the owner) or the old one comes back.
+- **Fast delivery first:** a product sold in one country only is there because it ships from inside it, so a new supplier
+  must ship from that country too. One sold in several must reach each of them. Either way within
+  `catalog.auto_supplier_max_days`. Slower suppliers are only listed for the owner, below the fast ones.
 - **Listing gone, same product found:** the product moves to the first supplier that passes every check. The local model
   compares the main photos of all 20 listings DSers finds (each once), then matches every option by photo and name (none may be left over or shared). Then each
-  option's price must be within `catalog.auto_supplier_cost_change_pct` of the cost Shopify has for ours, and delivery at
+  option may cost at most `catalog.auto_supplier_cost_change_pct` more than the cost Shopify has for ours, and delivery at
   most `catalog.auto_supplier_shipping_pct` of our price (`supplier_cost.py`, at the European Central Bank's daily rate).
   Moves are in the activity log. "Use this supplier" runs the same checks and links at once when they pass. Products
   with more than 12 option photos in total are left to the owner.

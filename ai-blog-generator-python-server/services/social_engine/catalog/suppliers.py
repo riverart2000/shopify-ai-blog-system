@@ -83,17 +83,25 @@ def _quantities(detail: dict) -> dict[str, int]:
             for row in detail.get("sales_product_variant_effective_supplier_inventory_list") or []}
 
 
-def _listing_states(missing: dict[str, list[tuple[str, str]]], details: dict[tuple[str, str], dict]) -> dict[str, str]:
-    """For products with no supplier number: is the listing still selling to our country ("relink") or gone?
+def _listings_in(countries: list[dict[tuple[str, str], dict]], pairs: list[tuple[str, str]]) -> dict[tuple[str, str], dict]:
+    """Each listing as seen from the countries we sell in: from one where it sells, else only when all could be read."""
+    out = {}
+    for pair in pairs:
+        seen = [details[pair] for details in countries if pair in details]
+        selling = [d for d in seen if d.get("supplier_product_listing_status") == "OnSelling"]
+        if selling or len(seen) == len(countries):
+            out[pair] = (selling or seen)[0]
+    return out
+
+
+def _listing_state(pairs: list[tuple[str, str]], details: dict[tuple[str, str], dict]) -> str:
+    """For a product with no supplier number: is the listing still selling where we sell it ("relink") or gone?
 
     DSers also loses the number when a product is set to price for a country the supplier doesn't ship to.
     """
-    out: dict[str, str] = {}
-    for product_id, pairs in missing.items():
-        found = {("relink" if details[p].get("supplier_product_listing_status") == "OnSelling" else "gone")
-                 if p in details else "" for p in pairs}
-        out[product_id] = "relink" if "relink" in found else "gone" if found == {"gone"} else ""
-    return out
+    found = {("relink" if details[p].get("supplier_product_listing_status") == "OnSelling" else "gone")
+             if p in details else "" for p in pairs}
+    return "relink" if "relink" in found else "gone" if found == {"gone"} else ""
 
 
 def _supplier_pairs(item: dict) -> list[tuple[str, str]]:
@@ -285,10 +293,13 @@ async def sync_supplier_stock(
             if product_id not in unlinked and stored[product_id]["fix"]:
                 await stock_store.set_fix(store_id, product_id, {})
         suppliers_of = {str(i["dsers_product_id"]): _supplier_pairs(i) for i in managed}
-        listings = await supplier_links.supplier_products(
-            api, ctx.settings.catalog.supplier_country, {p for d in unlinked.values() for p in suppliers_of[d]})
+        sold_in = {str(p["product_id"]): supplier_links.countries(ctx, p) for p in products}
+        by_country = {country: await supplier_links.supplier_products(
+            api, country, {pair for p, d in unlinked.items() if country in sold_in[p] for pair in suppliers_of[d]})
+            for country in sorted({c for p in unlinked for c in sold_in[p]})}
+        listings = {p: _listings_in([by_country[c] for c in sold_in[p]], suppliers_of[d]) for p, d in unlinked.items()}
         # an unreadable listing keeps its last state
-        states = {p: state for p, state in _listing_states(missing, listings).items() if state}
+        states = {p: state for p, pairs in missing.items() if (state := _listing_state(pairs, listings[p]))}
         await stock_store.set_listings(store_id, states)
         for product_id in (p for p, state in states.items() if state == "gone" and p in on_sale):
             await _auto_stock(api, store_id, product_id,   # first, so nobody can buy it while we look for another supplier
@@ -298,7 +309,8 @@ async def sync_supplier_stock(
             if heartbeat:
                 await heartbeat()
             try:
-                if await supplier_links.repair(api, ctx, product_id, dsers_id, stored[product_id]["fix"], listings):
+                if await supplier_links.repair(api, ctx, product_id, dsers_id, stored[product_id]["fix"], listings[product_id],
+                                               sold_in[product_id]):
                     relinked += 1
                     missing.pop(product_id, None)
                     await _save_fresh(api, store_id, product_id, dsers_store, dsers_id,

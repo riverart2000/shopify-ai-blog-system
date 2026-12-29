@@ -336,9 +336,10 @@ class CatalogSettings(_Model):
     Shopify is skipped for it."""
     source: Literal["shopify", "none"] = "shopify"
     dsers_url: str = Field("https://ai.dsers.com", max_length=200)   # where supplier stock is read (cli dsers-login)
-    supplier_country: str = Field("GB", min_length=2, max_length=2)  # suppliers must deliver here
+    supplier_country: str = Field("GB", min_length=2, max_length=2)  # for products whose markets aren't known
     # A dead listing is replaced without asking by one with our photo and options, within these limits:
-    auto_supplier_cost_change_pct: int = Field(25, ge=0, le=100)   # its price may differ this much from our last cost
+    auto_supplier_max_days: int = Field(13, ge=1, le=60)           # slowest delivery to each country the product is sold in
+    auto_supplier_cost_change_pct: int = Field(25, ge=0, le=100)   # it may cost this much more than our last supplier
     auto_supplier_shipping_pct: int = Field(20, ge=0, le=100)      # delivery may be this much of our own price
 
 

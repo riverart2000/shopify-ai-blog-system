@@ -15,6 +15,7 @@ from typing import Any
 
 from pydantic import BaseModel, Field
 
+from db.social_engine import products as product_store
 from db.social_engine import supplier_stock as stock_store
 
 from ..activity import record
@@ -150,8 +151,13 @@ async def supplier_products(api: DsersClient, country: str, pairs: set[tuple[str
     return found
 
 
-async def _supplier_product(api: DsersClient, ctx: StoreContext, platform: str, product: str) -> dict:
-    found = await supplier_products(api, ctx.settings.catalog.supplier_country, {(platform, product)})
+def countries(ctx: StoreContext, product: dict | None) -> list[str]:
+    """Where the product is sold, so where its supplier must deliver."""
+    return (product or {}).get("markets") or [ctx.settings.catalog.supplier_country]
+
+
+async def _supplier_product(api: DsersClient, country: str, platform: str, product: str) -> dict:
+    found = await supplier_products(api, country, {(platform, product)})
     if (platform, product) not in found:
         raise ExternalServiceError("dsers", f"supplier product {product} could not be read")
     return found[(platform, product)]
@@ -317,27 +323,48 @@ async def _options_fix(ctx: StoreContext, mapping: dict, rows: list[dict], platf
     return fix
 
 
-async def _suppliers_fix(api: DsersClient, ctx: StoreContext, dsers_product_id: str) -> dict:
-    """The supplier's listing is gone: who else sells this, cheapest delivery included."""
-    found = await api.call("search_ai_mapping_candidates", {
-        "dsers_product_id": dsers_product_id, "ship_to": ctx.settings.catalog.supplier_country})
+def _delivery(ctx: StoreContext, quotes: list[dict], country: str, sold_in: list[str]) -> tuple[dict, bool]:
+    """The cheapest quote that is fast enough, else the cheapest; and whether it is fast enough.
+
+    A product is sold in one country only because it ships from inside it, so its next supplier must too.
+    """
+    def fast(quote: dict) -> bool:
+        origin = "GB" if quote["ship_from"] == "UK" else quote["ship_from"]
+        return quote["max_days"] <= ctx.settings.catalog.auto_supplier_max_days and (len(sold_in) > 1 or origin == country)
+
+    best = min(quotes, key=lambda q: (not fast(q), float(q["amount"])))
+    return best, fast(best)
+
+
+async def _suppliers_fix(api: DsersClient, ctx: StoreContext, dsers_product_id: str, sold_in: list[str]) -> dict:
+    """The supplier's listing is gone: who else sells this and delivers everywhere we sell it, the fast ones first."""
+    found: dict[str, dict] = {}
+    routes: dict[str, list[tuple[str, dict, bool]]] = {}
+    for country in sold_in:
+        answer = await api.call("search_ai_mapping_candidates", {"dsers_product_id": dsers_product_id, "ship_to": country})
+        for c in answer.get("candidates") or []:
+            quotes = c.get("supplier_product_freight_quotes") or []
+            if quotes and c.get("supplier_product_inventory_quantity"):
+                found.setdefault(c["supplier_product_id"], c)
+                routes.setdefault(c["supplier_product_id"], []).append((country, *_delivery(ctx, quotes, country, sold_in)))
     suppliers = []
-    for c in found.get("candidates") or []:
-        quotes = c.get("supplier_product_freight_quotes") or []
-        if not quotes or not c.get("supplier_product_inventory_quantity"):
+    for product, c in found.items():
+        if len(routes[product]) < len(sold_in):
             continue
-        cheapest = min(quotes, key=lambda q: float(q["amount"]))
+        dearest = max((quote for _, quote, _ in routes[product]), key=lambda q: float(q["amount"]))
         suppliers.append({
-            "platform_id": c["supplier_platform_id"], "product_id": c["supplier_product_id"],
+            "platform_id": c["supplier_platform_id"], "product_id": product,
             "title": c["supplier_product_title"], "image": c.get("supplier_product_main_image_url") or "",
-            "url": (f"https://www.aliexpress.com/item/{c['supplier_product_id']}.html"
+            "url": (f"https://www.aliexpress.com/item/{product}.html"
                     if c.get("supplier_platform_name") == "AliExpress" else ""),
             "price": c.get("supplier_product_min_price_amount") or "", "price_max": c.get("supplier_product_max_price_amount") or "",
             "currency": c.get("supplier_product_currency") or "", "stock": c["supplier_product_inventory_quantity"],
-            "shipping": cheapest["amount"], "shipping_currency": cheapest["currency"],
-            "delivery": f"{cheapest['amount']} {cheapest['currency']}, {cheapest['min_days']}–{cheapest['max_days']} days from {cheapest['ship_from']}",
+            "shipping": dearest["amount"], "shipping_currency": dearest["currency"],
+            "fast": all(fast for _, _, fast in routes[product]),
+            "delivery": "; ".join(f"to {country}: {q['amount']} {q['currency']}, {q['min_days']}–{q['max_days']} days from {q['ship_from']}"
+                                  for country, q, _ in routes[product]),
         })
-    return {"kind": "supplier", "suppliers": suppliers}
+    return {"kind": "supplier", "suppliers": sorted(suppliers, key=lambda s: not s["fast"])}
 
 
 async def _judge(ctx: StoreContext, title: str, photo: str, supplier: dict) -> None:
@@ -356,24 +383,26 @@ async def _judge(ctx: StoreContext, title: str, photo: str, supplier: dict) -> N
 
 
 def shown_fix(fix: dict) -> dict:
-    """The fix as the page lists it: the few best suppliers, the owner's pick and the same product first."""
+    """The fix as the page lists it: the few best suppliers. The owner's pick first, then fast ones, then the same product."""
     if not fix.get("suppliers"):
         return fix
     picked = (fix.get("supplier") or {}).get("product_id")
-    ranked = sorted(fix["suppliers"], key=lambda s: (s["product_id"] != picked, not s.get("same")))
+    ranked = sorted(fix["suppliers"], key=lambda s: (s["product_id"] != picked, not s.get("fast"), not s.get("same")))
     return {**fix, "suppliers": ranked[:SUPPLIERS_SHOWN]}
 
 
 async def _move_if_same(api: DsersClient, ctx: StoreContext, product_id: str, dsers_product_id: str, mapping: dict,
-                        suppliers: list[dict]) -> bool:
-    """Move the product to the first supplier that sells the same item at a similar cost. False: ask the owner."""
+                        suppliers: list[dict], sold_in: list[str]) -> bool:
+    """Move the product to the first fast supplier that sells the same item at a similar cost. False: ask the owner."""
     title, rows = mapping.get("sales_product_title") or "", mapping["mapping"]
     for supplier in suppliers:
+        if not supplier.get("fast"):
+            continue
         await _judge(ctx, title, mapping.get("sales_product_main_image_url") or "", supplier)
         if not supplier.get("same"):
             continue
         try:
-            detail = await _supplier_product(api, ctx, supplier["platform_id"], supplier["product_id"])
+            detail = await _supplier_product(api, sold_in[0], supplier["platform_id"], supplier["product_id"])
             if detail.get("supplier_product_listing_status") != "OnSelling" or not detail.get("supplier_product_variant_list"):
                 continue
             guesses = await _suggest(ctx, title, rows, detail, photos_only=True)
@@ -396,7 +425,7 @@ async def _move_if_same(api: DsersClient, ctx: StoreContext, product_id: str, ds
 
 
 async def repair(api: DsersClient, ctx: StoreContext, product_id: str, dsers_product_id: str, old: dict,
-                 listings: dict[tuple[str, str], dict]) -> bool:
+                 listings: dict[tuple[str, str], dict], sold_in: list[str]) -> bool:
     """Link a product's clear matches (True), or keep a fix for the owner to approve (False)."""
     mapping = await _mapping(api, dsers_product_id)
     broken = broken_options(mapping)
@@ -406,7 +435,7 @@ async def repair(api: DsersClient, ctx: StoreContext, product_id: str, dsers_pro
         return False
     if old.get("replace"):   # the owner already picked another supplier: keep that choice, with fresh options
         picked = old["supplier"]
-        detail = await _supplier_product(api, ctx, picked["platform_id"], picked["product_id"])
+        detail = await _supplier_product(api, sold_in[0], picked["platform_id"], picked["product_id"])
         if detail.get("supplier_product_listing_status") == "OnSelling" and detail.get("supplier_product_variant_list"):
             fix = await _options_fix(ctx, mapping, mapping["mapping"], picked["platform_id"], picked["product_id"], detail,
                                      replace=True, old=old)
@@ -414,15 +443,15 @@ async def repair(api: DsersClient, ctx: StoreContext, product_id: str, dsers_pro
             return False
     detail = listings.get((platform, supplier_product))
     if detail is None:
-        detail = await _supplier_product(api, ctx, platform, supplier_product)
+        detail = await _supplier_product(api, sold_in[0], platform, supplier_product)
     if detail.get("supplier_product_listing_status") != "OnSelling" or not detail.get("supplier_product_variant_list"):
-        fix = await _suppliers_fix(api, ctx, dsers_product_id)
+        fix = await _suppliers_fix(api, ctx, dsers_product_id, sold_in)
         judged = {s["product_id"]: s for s in old.get("suppliers") or [] if "same" in s}
         for supplier in fix["suppliers"]:
             if (known := judged.get(supplier["product_id"])) and known["image"] == supplier["image"]:
                 supplier |= {"same": known["same"], "difference": known["difference"]}
         await stock_store.set_fix(ctx.store_id, product_id, fix)   # still offered if DSers refuses the link
-        if await _move_if_same(api, ctx, product_id, dsers_product_id, mapping, fix["suppliers"]):
+        if await _move_if_same(api, ctx, product_id, dsers_product_id, mapping, fix["suppliers"], sold_in):
             return True
     elif links := clear_matches(mapping, detail):
         await write_links(api, dsers_product_id, mapping, platform, supplier_product, detail, links)
@@ -460,9 +489,10 @@ async def choose_supplier(api: DsersClient, ctx: StoreContext, product_id: str, 
     if not picked:
         raise ValidationError("That supplier is no longer in the list. Sync again.")
     mapping = await _mapping(api, stock["dsers_product_id"])
-    if await _move_if_same(api, ctx, product_id, stock["dsers_product_id"], mapping, [picked]):
+    sold_in = countries(ctx, await product_store.get_product(ctx.store_id, product_id))
+    if await _move_if_same(api, ctx, product_id, stock["dsers_product_id"], mapping, [picked], sold_in):
         return stock["dsers_product_id"]
-    detail = await _supplier_product(api, ctx, picked["platform_id"], supplier_product)
+    detail = await _supplier_product(api, sold_in[0], picked["platform_id"], supplier_product)
     if detail.get("supplier_product_listing_status") != "OnSelling" or not detail.get("supplier_product_variant_list"):
         raise ValidationError("That supplier has stopped selling this. Choose another.")
     fix = await _options_fix(ctx, mapping, mapping["mapping"], picked["platform_id"], supplier_product, detail,
@@ -481,7 +511,8 @@ async def approve(api: DsersClient, ctx: StoreContext, product_id: str, supplier
     shown = {c["id"]: c["title"] for c in fix["choices"]}
     platform = fix["supplier"]["platform_id"]
     mapping = await _mapping(api, stock["dsers_product_id"])
-    detail = await _supplier_product(api, ctx, platform, supplier_product)
+    sold_in = countries(ctx, await product_store.get_product(ctx.store_id, product_id))
+    detail = await _supplier_product(api, sold_in[0], platform, supplier_product)
     now = {v["supplier_product_variant_id"]: v["supplier_product_variant_name"]
            for v in detail.get("supplier_product_variant_list") or []}
     if not links or not set(links) <= {o["id"] for o in fix["options"]} or any(

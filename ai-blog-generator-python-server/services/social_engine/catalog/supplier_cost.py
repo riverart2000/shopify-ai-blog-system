@@ -24,7 +24,7 @@ async def exchange_rate(ctx: StoreContext, source: str, target: str) -> float:
 
 
 async def similar_cost(ctx: StoreContext, product_id: str, supplier: dict, detail: dict, links: dict[str, str]) -> bool:
-    """Every option costs about what we paid the last supplier, and delivery is a small part of our price."""
+    """No option costs much more than at the last supplier, and delivery is a small part of our price."""
     limits = ctx.settings.catalog
     async with ShopifyCatalogClient(ctx.store_config, call_context=ctx.call_context("supplier_match")) as shopify:
         ours = await shopify.variant_costs(product_id)
@@ -42,7 +42,7 @@ async def similar_cost(ctx: StoreContext, product_id: str, supplier: dict, detai
             if (source, currency) not in rates:
                 rates[source, currency] = 1.0 if source == currency else await exchange_rate(ctx, source, currency)
             converted.append(amount * rates[source, currency])
-        if (abs(converted[0] - cost) > cost * limits.auto_supplier_cost_change_pct / 100
+        if (converted[0] > cost * (1 + limits.auto_supplier_cost_change_pct / 100)
                 or converted[1] > price * limits.auto_supplier_shipping_pct / 100):
             return False
     return True

@@ -27,6 +27,8 @@ class FakeDsers:
     def __init__(self):
         self.token, self.refreshes, self.updates, self.calls = "good", 0, [], []
         self.shop = "bioluxe-test"
+        self.shipped_to = []
+        self.quote = {}
         self.updated = None      # override the acknowledged count
         self.broken: set[str] = set()
         # dsers id → (variant ids, {variant: supplier quantity}, supplier listing)
@@ -107,8 +109,8 @@ class FakeDsers:
         return {}
 
     def search_ai_mapping_candidates(self, args):
-        assert args["ship_to"] == "GB"
-        quote = {"amount": "1.41", "currency": "USD", "min_days": 2, "max_days": 7, "ship_from": "UK"}
+        self.shipped_to.append(args["ship_to"])
+        quote = {"amount": "1.41", "currency": "USD", "min_days": 2, "max_days": 7, "ship_from": "UK", **self.quote}
         base = {"supplier_platform_id": "ali", "supplier_platform_name": "AliExpress", "supplier_product_title": "Wrap",
                 "supplier_product_min_price_amount": "15", "supplier_product_max_price_amount": "35",
                 "supplier_product_currency": "USD"}
@@ -119,7 +121,6 @@ class FakeDsers:
              "supplier_product_freight_quotes": []}]}   # doesn't deliver here
 
     def batch_get_supplier_products(self, args):
-        assert args["country"] == "GB"
         return {"items": [{"request_id": i["request_id"], "status": "success", "detail": {
             "supplier_product_listing_status": self.listings.get(i["supplier_product_id"], "OnSelling"),
             **self.details.get(i["supplier_product_id"], {})}} for i in args["items"]]}
@@ -386,7 +387,7 @@ async def test_dead_listing_offers_suppliers_and_moves_the_whole_product(fake, s
     await suppliers.sync_supplier_stock(se_db)
     fix = (await supplier_stock.list_stock(se_db))["2"]["fix"]
     assert [s["product_id"] for s in fix["suppliers"]] == ["s9"]
-    assert fix["suppliers"][0]["delivery"] == "1.41 USD, 2–7 days from UK"
+    assert fix["suppliers"][0]["delivery"] == "to GB: 1.41 USD, 2–7 days from UK"
     fake.details["s9"] = _detail(color={"1": "Red"})
     with pytest.raises(ValidationError):
         await suppliers.choose_supplier(se_db, "2", "s8")
@@ -543,7 +544,7 @@ async def test_the_same_product_elsewhere_replaces_a_dead_listing(same_product, 
     assert (row["quantities"], row["listing"], row["fix"]) == ({"21": 6}, "", {})
 
 
-@pytest.mark.parametrize("doubt", ["photo", "no photos", "option", "dearer", "cheaper", "cost unknown", "delivery", "no rate"])
+@pytest.mark.parametrize("doubt", ["photo", "no photos", "option", "dearer", "cost unknown", "delivery", "no rate"])
 async def test_any_doubt_leaves_the_choice_to_the_owner(same_product, se_db, model, doubt):
     if doubt == "photo":
         model.same = False
@@ -551,8 +552,8 @@ async def test_any_doubt_leaves_the_choice_to_the_owner(same_product, se_db, mod
         same_product.photos = []
     elif doubt == "option":
         model.matches = [{"option": 1, "supplier_option": 0, "reason": "Two pieces."}]
-    elif doubt in ("dearer", "cheaper"):
-        same_product.costs = {"21": (40.0, 9.0 if doubt == "dearer" else 17.0, "GBP")}
+    elif doubt == "dearer":
+        same_product.costs = {"21": (40.0, 9.0, "GBP")}
     elif doubt == "cost unknown":
         same_product.costs = {}
     elif doubt == "delivery":
@@ -581,3 +582,28 @@ def test_the_page_lists_the_picked_supplier_and_the_same_product_first():
     found = [{"product_id": str(n), "same": n == 8} for n in range(10)]
     shown = supplier_links.shown_fix({"suppliers": found, "supplier": {"product_id": "9"}})["suppliers"]
     assert [s["product_id"] for s in shown] == ["9", "8", "0", "1", "2"]
+
+
+@pytest.mark.parametrize("markets, quote, moved", [
+    (["GB"], {}, True),
+    (["GB"], {"ship_from": "CN"}, False),                    # sold here only because it ships from here
+    (["US"], {"ship_from": "US", "max_days": 13}, True),
+    (["US"], {"ship_from": "CN"}, False),
+    (["US"], {"ship_from": "US", "max_days": 21}, False),
+    (["GB", "US"], {"ship_from": "CN", "max_days": 10}, True),
+    (["GB", "US"], {"ship_from": "CN", "max_days": 21}, False),
+])
+async def test_a_new_supplier_must_be_fast_where_the_product_is_sold(same_product, se_db, markets, quote, moved):
+    await product_store.set_product_markets(se_db, {"2": markets})
+    same_product.quote = quote
+    assert (await suppliers.sync_supplier_stock(se_db))["relinked"] == int(moved)
+    assert same_product.shipped_to == markets
+    if not moved:
+        [supplier] = (await supplier_stock.list_stock(se_db))["2"]["fix"]["suppliers"]
+        assert supplier["fast"] is False and supplier["delivery"].count("days from") == len(markets)
+
+
+def test_a_listing_is_gone_only_when_no_country_we_sell_in_has_it():
+    pair, on, off = ("ali", "s"), {"supplier_product_listing_status": "OnSelling"}, {"supplier_product_listing_status": "OffLine"}
+    state = lambda *seen: suppliers._listing_state([pair], suppliers._listings_in([{pair: d} if d else {} for d in seen], [pair]))
+    assert [state(off, on), state(off, off), state(off, None), state(on)] == ["relink", "gone", "", "relink"]
