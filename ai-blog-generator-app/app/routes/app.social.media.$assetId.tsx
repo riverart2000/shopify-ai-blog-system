@@ -13,5 +13,7 @@ export const loader = async ({ request, params }: LoaderFunctionArgs) => {
   if (!verifyMediaSignature(assetId, url)) {
     return new Response("Forbidden", { status: 403 });
   }
+  // "ugcad-<id>" is a Video Studio ad that isn't part of a post yet (Create a post previews it).
+  if (assetId.startsWith("ugcad-")) return proxyMedia(`/ugc-ads/${seg(assetId.slice(6))}/video`, request);
   return proxyMedia(`/media/${seg(assetId)}`, request);
 };

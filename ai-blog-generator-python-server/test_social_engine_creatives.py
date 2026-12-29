@@ -228,7 +228,7 @@ def test_templates_cover_every_content_type():
     for content_type in ContentType:
         keys = templates_for(content_type)
         if content_type in {ContentType.AI_IMAGE_AD, ContentType.AI_VIDEO, ContentType.FOUNDER_VIDEO,
-                            ContentType.FOUNDER_CLIP}:
+                            ContentType.FOUNDER_CLIP, ContentType.UGC_VIDEO}:
             assert keys == []      # Postiz-made or premade media: nothing is rendered from a template
         else:
             assert keys, f"no template for {content_type}"

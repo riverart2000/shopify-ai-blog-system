@@ -37,7 +37,7 @@ logger = logging.getLogger("ai_blog_server.social_engine.pipeline")
 
 _MIN_LEAD_SECONDS = 180
 _PUBLISHABLE_POST = ("approved", "publishing", "partially_published", "scheduled")
-AI_CONTENT_TYPES = {"ai_image_ad", "ai_video"}
+AI_CONTENT_TYPES = {"ai_image_ad", "ai_video", "ugc_video"}
 
 
 def _utc(ts: int) -> datetime:

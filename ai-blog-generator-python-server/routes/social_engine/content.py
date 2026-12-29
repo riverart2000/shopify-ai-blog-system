@@ -274,6 +274,7 @@ class CreatePostRequest(BaseModel):
     theme_key: str = ""
     ai_background: bool = False
     postiz_media_search: str = Field("", max_length=80)
+    ugc_ad_id: str = Field("", max_length=120)
 
 
 @router.post("/posts")
@@ -370,6 +371,20 @@ async def calendar(store_id: str = "", start: int | None = None, end: int | None
             for t in targets
         ],
     }
+
+
+@router.get("/ugc-ads")
+async def ugc_ads(store_id: str = "") -> dict[str, Any]:
+    from services.social_engine.pipeline.ugc_ads import list_ads
+
+    return {"ads": await list_ads(await resolve_store_id(store_id))}
+
+
+@router.get("/ugc-ads/{ad_id}/video")
+async def ugc_ad_video(ad_id: str):
+    from services.social_engine.pipeline.ugc_ads import ad_video
+
+    return FileResponse(ad_video(ad_id), media_type="video/mp4")
 
 
 @router.get("/media/{asset_id}")

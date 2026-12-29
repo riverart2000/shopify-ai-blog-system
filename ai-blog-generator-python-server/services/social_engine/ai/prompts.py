@@ -173,6 +173,9 @@ CONTENT_TYPE_GUIDANCE: dict[str, str] = {
     ContentType.AI_IMAGE_AD: "Polished ad image. One message, headline-led, clear call to action.",
     ContentType.AI_VIDEO: "Short product video. Hook in the first second; describe the product's look, texture and "
                           "ritual rather than effects.",
+    ContentType.UGC_VIDEO: "Short vertical ad with an AI presenter. The brief holds the words spoken in it and the offer: "
+                           "match them and repeat any code exactly. Never call the presenter a customer, never "
+                           "present their words as a review, and never write as if you used the product yourself.",
     ContentType.BLOG_ARTICLE: "Blog article share (title/excerpt in the post details). Tease the single most useful "
                               "takeaway and invite people to read; add no claims the article does not make.",
 }

@@ -8,12 +8,12 @@ import { ProductPicker, toPicked, type PickedProduct } from "../components/socia
 import { useSocial } from "../components/social/context";
 import { ActionBanner, Banner, Card, Choice, EmptyState, Field, Hidden, LoadError, Toggle, useBusy } from "../components/social/ui";
 import {
-  APPROVAL_MODES, CAPTION_SOURCES, EMOJI_LEVELS, LANGUAGES, LINK_POLICIES, TEXT_FIELDS, TONES, contentTypeInfo,
+  APPROVAL_MODES, CAPTION_SOURCES, EMOJI_LEVELS, LANGUAGES, LINK_POLICIES, TEXT_FIELDS, TONES, contentTypeInfo, contentTypeLabel,
 } from "../components/social/vocab";
 import {
-  SocialEngineError, errorMessage, formBool, formList, formString, runIntent, seFetch, seg, signedTemplatePreviewUrl,
+  SocialEngineError, errorMessage, formBool, formList, formString, runIntent, seFetch, seg, signedMediaUrl, signedTemplatePreviewUrl,
   type Channel, type ChannelsResponse, type PostizBudget, type Product, type PromotionTheme, type PromotionsResponse,
-  type Template, type TemplatesResponse,
+  type Template, type TemplatesResponse, type UgcAd,
 } from "../lib/social-engine.server";
 import { timezoneLabel, zonedLocalToEpoch } from "../lib/social-time";
 import { authenticate } from "../shopify.server";
@@ -21,6 +21,7 @@ import { authenticate } from "../shopify.server";
 export const handle = { title: "Create a post" };
 
 type StudioTheme = Pick<PromotionTheme, "key" | "label" | "emoji" | "sticker" | "promo_texts" | "colors">;
+type StudioAd = UgcAd & { video_url: string; product: PickedProduct | null };
 type ThemeGroup = { key: string; label: string; themes: StudioTheme[] };
 
 /** Promotion themes grouped like the Promotions tab ("Custom event" is the same as no theme here). */
@@ -46,11 +47,18 @@ export const loader = async ({ request }: LoaderFunctionArgs) => {
     ...(url.searchParams.get("product_ids") || "").split(","),
   ].map((id) => id.trim()).filter((id) => /^[A-Za-z0-9_-]{1,64}$/.test(id)).slice(0, 4);
   try {
-    const [channels, templates, promotions, products] = await Promise.all([
+    const [channels, templates, promotions, ugcAds, products] = await Promise.all([
       seFetch<ChannelsResponse>("/channels"),
       seFetch<TemplatesResponse>("/templates").catch((error) => ({ templates: [] as Template[], error: errorMessage(error) })),
       // Themes + Postiz credit counts (counted locally — this does not call Postiz).
       seFetch<PromotionsResponse>("/promotions").catch((error) => ({ error: errorMessage(error) })),
+      seFetch<{ ads: UgcAd[] }>("/ugc-ads").then(async ({ ads }) => Promise.all(ads.map(async (ad) => ({
+        ...ad,
+        video_url: signedMediaUrl(`ugcad-${ad.id}`),
+        product: ad.product_id
+          ? await seFetch<{ product: Product }>(`/products/${seg(ad.product_id)}`).then((data) => toPicked(data.product)).catch(() => null)
+          : null,
+      })))).then((ads) => ({ ads, error: "" })).catch((error) => ({ ads: [] as StudioAd[], error: errorMessage(error) })),
       Promise.all(requested.map((id) => seFetch<{ product: Product }>(`/products/${seg(id)}`).then((data) => data.product).catch(() => null))),
     ]);
     const promo = "categories" in promotions ? promotions : null;
@@ -66,13 +74,15 @@ export const loader = async ({ request }: LoaderFunctionArgs) => {
       budget: promo?.postiz_budget ?? null,
       preselected: products.filter((product): product is Product => Boolean(product)).map(toPicked),
       initialType: url.searchParams.get("type") || "",
+      ugcAds: ugcAds.ads,
+      ugcAdsError: ugcAds.error,
       error: "",
     };
   } catch (error) {
     return {
       channels: [] as Channel[], templates: [] as Array<Template & { preview_url: string }>, templatesError: "",
       themeGroups: [] as ThemeGroup[], themesError: "", budget: null as PostizBudget | null,
-      preselected: [] as PickedProduct[], initialType: "", error: errorMessage(error),
+      preselected: [] as PickedProduct[], initialType: "", ugcAds: [] as StudioAd[], ugcAdsError: "", error: errorMessage(error),
     };
   }
 };
@@ -171,6 +181,7 @@ export const action = async ({ request }: ActionFunctionArgs) => {
         theme_key: /^[a-z0-9_]{1,64}$/.test(themeKey) ? themeKey : "",
         ai_background: formBool(form, "ai_background"),
         postiz_media_search: formString(form, "postiz_media_search").slice(0, 80),
+        ugc_ad_id: contentType === "ugc_video" ? formString(form, "ugc_ad_id") : "",
       },
     });
     return { message: "Post created.", data: { post_id: created.post_id } };
@@ -223,13 +234,21 @@ export default function StudioPage() {
   const budget = tools?.budget ?? data.budget ?? undefined;
   const live = tools?.live_publishing;
 
-  const typeKeys = Object.keys(contentTypes);
+  const typeKeys = [...Object.keys(contentTypes).filter((key) => key !== "ugc_video"), "ugc_video"];
   const [contentType, setContentType] = useState(
     typeKeys.includes(data.initialType) ? data.initialType : data.preselected.length > 1 ? "collage" : "single_product",
   );
   const info = contentTypeInfo(contentType);
   const [products, setProducts] = useState<PickedProduct[]>(data.preselected);
   const [templateKey, setTemplateKey] = useState("");
+  const [adId, setAdId] = useState("");
+  const [brief, setBrief] = useState("");
+  const isAd = contentType === "ugc_video";
+  const pickAd = (ad: StudioAd) => {
+    setAdId(ad.id);
+    setProducts(ad.product ? [ad.product] : []);
+    setBrief([ad.post_copy, ad.spoken_text ? `Spoken in the video: ${ad.spoken_text}` : ""].filter(Boolean).join("\n\n").slice(0, 2000));
+  };
   const usableChannels = data.channels.filter(usable);
   const [channelIds, setChannelIds] = useState<string[]>(usableChannels.map((channel) => channel.channel_id));
   const [channelOptions, setChannelOptions] = useState<Record<string, string>>({});
@@ -267,7 +286,7 @@ export default function StudioPage() {
   const productProblem = chosenProducts.length < info.minProducts
     ? `Choose at least ${info.minProducts} product${info.minProducts > 1 ? "s" : ""}.`
     : "";
-  const canSubmit = !productProblem && channelIds.length > 0;
+  const canSubmit = !productProblem && channelIds.length > 0 && (!isAd || Boolean(adId));
 
   if (data.error) return <LoadError error={data.error} />;
 
@@ -288,7 +307,7 @@ export default function StudioPage() {
             const typeInfo = contentTypeInfo(key);
             return (
               <Choice
-                key={key} title={contentTypes[key]}
+                key={key} title={contentTypeLabel(key, contentTypes)}
                 description={typeInfo.credits ? <>{typeInfo.description}<CreditNote budget={budget} kind={typeInfo.credits} /></> : typeInfo.description}
               >
                 <input
@@ -300,6 +319,34 @@ export default function StudioPage() {
           })}
         </div>
       </s-section>
+
+      {isAd ? (
+        <s-section heading="Choose your video ad">
+          <input type="hidden" name="ugc_ad_id" value={adId} />
+          {data.ugcAdsError ? <Banner tone="warning" title="Video ads couldn't be loaded">{data.ugcAdsError}</Banner> : null}
+          {data.ugcAds.length ? (
+            <div className="sa-grid">
+              {data.ugcAds.map((ad) => (
+                <Choice
+                  key={ad.id} title={ad.title}
+                  description={(
+                    <>
+                      {/* eslint-disable-next-line jsx-a11y/media-has-caption -- captions are burned in and the words are shown below */}
+                      <video src={ad.video_url} controls preload="metadata" playsInline style={{ width: 160, borderRadius: 8, display: "block" }} />
+                      {ad.spoken_text}
+                      {ad.product ? null : <span className="sa-error-text" style={{ display: "block" }}>Its product link isn&apos;t in this store, so choose the product below.</span>}
+                    </>
+                  )}
+                >
+                  <input type="radio" name="ugc_ad_choice" checked={adId === ad.id} onChange={() => pickAd(ad)} />
+                </Choice>
+              ))}
+            </div>
+          ) : data.ugcAdsError ? null : (
+            <p className="sa-help">No ads yet. In the Video Studio, open a video and press “Send to Social Studio”.</p>
+          )}
+        </s-section>
+      ) : null}
 
       {info.maxProducts > 0 ? (
         <s-section heading={`2. Product${info.maxProducts > 1 ? `s (up to ${info.maxProducts})` : ""}`}>
@@ -314,7 +361,9 @@ export default function StudioPage() {
       ) : null}
 
       <s-section heading="3. Template">
-        {info.credits ? (
+        {isAd ? (
+          <p className="sa-help">Your video is posted as it is. Networks that only take images get a picture of the product.</p>
+        ) : info.credits ? (
           <p className="sa-help">
             {contentType === "ai_video"
               ? "Postiz makes the video from your product photos. If it can't (no credit, or not the live system), the automatic template video is used."
@@ -533,7 +582,7 @@ export default function StudioPage() {
           ) : null}
           <div className="sa-grid-2">
             <Field label="Brief for the AI (optional)" help="Anything the AI should know: the occasion, who it's for, what to stress.">
-              <textarea name="brief" rows={3} maxLength={2000} placeholder="e.g. Perfect as a Christmas gift for runners" />
+              <textarea name="brief" rows={3} maxLength={2000} value={brief} onChange={(event) => setBrief(event.target.value)} placeholder="e.g. Perfect as a Christmas gift for runners" />
             </Field>
             <Field label="Angle (optional)" help="One line, e.g. “morning routine” or “ingredient spotlight”.">
               <input type="text" name="angle" maxLength={500} />

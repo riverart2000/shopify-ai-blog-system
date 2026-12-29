@@ -17,7 +17,7 @@ from services.social_engine.health import run_doctor
 from services.social_engine.jobs.queue import enqueue
 from services.social_engine.jobs.worker import worker_health
 from services.social_engine.models import (
-    CONTENT_TYPE_LABELS, FORMAT_SIZES, PROVIDER_PROFILES, READY_TEXT, caption_limit, profile_for,
+    CONTENT_TYPE_LABELS, FORMAT_SIZES, PROVIDER_PROFILES, READY_TEXT, ContentType, caption_limit, profile_for,
 )
 from services.social_engine.scheduling.fill import daily_fill_status
 from services.social_engine.settings import (
@@ -146,7 +146,7 @@ async def get_settings(store_id: str = "") -> dict[str, Any]:
         "store_id": sid,
         "settings": public_settings(settings),
         # The app builds its type pickers from this list, and a ready-made post can't be chosen there.
-        "content_types": {key: label for key, label in CONTENT_TYPE_LABELS.items() if key != READY_TEXT},
+        "content_types": {key: label for key, label in CONTENT_TYPE_LABELS.items() if key not in (READY_TEXT, ContentType.UGC_VIDEO)},
         "formats": {k: list(v) for k, v in FORMAT_SIZES.items()},
         "providers": {k: {"label": p.label, "max_length": p.max_length} for k, p in PROVIDER_PROFILES.items()},
         "rules": rule_catalog(),

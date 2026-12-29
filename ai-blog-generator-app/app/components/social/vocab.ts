@@ -149,6 +149,7 @@ export const CONTENT_TYPE_FALLBACK: Record<string, string> = {
   ai_video: "AI video (Postiz credits)",
   ready_text: "Ready-made post",
   blog_article: "Blog article share",
+  ugc_video: "UGC video ad",
 };
 
 export type ContentTypeInfo = {
@@ -176,6 +177,7 @@ export const CONTENT_TYPE_INFO: Record<string, ContentTypeInfo> = {
   product_video: { description: "A short vertical slideshow video (reel / short / story).", minProducts: 1, maxProducts: 4, texts: ["promo_text"], video: true },
   ai_image_ad: { description: "Postiz AI scene behind your real product photo. Uses 1 Postiz AI image credit.", minProducts: 1, maxProducts: 1, texts: ["headline"], credits: "image" },
   ai_video: { description: "A video made by Postiz AI. Uses 1 of your monthly Postiz video credits (live system only).", minProducts: 1, maxProducts: 1, texts: [], video: true, credits: "video" },
+  ugc_video: { description: "A finished ad you sent from the Video Studio.", minProducts: 0, maxProducts: 1, texts: ["discount_text", "coupon_code"], video: true },
   blog_article: { description: "Share one of your blog articles.", minProducts: 0, maxProducts: 0, texts: ["blog_title", "blog_excerpt", "article_url"] },
 };
 

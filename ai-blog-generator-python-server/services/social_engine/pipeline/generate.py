@@ -409,7 +409,8 @@ async def generate_post(store_id: str, post_id: str, *, force: bool = False) -> 
     if not rendered and not premade and not design:
         raise ValidationError(f"Template '{template_key}' produced no media.")
 
-    keep = {options.get("ai_background_path")} - {None}
+    # A premade video can't be made again, so a regenerated post keeps its file.
+    keep = ({options.get("ai_background_path")} | {i.get("path") for i in options.get("premade_media") or []}) - {None}
     old_assets = await post_store.detach_assets(post_id)
     await delete_files([a["path"] for a in old_assets if a["path"] not in keep])
     assets: dict[tuple[str, str], list[dict]] = {}

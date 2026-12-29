@@ -12,6 +12,7 @@ from zoneinfo import ZoneInfo
 
 from db.social_engine import config_store
 from db.social_engine import posts as post_store
+from db.social_engine.connection import new_id
 
 from ..activity import record
 from ..context import load_store_context
@@ -236,6 +237,7 @@ async def create_manual_post(
     theme_key: str = "",
     ai_background: bool = False,
     postiz_media_search: str = "",
+    ugc_ad_id: str = "",
 ) -> dict[str, Any]:
     """Studio "create a post": queue generation now; time = given or next free slot."""
     try:
@@ -244,6 +246,8 @@ async def create_manual_post(
         raise ValidationError(f"Unknown content type '{content_type}'.") from exc
     if not channel_ids:
         raise ValidationError("Choose at least one channel.")
+    if (content_type == ContentType.UGC_VIDEO) != bool(ugc_ad_id):
+        raise ValidationError("Choose the UGC video ad to post.")
     sctx = await load_store_context(store_id)
     channels = [c for c in await config_store.list_channels(store_id, usable_only=True)
                 if str(c["channel_id"]) in set(channel_ids)]
@@ -262,8 +266,14 @@ async def create_manual_post(
             channel_times.update({cid: int(when.timestamp()) for cid in cids})
         if not channel_times:
             raise ValidationError("No free posting slot in the next three weeks for these channels.")
-    post_id, _ = await post_store.create_post(store_id, {
-        "rule_type": "manual", "content_type": content_type, "template_key": template_key,
+    post_id = new_id("post")
+    premade = []
+    if ugc_ad_id:
+        from .ugc_ads import attach
+
+        premade = [await attach(store_id, post_id, ugc_ad_id)]
+    await post_store.create_post(store_id, {
+        "id": post_id, "rule_type": "manual", "content_type": content_type, "template_key": template_key,
         "product_ids": product_ids, "brief": brief, "angle": angle, "status": "planned",
         "approval_mode": approval_mode, "publish_mode": publish_mode,
         "scheduled_at": min(channel_times.values()),
@@ -272,8 +282,8 @@ async def create_manual_post(
             "texts": texts or {}, "caption_overrides": caption_overrides or {},
             "link_override": link_url.strip(), "channel_settings": channel_settings or {},
             "theme_key": theme_key, "ai_background": ai_background,
-            "postiz_media_search": postiz_media_search.strip(),
-        }.items() if v not in ("", None, {}) or k in ("texts", "caption_overrides")},
+            "postiz_media_search": postiz_media_search.strip(), "premade_media": premade,
+        }.items() if v not in ("", None, {}, []) or k in ("texts", "caption_overrides")},
     })
     await enqueue("post.generate", {"post_id": post_id}, store_id=store_id,
                   dedupe_key=f"generate:{post_id}", correlation_id=post_id, priority=10)

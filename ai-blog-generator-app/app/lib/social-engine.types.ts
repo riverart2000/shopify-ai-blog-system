@@ -314,6 +314,11 @@ export type ProductsResponse = {
   suppliers: SupplierSummary;
 };
 
+export type UgcAd = {
+  id: string; title: string; product_url: string; product_id: string; spoken_text: string; post_copy: string;
+  caption_style: string; sent_at: string;
+};
+
 export type ProductEvent = {
   id: number; product_id: string; event_type: string; details: JsonRecord; source: string; detected_at: number;
 };

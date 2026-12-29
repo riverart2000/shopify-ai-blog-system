@@ -28,6 +28,7 @@ class ContentType(StrEnum):
     BLOG_ARTICLE = "blog_article"
     FOUNDER_VIDEO = "founder_video"   # a long recording by the owner, posted in full (YouTube)
     FOUNDER_CLIP = "founder_clip"     # a short cut from it by Postiz clipping
+    UGC_VIDEO = "ugc_video"           # a finished AI ad from the Video Studio (pipeline/ugc_ads.py)
 
 
 CONTENT_TYPE_LABELS: dict[str, str] = {
@@ -48,6 +49,7 @@ CONTENT_TYPE_LABELS: dict[str, str] = {
     ContentType.BLOG_ARTICLE: "Blog article share",
     ContentType.FOUNDER_VIDEO: "Founder video",
     ContentType.FOUNDER_CLIP: "Founder clip",
+    ContentType.UGC_VIDEO: "UGC video ad",
 }
 
 # A post whose text was written outside the engine (pipeline/ready_post.py). Not a ContentType member and
@@ -65,7 +67,8 @@ def ready_day(post: dict) -> str:
     return str((post.get("options") or {}).get(READY_DAY_KEY) or "") if post.get("content_type") == READY_TEXT else ""
 
 VIDEO_CONTENT_TYPES = frozenset({ContentType.PRODUCT_VIDEO, ContentType.AI_VIDEO,
-                                 ContentType.FOUNDER_VIDEO, ContentType.FOUNDER_CLIP})
+                                 ContentType.FOUNDER_VIDEO, ContentType.FOUNDER_CLIP,
+                                 ContentType.UGC_VIDEO})
 MULTI_PRODUCT_CONTENT_TYPES = frozenset({
     ContentType.COLLAGE, ContentType.COLLECTION_ROUNDUP, ContentType.CAROUSEL,
 })
