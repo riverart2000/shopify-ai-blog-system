@@ -586,12 +586,12 @@ def test_the_page_lists_the_picked_supplier_and_the_same_product_first():
 
 @pytest.mark.parametrize("markets, quote, moved", [
     (["GB"], {}, True),
-    (["GB"], {"ship_from": "CN"}, False),                    # sold here only because it ships from here
+    (["GB"], {"ship_from": "CN", "max_days": 7}, True),       # from abroad, but quick
+    (["GB"], {"ship_from": "CN", "max_days": 8}, False),
     (["US"], {"ship_from": "US", "max_days": 13}, True),
-    (["US"], {"ship_from": "CN"}, False),
     (["US"], {"ship_from": "US", "max_days": 21}, False),
-    (["GB", "US"], {"ship_from": "CN", "max_days": 10}, True),
-    (["GB", "US"], {"ship_from": "CN", "max_days": 21}, False),
+    (["GB", "US"], {"ship_from": "CN", "max_days": 7}, True),
+    (["GB", "US"], {"ship_from": "US", "max_days": 10}, False),
 ])
 async def test_a_new_supplier_must_be_fast_where_the_product_is_sold(same_product, se_db, markets, quote, moved):
     await product_store.set_product_markets(se_db, {"2": markets})

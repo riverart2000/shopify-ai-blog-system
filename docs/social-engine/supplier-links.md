@@ -13,9 +13,9 @@ When a supplier renames, removes or replaces options, DSers can't order ours any
   approves, because a wrong link sends the wrong item.
 - **Listing gone:** the product's shop stock goes to 0 first, so nobody can buy it in the meantime. It is set to the
   supplier's stock again when a new supplier is linked (by the job or the owner) or the old one comes back.
-- **Fast delivery first:** a product sold in one country only is there because it ships from inside it, so a new supplier
-  must ship from that country too. One sold in several must reach each of them. Either way within
-  `catalog.auto_supplier_max_days`. Slower suppliers are only listed for the owner, below the fast ones.
+- **Fast delivery first:** in every country the product is sold in, a new supplier must either ship from inside it
+  (within `catalog.auto_supplier_local_days`) or arrive in under 8 days (`catalog.auto_supplier_abroad_days`). Slower
+  suppliers are only listed for the owner, below the fast ones.
 - **Listing gone, same product found:** the product moves to the first supplier that passes every check. The local model
   compares the main photos of all 20 listings DSers finds (each once), then matches every option by photo and name (none may be left over or shared). Then each
   option may cost at most `catalog.auto_supplier_cost_change_pct` more than the cost Shopify has for ours, and delivery at

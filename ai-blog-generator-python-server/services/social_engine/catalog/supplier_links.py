@@ -323,14 +323,13 @@ async def _options_fix(ctx: StoreContext, mapping: dict, rows: list[dict], platf
     return fix
 
 
-def _delivery(ctx: StoreContext, quotes: list[dict], country: str, sold_in: list[str]) -> tuple[dict, bool]:
-    """The cheapest quote that is fast enough, else the cheapest; and whether it is fast enough.
+def _delivery(ctx: StoreContext, quotes: list[dict], country: str) -> tuple[dict, bool]:
+    """The cheapest quote that is fast enough, else the cheapest; and whether it is fast enough."""
+    limits = ctx.settings.catalog
 
-    A product is sold in one country only because it ships from inside it, so its next supplier must too.
-    """
     def fast(quote: dict) -> bool:
         origin = "GB" if quote["ship_from"] == "UK" else quote["ship_from"]
-        return quote["max_days"] <= ctx.settings.catalog.auto_supplier_max_days and (len(sold_in) > 1 or origin == country)
+        return quote["max_days"] <= (limits.auto_supplier_local_days if origin == country else limits.auto_supplier_abroad_days)
 
     best = min(quotes, key=lambda q: (not fast(q), float(q["amount"])))
     return best, fast(best)
@@ -346,7 +345,7 @@ async def _suppliers_fix(api: DsersClient, ctx: StoreContext, dsers_product_id: 
             quotes = c.get("supplier_product_freight_quotes") or []
             if quotes and c.get("supplier_product_inventory_quantity"):
                 found.setdefault(c["supplier_product_id"], c)
-                routes.setdefault(c["supplier_product_id"], []).append((country, *_delivery(ctx, quotes, country, sold_in)))
+                routes.setdefault(c["supplier_product_id"], []).append((country, *_delivery(ctx, quotes, country)))
     suppliers = []
     for product, c in found.items():
         if len(routes[product]) < len(sold_in):
