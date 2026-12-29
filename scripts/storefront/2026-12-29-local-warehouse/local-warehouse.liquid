@@ -1,0 +1,28 @@
+{%- comment -%} Start on a warehouse in the shopper's own country when it has stock. A link to a variant wins. {%- endcomment -%}
+{%- liquid
+  assign ships_from = product.options_by_name['Ships From']
+  if ships_from and ships_from.values.size > 1 and product.selected_variant == blank and request.design_mode == false
+    assign option_index = ships_from.position | minus: 1
+    assign shopper_country = localization.country.name | downcase
+    assign first_country = product.selected_or_first_available_variant.options[option_index] | downcase
+    if first_country != shopper_country
+      for variant in product.variants
+        assign warehouse = variant.options[option_index] | downcase
+        if variant.available and warehouse == shopper_country
+          assign local_variant = variant
+          break
+        endif
+      endfor
+    endif
+  endif
+-%}
+{%- if local_variant -%}
+  <script>
+    (function () {
+      var url = new URL(window.location.href);
+      if (url.searchParams.has('variant') || url.pathname.indexOf('/products/') === -1) return;
+      url.searchParams.set('variant', '{{ local_variant.id }}');
+      window.location.replace(url);
+    })();
+  </script>
+{%- endif -%}
