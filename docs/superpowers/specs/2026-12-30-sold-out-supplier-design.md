@@ -1,6 +1,6 @@
 # Replace suppliers that have sold out
 
-Status: waiting for approval. Part 1 of 2; Find Products (Social → Find Products) gets its own design.
+Status: approved 2026-12-30. Part 1 of 2; Find Products (Social → Find Products) gets its own design.
 
 ## Why
 Orders have come in for products the supplier had none of. The daily check looks for another supplier when a listing is

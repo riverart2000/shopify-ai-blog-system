@@ -608,3 +608,117 @@ def test_a_listing_is_gone_only_when_no_country_we_sell_in_has_it():
     pair, on, off = ("ali", "s"), {"supplier_product_listing_status": "OnSelling"}, {"supplier_product_listing_status": "OffLine"}
     state = lambda *seen: suppliers._listing_state([pair], suppliers._listings_in([{pair: d} if d else {} for d in seen], [pair]))
     assert [state(off, on), state(off, off), state(off, None), state(on)] == ["relink", "gone", "", "relink"]
+
+
+# --- A supplier that sold out ----------------------------------------------
+
+@pytest.fixture
+def sold_out(same_product):
+    """Product 2's supplier still lists it but has none; s9 has 10 of the option that matches."""
+    same_product.products["d2"] = (["21"], {"21": 0}, "s2")
+    same_product.listings["s2"] = "OnSelling"
+    same_product.mappings["d2"]["mapping"][0]["mappings"] = [
+        {"is_default": True, "supplier_platform_id": "ali", "supplier_product_id": "s2", "supplier_product_variant_id": "o21"}]
+    _stock_at_s9(same_product, 10)
+    return same_product
+
+
+def _stock_at_s9(fake, quantity):
+    for variant in fake.details["s9"]["supplier_product_variant_list"]:
+        variant["supplier_product_variant_inventory_quantity"] = quantity
+
+
+async def _row(se_db, product_id="2"):
+    return (await supplier_stock.list_stock(se_db))[product_id]
+
+
+async def test_sold_out_at_two_checks_running_moves_to_a_supplier_with_stock(sold_out, se_db):
+    assert (await suppliers.sync_supplier_stock(se_db))["relinked"] == 0
+    assert "search_ai_mapping_candidates" not in sold_out.calls   # it may be back tomorrow
+    assert (await suppliers.sync_supplier_stock(se_db))["relinked"] == 1
+    assert sold_out.links[0]["mapping"][0]["mappings"][0]["supplier_product_id"] == "s9"
+    row = await _row(se_db)
+    assert (row["quantities"], row["listing"], row["fix"]) == ({"21": 6}, "", {})
+    assert sold_out.updates == [{"21": 6}]
+
+
+async def test_too_little_stock_is_offered_and_the_offer_lasts_until_stock_returns(sold_out, se_db):
+    _stock_at_s9(sold_out, 9)
+    sold_out.details["s2"] = {"supplier_product_variant_list": [
+        {"supplier_product_variant_id": "o21", "supplier_product_variant_inventory_quantity": 0}]}
+    for _ in range(3):
+        await suppliers.sync_supplier_stock(se_db)
+    fix = (await suppliers.supplier_views(se_db))["2"]["fix"]
+    assert fix["sold_out"] and [s["product_id"] for s in fix["suppliers"]] == ["s9"] and not sold_out.links
+    assert sold_out.calls.count("search_ai_mapping_candidates") == 1   # not again for 14 days
+
+    sold_out.products["d2"] = (["21"], {"21": 5}, "s2")
+    sold_out.details["s2"]["supplier_product_variant_list"][0]["supplier_product_variant_inventory_quantity"] = 5
+    await suppliers.sync_supplier_stock(se_db)
+    assert (await _row(se_db))["fix"] == {}
+
+
+async def test_an_offer_does_not_cost_a_full_read_every_check(bulk, sold_out, se_db):
+    _stock_at_s9(sold_out, 9)
+    sold_out.details["s2"] = {"supplier_product_variant_list": [
+        {"supplier_product_variant_id": "o21", "supplier_product_variant_inventory_quantity": 0}]}
+    await suppliers.sync_supplier_stock(se_db)
+    await suppliers.sync_supplier_stock(se_db)
+    assert (await _row(se_db))["fix"]["sold_out"]
+    assert await _full_reads(sold_out, se_db) == 1   # only 3, which has no working link
+
+
+async def test_choosing_a_supplier_for_a_sold_out_product_puts_it_back_on_sale(sold_out, se_db):
+    _stock_at_s9(sold_out, 9)
+    await suppliers.sync_supplier_stock(se_db)
+    await suppliers.sync_supplier_stock(se_db)
+    await suppliers.choose_supplier(se_db, "2", "s9")   # too little to move unasked: the owner approves the options
+    assert not sold_out.links and (await _row(se_db))["fix"]["sold_out"]
+    await suppliers.sync_supplier_stock(se_db)
+    await suppliers.approve_links(se_db, "2", "s9", {"21": "1"})
+    assert sold_out.updates == [{"21": 6}] and (await _row(se_db))["fix"] == {}
+
+
+async def test_searched_again_after_two_weeks(sold_out, se_db):
+    sold_out.quote = {"ship_from": "CN", "max_days": 30}
+    await suppliers.sync_supplier_stock(se_db)
+    await suppliers.sync_supplier_stock(se_db)
+    async with supplier_stock.connect() as conn:
+        await conn.execute("UPDATE social_supplier_stock SET searched_at=searched_at-14*86400")
+        await conn.commit()
+    await suppliers.sync_supplier_stock(se_db)
+    assert sold_out.calls.count("search_ai_mapping_candidates") == 2
+
+
+@pytest.mark.parametrize("why", ["draft", "advanced mapping", "own supplier", "requests used", "limit hit"])
+async def test_sold_out_products_left_alone(sold_out, se_db, monkeypatch, why):
+    await suppliers.sync_supplier_stock(se_db)
+    if why == "draft":
+        await product_store.upsert_product(se_db, {"product_id": "2", "title": "Wrap", "handle": "w", "status": "DRAFT",
+                                                   "available": False, "variants": [_variant("21", "One", 0)]})
+    elif why == "advanced mapping":
+        sold_out.mappings["d2"]["mapping_type"] = "Advanced"
+    elif why == "own supplier":   # it still has other options in stock, so DSers offers it back
+        row = sold_out.mappings["d2"]["mapping"][0]["mappings"][0]
+        row["supplier_product_id"] = "s9"
+        sold_out.mappings["d2"]["basic_option_maps"] = []
+    elif why == "requests used":
+        async def used(**_):
+            return 300
+        monkeypatch.setattr(suppliers.observability, "count_api_calls", used)
+    else:
+        async def stop(*args):
+            raise RateLimited("used up", retry_at=0)
+        monkeypatch.setattr(supplier_links, "replace_sold_out", stop)
+    result = await suppliers.sync_supplier_stock(se_db)   # the check itself still finishes
+    assert result["checked"] == 3 and result["relinked"] == 0
+    assert not sold_out.links and (await _row(se_db))["fix"] == {}
+
+
+def test_fully_sold_out_and_longest_unsearched_products_go_first():
+    day = 86400
+    rows = {"part": ({"a": 0, "b": 4}, 0), "new": ({"a": 0}, 5 * day), "old": ({"a": 0}, 2 * day),
+            "recent": ({"a": 0}, 99 * day), "fine": ({"a": 3}, 0), "once": ({"a": 0}, 0)}
+    stored = {p: {"quantities": q, "searched_at": at} for p, (q, at) in rows.items()}
+    before = {**stored, "once": {"quantities": {"a": 2}}}
+    assert suppliers._sold_out_due(before, stored, set(rows), now=100 * day, retry_days=14) == ["old", "new", "part"]

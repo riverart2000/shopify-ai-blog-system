@@ -24,6 +24,12 @@ When a supplier renames, removes or replaces options, DSers can't order ours any
   with more than 12 option photos in total are left to the owner.
 - **Listing gone, otherwise:** the same place lists others who deliver to `catalog.supplier_country`. Choosing one lines up its
   options for approval; approving moves the whole product to that supplier.
+- **Sold out:** when the supplier still lists the product but had none of an option at two checks running, the check
+  looks for another supplier under the same rules, and the new one must have `catalog.sold_out_min_stock` of every
+  option. No clear match: the suppliers found are offered in the same place. Each check looks up at most
+  `catalog.sold_out_searches` products, fully sold-out ones first, and each again after `catalog.sold_out_retry_days`.
+  It stops once `catalog.dsers_optional_requests` requests were logged that day (UTC), which keeps the rest for the
+  stock check and the owner. Products on Advanced mapping or with several suppliers are left alone.
 
 DSers allows a limited number of requests a day per account (500 in December 2026, reset at midnight UTC, shared with
 every DSers assistant), so stock is read for ten products a request, using the option links stored at the last full read

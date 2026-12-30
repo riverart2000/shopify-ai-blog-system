@@ -603,6 +603,11 @@ ALTER TABLE social_supplier_stock ADD COLUMN links_json TEXT NOT NULL DEFAULT '{
 ALTER TABLE social_supplier_stock ADD COLUMN links_read_at INTEGER NOT NULL DEFAULT 0;
 """
 
+# When we last looked for another supplier because this one had sold out (0 = never).
+_V13_SUPPLIER_SEARCHED = """
+ALTER TABLE social_supplier_stock ADD COLUMN searched_at INTEGER NOT NULL DEFAULT 0;
+"""
+
 MIGRATIONS: tuple[Migration, ...] = (
     Migration(1, "core tables", _V1_CORE),
     Migration(2, "founder videos", _V2_FOUNDER_VIDEOS),
@@ -616,6 +621,7 @@ MIGRATIONS: tuple[Migration, ...] = (
     Migration(10, "founder books", _V10_FOUNDER_BOOKS),
     Migration(11, "supplier stock", _V11_SUPPLIER_STOCK),
     Migration(12, "supplier links", _V12_SUPPLIER_LINKS),
+    Migration(13, "supplier search time", _V13_SUPPLIER_SEARCHED),
 )
 
 LATEST_VERSION = MIGRATIONS[-1].version

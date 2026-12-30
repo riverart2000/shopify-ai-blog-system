@@ -391,8 +391,9 @@ def shown_fix(fix: dict) -> dict:
 
 
 async def _move_if_same(api: DsersClient, ctx: StoreContext, product_id: str, dsers_product_id: str, mapping: dict,
-                        suppliers: list[dict], sold_in: list[str]) -> bool:
-    """Move the product to the first fast supplier that sells the same item at a similar cost. False: ask the owner."""
+                        suppliers: list[dict], sold_in: list[str], *, min_stock: int = 0) -> bool:
+    """Move the product to the first fast supplier that sells the same item at a similar cost, with `min_stock` of
+    every option. False: ask the owner."""
     title, rows = mapping.get("sales_product_title") or "", mapping["mapping"]
     for supplier in suppliers:
         if not supplier.get("fast"):
@@ -406,7 +407,10 @@ async def _move_if_same(api: DsersClient, ctx: StoreContext, product_id: str, ds
                 continue
             guesses = await _suggest(ctx, title, rows, detail, photos_only=True)
             links = {option: theirs for option, (theirs, _) in guesses.items() if theirs}
+            stock = {v["supplier_product_variant_id"]: v.get("supplier_product_variant_inventory_quantity") or 0
+                     for v in detail["supplier_product_variant_list"]}
             if (len(links) != len(rows) or len(set(links.values())) != len(rows)
+                    or min(stock[theirs] for theirs in links.values()) < min_stock
                     or not await similar_cost(ctx, product_id, supplier, detail, links)):
                 continue
         except RateLimited:
@@ -463,6 +467,27 @@ async def repair(api: DsersClient, ctx: StoreContext, product_id: str, dsers_pro
     return False
 
 
+async def replace_sold_out(api: DsersClient, ctx: StoreContext, product_id: str, dsers_product_id: str,
+                           sold_in: list[str]) -> bool:
+    """The supplier still lists the product but has run out: move to another (True), or offer the ones found (False)."""
+    mapping = await _mapping(api, dsers_product_id)
+    _, current, only = _supplier_of(mapping)
+    if mapping.get("mapping_type") != "Basic" or not only:
+        return False
+    fix = await _suppliers_fix(api, ctx, dsers_product_id, sold_in)
+    # its other options may still be in stock, so DSers can offer the same listing back
+    fix = {**fix, "sold_out": True, "suppliers": [s for s in fix["suppliers"] if s["product_id"] != current]}
+    if not fix["suppliers"]:
+        await stock_store.set_fix(ctx.store_id, product_id, {})
+        return False
+    await stock_store.set_fix(ctx.store_id, product_id, fix)   # still offered if DSers refuses the link
+    if await _move_if_same(api, ctx, product_id, dsers_product_id, mapping, fix["suppliers"], sold_in,
+                           min_stock=ctx.settings.catalog.sold_out_min_stock):
+        return True
+    await stock_store.set_fix(ctx.store_id, product_id, fix)   # now with what the model saw
+    return False
+
+
 async def _log(ctx: StoreContext, product_id: str, mapping: dict, detail: dict, links: dict[str, str], how: str) -> None:
     ours = {r["sales_product_variant_id"]: r["sales_product_variant_name"] for r in mapping["mapping"]}
     theirs = {v["supplier_product_variant_id"]: v["supplier_product_variant_name"]
@@ -489,14 +514,17 @@ async def choose_supplier(api: DsersClient, ctx: StoreContext, product_id: str, 
         raise ValidationError("That supplier is no longer in the list. Sync again.")
     mapping = await _mapping(api, stock["dsers_product_id"])
     sold_in = countries(ctx, await product_store.get_product(ctx.store_id, product_id))
-    if await _move_if_same(api, ctx, product_id, stock["dsers_product_id"], mapping, [picked], sold_in):
+    sold_out = bool(stock["fix"].get("sold_out"))
+    if await _move_if_same(api, ctx, product_id, stock["dsers_product_id"], mapping, [picked], sold_in,
+                           min_stock=ctx.settings.catalog.sold_out_min_stock if sold_out else 0):
         return stock["dsers_product_id"]
     detail = await _supplier_product(api, sold_in[0], picked["platform_id"], supplier_product)
     if detail.get("supplier_product_listing_status") != "OnSelling" or not detail.get("supplier_product_variant_list"):
         raise ValidationError("That supplier has stopped selling this. Choose another.")
     fix = await _options_fix(ctx, mapping, mapping["mapping"], picked["platform_id"], supplier_product, detail,
                              replace=True, old={})
-    await stock_store.set_fix(ctx.store_id, product_id, {**fix, "suppliers": stock["fix"]["suppliers"]})
+    await stock_store.set_fix(ctx.store_id, product_id, {**fix, "suppliers": stock["fix"]["suppliers"],
+                                                         "sold_out": sold_out})
     return ""
 
 

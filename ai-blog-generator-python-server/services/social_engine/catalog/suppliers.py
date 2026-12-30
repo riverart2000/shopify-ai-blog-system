@@ -3,8 +3,10 @@ from __future__ import annotations
 
 import logging
 import math
+import time
 from typing import Any, Awaitable, Callable
 
+from db.social_engine import observability
 from db.social_engine import products as product_store
 from db.social_engine import supplier_stock as stock_store
 
@@ -133,7 +135,7 @@ async def _bulk_quantities(api: DsersClient, managed: list[dict], stored: dict[s
     """
     items = {str(i["dsers_product_id"]): i for i in managed}
     known = [row for product_id, row in stored.items()
-             if row["links"] and not row["fix"] and row["dsers_product_id"] in items
+             if row["links"] and (not row["fix"] or row["fix"].get("sold_out")) and row["dsers_product_id"] in items
              and set(row["links"]["options"]) == variants_of.get(product_id)
              and _supplier_pairs(items[row["dsers_product_id"]]) == [tuple(row["links"]["supplier"])]]
     known.sort(key=lambda row: row["links_read_at"])
@@ -199,13 +201,52 @@ async def _save_fresh(api: DsersClient, store_id: str, product_id: str, dsers_st
         await stock_store.set_listings(store_id, {product_id: ""})
 
 
-async def _is_gone(store_id: str, product_id: str) -> bool:
-    return (await stock_store.list_stock(store_id)).get(product_id, {}).get("listing") == "gone"
+async def _off_sale(store_id: str, product_id: str) -> bool:
+    """Is it waiting for a new supplier, so its shop stock must be set when it has one?"""
+    row = (await stock_store.list_stock(store_id)).get(product_id, {})
+    return row.get("listing") == "gone" or bool(row.get("fix", {}).get("sold_out"))
+
+
+def _sold_out_due(before: dict[str, dict], stored: dict[str, dict], products: set[str], *, now: int,
+                  retry_days: int) -> list[str]:
+    """Products with an option the supplier had none of at this check and the last, not looked up lately. The ones with
+    nothing left to sell come first, then those looked up longest ago."""
+    def sold_out(product_id: str) -> bool:
+        last = before.get(product_id, {}).get("quantities") or {}
+        return any(q == 0 and last.get(option) == 0 for option, q in stored[product_id]["quantities"].items())
+
+    due = [p for p in products if p in stored and stored[p]["searched_at"] <= now - retry_days * 86400 and sold_out(p)]
+    return sorted(due, key=lambda p: (any(stored[p]["quantities"].values()), stored[p]["searched_at"], p))
+
+
+async def _replace_sold_out(api: DsersClient, ctx: StoreContext, dsers_store: str, due: list[str], stored: dict[str, dict],
+                            sold_in: dict[str, list[str]], heartbeat: Callable[[], Awaitable[Any]] | None) -> int:
+    """Look for other suppliers, as far as today's requests allow. Returns how many products moved."""
+    moved, limits = 0, ctx.settings.catalog
+    now = int(time.time())
+    for product_id in due[:limits.sold_out_searches]:
+        if await observability.count_api_calls(service="dsers", since=now - now % 86400) >= limits.dsers_optional_requests:
+            logger.info("No more supplier searches today: DSers' requests are kept for the stock check and the owner")
+            break
+        if heartbeat:
+            await heartbeat()
+        dsers_id = stored[product_id]["dsers_product_id"]
+        await stock_store.set_searched(ctx.store_id, product_id)   # first, so one that fails doesn't block the others
+        try:
+            if await supplier_links.replace_sold_out(api, ctx, product_id, dsers_id, sold_in[product_id]):
+                moved += 1
+                await _save_fresh(api, ctx.store_id, product_id, dsers_store, dsers_id, was_gone=True)
+        except RateLimited:   # the check itself is done, and running it again would cost far more
+            logger.warning("DSers' daily requests ran out while looking for suppliers")
+            break
+        except (ExternalServiceError, ValidationError) as exc:
+            logger.warning("No new supplier for sold-out DSers product %s: %s", dsers_id, exc)
+    return moved
 
 
 async def approve_links(store_id: str, product_id: str, supplier_product: str, links: dict[str, str]) -> None:
     ctx = await load_store_context(store_id)
-    was_gone = await _is_gone(store_id, product_id)
+    was_gone = await _off_sale(store_id, product_id)
     async with DsersClient(ctx.call_context()) as api:
         dsers_id = await supplier_links.approve(api, ctx, product_id, supplier_product, links)
         await _save_fresh(api, store_id, product_id, await _dsers_store_id(api, ctx), dsers_id, was_gone=was_gone)
@@ -213,7 +254,7 @@ async def approve_links(store_id: str, product_id: str, supplier_product: str, l
 
 async def choose_supplier(store_id: str, product_id: str, supplier_product: str, *, correlation_id: str = "") -> dict:
     ctx = await load_store_context(store_id, correlation_id=correlation_id)
-    was_gone = await _is_gone(store_id, product_id)
+    was_gone = await _off_sale(store_id, product_id)
     async with DsersClient(ctx.call_context(correlation_id)) as api:
         if dsers_id := await supplier_links.choose_supplier(api, ctx, product_id, supplier_product):
             await _save_fresh(api, store_id, product_id, await _dsers_store_id(api, ctx), dsers_id, was_gone=was_gone)
@@ -226,6 +267,7 @@ async def sync_supplier_stock(
     """Read every product's supplier stock from DSers, and relink options whose supplier only renamed them.
 
     Shop stock changes only for a product whose supplier is gone (to 0) or has been replaced or come back.
+    Products whose supplier has sold out are offered, or moved to, another one.
     """
     if not is_connected():
         return {"skipped": "DSers isn't connected"}
@@ -290,7 +332,9 @@ async def sync_supplier_stock(
             raise ExternalServiceError("dsers", "no product could be read from DSers")
         stored = await stock_store.list_stock(store_id)
         for product_id in checked:
-            if product_id not in unlinked and stored[product_id]["fix"]:
+            fix = stored[product_id]["fix"]
+            if product_id not in unlinked and fix and not (
+                    fix.get("sold_out") and 0 in stored[product_id]["quantities"].values()):
                 await stock_store.set_fix(store_id, product_id, {})
         suppliers_of = {str(i["dsers_product_id"]): _supplier_pairs(i) for i in managed}
         sold_in = {str(p["product_id"]): supplier_links.countries(ctx, p) for p in products}
@@ -319,6 +363,10 @@ async def sync_supplier_stock(
                 raise
             except (ExternalServiceError, ValidationError) as exc:
                 logger.warning("DSers product %s could not be relinked: %s", dsers_id, exc)
+        active = {str(p["product_id"]) for p in products if p["status"] == "ACTIVE"}
+        due = _sold_out_due(before, stored, (active & set(checked)) - set(unlinked), now=int(time.time()),
+                            retry_days=ctx.settings.catalog.sold_out_retry_days)
+        relinked += await _replace_sold_out(api, ctx, dsers_store, due, stored, sold_in, heartbeat)
     if not failed:
         await stock_store.delete_except(store_id, checked)
     problems = sum(1 for view in (await supplier_views(store_id)).values() if view["state"] in PROBLEM_STATES)

@@ -127,17 +127,21 @@ async def record_api_call(
 
 
 async def count_api_calls(
-    *, service: str, operation: str, since: int, reached_server_only: bool = True, store_id: str = "",
+    *, service: str, operation: str = "", since: int, reached_server_only: bool = True, store_id: str = "",
 ) -> int:
-    """Count calls in a window (used for client-side rate budgets). `store_id` counts one brand's calls only."""
+    """Count calls in a window (used for client-side rate budgets). No `operation` counts them all; `store_id`
+    counts one brand's calls only."""
     extra = " AND status_code IS NOT NULL" if reached_server_only else ""
-    params: tuple = (service, operation, since)
+    params: tuple = (service, since)
+    if operation:
+        extra += " AND operation=?"
+        params += (operation,)
     if store_id:
         extra += " AND store_id=?"
         params += (store_id,)
     async with connect() as conn:
         async with conn.execute(
-            f"SELECT COUNT(*) FROM social_api_calls WHERE service=? AND operation=? AND created_at>=?{extra}",
+            f"SELECT COUNT(*) FROM social_api_calls WHERE service=? AND created_at>=?{extra}",
             params,
         ) as cur:
             row = await cur.fetchone()

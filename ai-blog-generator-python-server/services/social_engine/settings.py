@@ -342,6 +342,11 @@ class CatalogSettings(_Model):
     auto_supplier_abroad_days: int = Field(7, ge=1, le=60)         # and from anywhere else
     auto_supplier_cost_change_pct: int = Field(25, ge=0, le=100)   # it may cost this much more than our last supplier
     auto_supplier_shipping_pct: int = Field(20, ge=0, le=100)      # delivery may be this much of our own price
+    # A supplier that sold out is replaced within the same limits, and:
+    sold_out_min_stock: int = Field(10, ge=1, le=10000)            # the new one has this many of every option
+    sold_out_searches: int = Field(10, ge=0, le=200)               # products looked up a check
+    sold_out_retry_days: int = Field(14, ge=1, le=365)             # before looking for the same product again
+    dsers_optional_requests: int = Field(300, ge=0)                # no such searches once DSers had this many today (UTC)
 
 
 class BrandContentKind(_Model):

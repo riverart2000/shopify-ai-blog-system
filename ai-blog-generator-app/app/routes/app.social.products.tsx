@@ -128,7 +128,7 @@ function SupplierFixForm({ productId, fix, choice, busy }: { productId: string; 
           </Form>
         ) : null}
         {fix.suppliers ? (
-          <div className="sa-small">{fix.suppliers.length ? (fix.replace ? "Or choose another supplier:" : "The supplier stopped selling this. Others who do:") : "The supplier stopped selling this, and DSers found no one else who delivers it."}</div>
+          <div className="sa-small">{fix.suppliers.length ? (fix.replace ? "Or choose another supplier:" : fix.sold_out ? "The supplier has sold out. Others who sell this:" : "The supplier stopped selling this. Others who do:") : "The supplier stopped selling this, and DSers found no one else who delivers it."}</div>
         ) : null}
         {fix.suppliers?.map((supplier) => (
           <Form key={supplier.product_id} method="post" preventScrollReset className="sa-row">

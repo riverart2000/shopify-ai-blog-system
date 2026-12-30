@@ -290,7 +290,7 @@ export type SupplierView = {
 };
 
 export type SupplierFix = {
-  kind: "options" | "supplier"; replace?: boolean;
+  kind: "options" | "supplier"; replace?: boolean; sold_out?: boolean;
   supplier?: { platform_id: string; product_id: string; title: string; url: string };
   options?: Array<{ id: string; title: string; suggested: string; reason: string }>;
   choices?: Array<{ id: string; title: string; stock: number | null; price: string; currency: string }>;

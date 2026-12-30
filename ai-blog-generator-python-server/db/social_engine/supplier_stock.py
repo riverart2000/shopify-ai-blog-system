@@ -37,6 +37,13 @@ async def set_fix(store_id: str, product_id: str, fix: dict) -> None:
         await conn.commit()
 
 
+async def set_searched(store_id: str, product_id: str) -> None:
+    async with connect() as conn:
+        await conn.execute("UPDATE social_supplier_stock SET searched_at=? WHERE store_id=? AND product_id=?",
+                           (now(), store_id, product_id))
+        await conn.commit()
+
+
 async def list_stock(store_id: str) -> dict[str, dict]:
     async with connect() as conn:
         async with conn.execute("SELECT * FROM social_supplier_stock WHERE store_id=?", (store_id,)) as cur:
