@@ -45,7 +45,7 @@ def supplier_view(product: dict, stock: dict | None) -> dict | None:
         "state": next((state for state in order if state in states), "ok"),
         "options": options, "listing": stock["listing"], "fix": supplier_links.shown_fix(stock["fix"]) or None, "checked_at": stock["checked_at"],
         "can_match": bool(quantities) and any(o["shop"] != (o["supplier"] or 0) for o in options),
-        "can_zero": any(v["available"] for v in product.get("variants") or []),
+        "can_zero": "selling_unavailable" in states,
     }
 
 

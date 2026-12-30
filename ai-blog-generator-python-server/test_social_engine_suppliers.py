@@ -161,6 +161,7 @@ async def test_check_compares_every_option_and_explains_missing_suppliers(fake, 
         ("Black", 0, 46, "could_sell"), ("Grey", 975, 82, "shop_too_high")]
     assert (views["2"]["state"], views["2"]["listing"]) == ("selling_unavailable", "gone")
     assert not views["2"]["can_match"] and views["2"]["can_zero"]
+    assert not views["1"]["can_zero"]   # its supplier has stock: nothing to take off sale
     assert (views["3"]["state"], views["3"]["listing"]) == ("unavailable", "relink")
     assert fake.updates == [{"21": 0}]   # only the product whose supplier is gone
 
