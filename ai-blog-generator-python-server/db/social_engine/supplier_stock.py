@@ -18,7 +18,8 @@ async def save_stock(store_id: str, product_id: str, dsers_product_id: str, quan
             (store_id, product_id, dsers_product_id, dumps(quantities), listing, now()),
         )
         if links is not None:
-            await conn.execute("UPDATE social_supplier_stock SET links_json=?, links_read_at=? WHERE store_id=? AND product_id=?",
+            await conn.execute("UPDATE social_supplier_stock SET links_json=?, links_read_at=?, broken_state='' "
+                               "WHERE store_id=? AND product_id=?",
                                (dumps(links), now(), store_id, product_id))
         await conn.commit()
 
@@ -34,6 +35,13 @@ async def set_fix(store_id: str, product_id: str, fix: dict) -> None:
     async with connect() as conn:
         await conn.execute("UPDATE social_supplier_stock SET fix_json=? WHERE store_id=? AND product_id=?",
                            (dumps(fix), store_id, product_id))
+        await conn.commit()
+
+
+async def set_broken_state(store_id: str, product_id: str, state: str) -> None:
+    async with connect() as conn:
+        await conn.execute("UPDATE social_supplier_stock SET broken_state=? WHERE store_id=? AND product_id=?",
+                           (state, store_id, product_id))
         await conn.commit()
 
 

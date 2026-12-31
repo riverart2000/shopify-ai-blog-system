@@ -43,6 +43,10 @@ async def products(
         if view := suppliers.get(job["payload"]["product_id"]):   # the newest choice wins
             view["choice"] = {"supplier_product_id": job["payload"]["supplier_product_id"],
                               "status": job["status"], "error": job["last_error"]}
+    for job in reversed(await job_store.list_jobs(store_id=sid, job_type="catalog.supplier_check", limit=500)):
+        view = suppliers.get(job["payload"]["product_id"])
+        if view and (job["status"] in ("queued", "running") or job["created_at"] >= view["checked_at"]):
+            view["check"] = {"status": job["status"], "error": job["last_error"]}
     rows = await product_store.list_products(
         sid, search=search, collection_id=collection_id, available_only=available_only,
         on_sale_only=on_sale_only, order=order, limit=page_size, offset=(max(page, 1) - 1) * page_size,
@@ -95,8 +99,10 @@ async def products_sync(payload: SyncRequest) -> dict[str, Any]:
     job_id, created = await enqueue(job_type, {"reason": "manual", "full": payload.full}, store_id=sid,
                                     dedupe_key=f"{job_type}:manual:{sid}", priority=10)
     # Its own job: DSers takes minutes and may be down, and neither may hold up the Shopify sync.
-    # One check is about half of DSers' requests for a day, so a recent one is not repeated.
-    last_check = max((row["checked_at"] for row in (await stock_store.list_stock(sid)).values()), default=0)
+    # One check is a good part of DSers' requests for a day, so a recent one is not repeated.
+    from services.social_engine.catalog.suppliers import LAST_CHECK
+
+    last_check = await observability.get_state(LAST_CHECK + sid, 0) or 0
     if last_check < time.time() - SUPPLIER_CHECK_EVERY:
         await enqueue("catalog.suppliers", {"reason": "manual"}, store_id=sid,
                       dedupe_key=f"periodic:sync_supplier_stock:{sid}", priority=10)
@@ -152,6 +158,22 @@ async def supplier_choice(payload: SupplierChoiceRequest) -> dict[str, Any]:
                                               "supplier_product_id": payload.supplier_product_id},
                   store_id=sid, dedupe_key=f"supplier_choice:{sid}:{payload.product_id}", priority=10)
     return {"ok": True}
+
+
+class SupplierCheckRequest(BaseModel):
+    store_id: str = ""
+    product_id: str
+
+
+@router.post("/products/supplier-check")
+async def supplier_check(payload: SupplierCheckRequest) -> dict[str, Any]:
+    """The owner's "Check now": one product, in the background."""
+    sid = await resolve_store_id(payload.store_id)
+    if payload.product_id not in await stock_store.list_stock(sid):
+        raise NotFoundError("This product hasn't been checked in DSers yet. Run a sync first.")
+    _, created = await enqueue("catalog.supplier_check", {"product_id": payload.product_id}, store_id=sid,
+                               dedupe_key=f"supplier_check:{sid}:{payload.product_id}", priority=10)
+    return {"ok": True, "already_queued": not created}
 
 
 class ExcludeRequest(BaseModel):

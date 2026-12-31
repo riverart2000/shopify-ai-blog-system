@@ -16,7 +16,7 @@ from db.social_engine import products as product_store
 from db.social_engine import supplier_stock
 from services.social_engine import http as se_http
 from services.social_engine.catalog import dsers, supplier_cost, supplier_links, suppliers
-from services.social_engine.errors import ConfigurationError, ExternalServiceError, RateLimited, ValidationError
+from services.social_engine.errors import ConfigurationError, ExternalServiceError, NotFoundError, RateLimited, ValidationError
 
 
 def _variant(vid, title, stock):
@@ -172,6 +172,8 @@ async def test_one_unreadable_product_keeps_its_last_numbers(fake, se_db):
     assert (await suppliers.sync_supplier_stock(se_db))["failed"] == 1
     assert (await supplier_stock.list_stock(se_db))["1"]["quantities"] == {"11": 82, "12": 46}
     fake.broken = {"d1", "d2", "d3"}
+    for product in ("2", "3"):
+        await supplier_stock.set_broken_state(se_db, product, "")   # due another look
     with pytest.raises(ExternalServiceError):
         await suppliers.sync_supplier_stock(se_db)
 
@@ -439,7 +441,7 @@ async def test_a_product_whose_supplier_is_gone_comes_off_sale_until_it_has_one(
     assert fake.updates == [{"21": 0}]            # 3's supplier still sells, so it is left alone
     assert (await suppliers.supplier_views(se_db))["2"]["listing"] == "gone"
 
-    fake.products["d2"] = (["21"], {"21": 5}, "s2")
+    fake.products["d2"], fake.listings["s2"] = (["21"], {"21": 5}, "s2"), "OnSelling"
     fake.updated = 0                              # DSers refuses: tried again at the next check
     await suppliers.sync_supplier_stock(se_db)
     fake.updated = None
@@ -468,7 +470,6 @@ async def test_used_up_requests_still_take_a_gone_product_off_sale(fake, se_db, 
 @pytest.fixture
 def bulk(fake, monkeypatch):
     """Product 1's links are known after one check, and nothing is due a full read."""
-    monkeypatch.setattr(suppliers, "FULL_READ_CHECKS", 10**9)
     monkeypatch.setattr(suppliers.math, "ceil", lambda _: 0)
     fake.details["s1"] = {"supplier_product_variant_list": [
         {"supplier_product_variant_id": o, "supplier_product_variant_inventory_quantity": q} for o, q in (("o11", 7), ("o12", 0))]}
@@ -484,7 +485,7 @@ async def _full_reads(fake, se_db):
 
 async def test_known_links_are_checked_in_bulk(bulk, se_db):
     assert await _full_reads(bulk, se_db) == 3
-    assert await _full_reads(bulk, se_db) == 2   # 2 and 3 have no working link
+    assert await _full_reads(bulk, se_db) == 0   # 2 and 3 have no working link, and nothing changed there
     assert (await supplier_stock.list_stock(se_db))["1"]["quantities"] == {"11": 7, "12": 0}
 
 
@@ -500,13 +501,84 @@ async def test_a_change_is_read_in_full(bulk, se_db, change):
     else:
         await product_store.upsert_product(se_db, {"product_id": "1", "title": "Headband", "handle": "h", "available": True,
                                                    "variants": [_variant(v, v, 1) for v in ("11", "12", "13")]})
-    assert await _full_reads(bulk, se_db) == 3
+    assert await _full_reads(bulk, se_db) == 1
     assert (await supplier_stock.list_stock(se_db))["1"]["quantities"] == {"11": 82, "12": 46}
 
 
 async def test_links_read_longest_ago_are_read_again(fake, se_db):
     assert await _full_reads(fake, se_db) == 3
-    assert await _full_reads(fake, se_db) == 3   # the only linked product is always the oldest
+    assert await _full_reads(fake, se_db) == 1   # the only linked product is always the oldest
+
+
+# --- Products with no working link ------------------------------------------
+
+@pytest.mark.parametrize("change, looked_into", [
+    ("nothing", False), ("unreadable", False), ("listing back", True), ("supplier's options", True),
+    ("other supplier", True), ("our options", True), ("a week", True), ("last look failed", True)])
+async def test_a_broken_product_waits_until_something_changes(bulk, se_db, monkeypatch, change, looked_into):
+    bulk.mappings["d2"] = _mapping(["c"], {"21": ["Blue"]}, {("c", "Blue"): ("color", "9")}, supplier="s2")
+    del bulk.products["d3"]
+    await suppliers.sync_supplier_stock(se_db)
+    before = await _row(se_db)
+    assert before["fix"]["suppliers"]
+    if change == "unreadable":
+        monkeypatch.setattr(bulk, "batch_get_supplier_products", lambda args: {"items": [
+            {"request_id": i["request_id"], "status": "success", "detail": {"supplier_product_listing_status": "OnSelling",
+                                                                            **bulk.details["s1"]}}
+            for i in args["items"] if i["supplier_product_id"] == "s1"]}, raising=False)
+    elif change == "listing back":
+        bulk.listings["s2"] = "OnSelling"
+    elif change == "supplier's options":
+        bulk.details["s2"] = _detail(color={"1": "Red"})
+    elif change == "other supplier":
+        bulk.products["d2"] = (["21"], {}, "s7")
+    elif change == "our options":
+        await product_store.upsert_product(se_db, {"product_id": "2", "title": "Wrap", "handle": "w", "available": True,
+                                                   "variants": [_variant(v, v, 0) for v in ("21", "22")]})
+    elif change == "a week":
+        monkeypatch.setattr(suppliers.time, "time", lambda now=time.time(): now + 7 * 86400 + 60)
+    elif change == "last look failed":
+        await supplier_stock.set_broken_state(se_db, "2", "")
+    bulk.calls.clear()
+    await suppliers.sync_supplier_stock(se_db)
+    assert ("get_store_product_mapping" in bulk.calls) == looked_into
+    if not looked_into:
+        after = await _row(se_db)
+        assert not set(bulk.calls) & {"search_ai_mapping_candidates"}
+        assert (after["fix"], after["listing"]) == (before["fix"], "gone")
+
+
+async def test_a_product_with_some_working_options_is_read_every_check(bulk, se_db):
+    bulk.products["d2"] = (["21", "22"], {"21": 5}, "s2")
+    await product_store.upsert_product(se_db, {"product_id": "2", "title": "Wrap", "handle": "w", "available": True,
+                                               "variants": [_variant(v, v, 1) for v in ("21", "22")]})
+    await suppliers.sync_supplier_stock(se_db)
+    bulk.products["d2"] = (["21", "22"], {"21": 3}, "s2")
+    await suppliers.sync_supplier_stock(se_db)
+    assert (await _row(se_db))["quantities"] == {"21": 3}
+
+
+async def test_check_now_reads_one_product_in_full(bulk, se_db):
+    from db.social_engine import jobs, observability
+    from routes.social_engine import content
+
+    await suppliers.sync_supplier_stock(se_db)
+    full_check = await observability.get_state(suppliers.LAST_CHECK + se_db)
+    await observability.set_state(suppliers.LAST_CHECK + se_db, 5)
+    bulk.products["d2"] = (["21"], {"21": 4}, "s2")   # relinked by hand in DSers
+    bulk.calls.clear()
+    await content.supplier_check(content.SupplierCheckRequest(store_id=se_db, product_id="2"))
+    page = await content.products(store_id=se_db)
+    assert {r["product_id"]: r["supplier"].get("check", {}).get("status") for r in page["products"]} == {
+        "1": None, "2": "queued", "3": None}
+    [job] = await jobs.list_jobs(job_type="catalog.supplier_check")
+    assert job["payload"] == {"product_id": "2"}
+    assert (await suppliers.sync_supplier_stock(se_db, only="2"))["checked"] == 1
+    assert (await _row(se_db))["quantities"] == {"21": 4}
+    assert set(await supplier_stock.list_stock(se_db)) == {"1", "2", "3"}
+    assert full_check and await observability.get_state(suppliers.LAST_CHECK + se_db) == 5   # not a check of the whole shop
+    with pytest.raises(NotFoundError):
+        await content.supplier_check(content.SupplierCheckRequest(store_id=se_db, product_id="99"))
 
 
 # --- A new supplier without asking -----------------------------------------
@@ -665,7 +737,7 @@ async def test_an_offer_does_not_cost_a_full_read_every_check(bulk, sold_out, se
     await suppliers.sync_supplier_stock(se_db)
     await suppliers.sync_supplier_stock(se_db)
     assert (await _row(se_db))["fix"]["sold_out"]
-    assert await _full_reads(sold_out, se_db) == 1   # only 3, which has no working link
+    assert await _full_reads(sold_out, se_db) == 0
 
 
 async def test_choosing_a_supplier_for_a_sold_out_product_puts_it_back_on_sale(sold_out, se_db):

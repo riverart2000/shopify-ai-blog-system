@@ -286,6 +286,7 @@ export type SupplierView = {
   options: Array<{ title: string; shop: number | null; supplier: number | null; state: SupplierState }>;
   listing: "" | "gone" | "relink"; fix: SupplierFix | null;
   checked_at: number; can_match: boolean; can_zero: boolean;
+  check?: { status: "queued" | "running" | "succeeded" | "failed" | "cancelled"; error: string };
   choice?: { supplier_product_id: string; status: "queued" | "running" | "succeeded" | "failed" | "cancelled"; error: string };
 };
 

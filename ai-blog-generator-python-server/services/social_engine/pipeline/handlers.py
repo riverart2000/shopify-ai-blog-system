@@ -60,6 +60,15 @@ async def catalog_suppliers(ctx: JobContext) -> dict:
     return await sync_supplier_stock(ctx.store_id, correlation_id=ctx.id, heartbeat=ctx.heartbeat)
 
 
+@job("catalog.supplier_check", lane="dsers", max_attempts=2, timeout_seconds=900, backoff_base=60)
+async def catalog_supplier_check(ctx: JobContext) -> dict:
+    """Check one product's supplier in full, now."""
+    from ..catalog.suppliers import sync_supplier_stock
+
+    return await sync_supplier_stock(ctx.store_id, only=ctx.payload["product_id"], correlation_id=ctx.id,
+                                     heartbeat=ctx.heartbeat)
+
+
 @job("catalog.supplier_choice", lane="dsers", max_attempts=2, timeout_seconds=900, backoff_base=60)
 async def catalog_supplier_choice(ctx: JobContext) -> dict:
     """Line a replacement supplier's options up with ours, for the owner to approve (local model)."""

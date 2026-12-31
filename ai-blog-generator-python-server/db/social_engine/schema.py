@@ -608,6 +608,11 @@ _V13_SUPPLIER_SEARCHED = """
 ALTER TABLE social_supplier_stock ADD COLUMN searched_at INTEGER NOT NULL DEFAULT 0;
 """
 
+# What a product with no working supplier link looked like when it was last looked into ('' = look again next check).
+_V14_BROKEN_STATE = """
+ALTER TABLE social_supplier_stock ADD COLUMN broken_state TEXT NOT NULL DEFAULT '';
+"""
+
 MIGRATIONS: tuple[Migration, ...] = (
     Migration(1, "core tables", _V1_CORE),
     Migration(2, "founder videos", _V2_FOUNDER_VIDEOS),
@@ -622,6 +627,7 @@ MIGRATIONS: tuple[Migration, ...] = (
     Migration(11, "supplier stock", _V11_SUPPLIER_STOCK),
     Migration(12, "supplier links", _V12_SUPPLIER_LINKS),
     Migration(13, "supplier search time", _V13_SUPPLIER_SEARCHED),
+    Migration(14, "broken supplier state", _V14_BROKEN_STATE),
 )
 
 LATEST_VERSION = MIGRATIONS[-1].version

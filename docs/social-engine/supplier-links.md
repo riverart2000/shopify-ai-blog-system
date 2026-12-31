@@ -34,8 +34,14 @@ When a supplier renames, removes or replaces options, DSers can't order ours any
 DSers allows a limited number of requests a day per account (500 in December 2026, reset at midnight UTC, shared with
 every DSers assistant), so stock is read for ten products a request, using the option links stored at the last full read
 (`links_json`). DSers counts stock per delivery country, so each product is asked for in its own. A product is read in
-full, one request, when its links are unknown or changed, and otherwise once in 7 checks. The sync buttons skip it within 12 hours of the last
-one, and a check that hits the limit waits for the reset.
+full, one request, when its links are unknown or changed, and otherwise once in `catalog.full_read_checks` checks. The sync
+buttons skip it within 12 hours of the last one, and a check that hits the limit waits for the reset.
+
+A product without any supplier stock is looked into (full read, links, other suppliers) once, then again only when its
+supplier, that supplier's listing or options, our options or its markets change, or after `catalog.broken_link_recheck_days`.
+Its listing is still read every check, in bulk. A link repaired by hand in DSers to the same supplier shows no such
+change: "Check now" on the product reads it at once (`catalog.supplier_check` job, about 10 requests). Products with only
+some options broken are read every check, because the others still sell.
 
 Links are read back after saving, and an unclear write is never repeated. Products on DSers' Advanced mapping are
 relinked by hand in DSers. After a relink DSers may change the shop price, if its Automatic Price Update is on.

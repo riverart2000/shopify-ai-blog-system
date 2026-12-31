@@ -67,6 +67,10 @@ export const action = async ({ request }: ActionFunctionArgs) => {
       });
       return { message: `Shop stock set to ${result.total}. It can take a minute to show here.` };
     }
+    if (intent === "supplier_check") {
+      await seFetch("/products/supplier-check", { body: { product_id: safeId(formString(form, "product_id")) } });
+      return { message: "Checking this product in DSers. It usually takes under a minute." };
+    }
     if (intent === "supplier_links") {
       const links = Object.fromEntries([...form.entries()]
         .filter(([key, value]) => key.startsWith("link:") && typeof value === "string" && value)
@@ -96,7 +100,7 @@ export const action = async ({ request }: ActionFunctionArgs) => {
   });
 };
 
-const isMatching = (choice: SupplierView["choice"]) => choice?.status === "queued" || choice?.status === "running";
+const isMatching = (job: SupplierView["choice"] | SupplierView["check"]) => job?.status === "queued" || job?.status === "running";
 
 function SupplierFixForm({ productId, fix, choice, busy }: { productId: string; fix: SupplierFix; choice: SupplierView["choice"]; busy: boolean }) {
   const matching = isMatching(choice);
@@ -157,9 +161,11 @@ function SupplierCell({ product, busy }: { product: Product; busy: boolean }) {
   if (!supplier) return <span className="sa-small sa-muted">Not checked</span>;
   const [label, tone] = SUPPLIER_STATES[supplier.state];
   const hidden = supplier.options.length - OPTIONS_SHOWN;
+  const inStock = supplier.options.filter((option) => option.supplier).length;
   return (
     <div className="sa-stack-sm">
-      <div><Badge tone={tone}>{label}</Badge></div>
+      <div><Badge tone={tone}>{supplier.state === "unavailable" && inStock ? "Some options sold out" : label}</Badge></div>
+      {inStock && inStock < supplier.options.length ? <div className="sa-small sa-muted">Supplier has {inStock} of {supplier.options.length} options</div> : null}
       {supplier.options.slice(0, OPTIONS_SHOWN).map((option) => (
         <div key={option.title} className="sa-small sa-nowrap">
           {option.title === "Default Title" ? "" : `${option.title}: `}{option.shop ?? "—"} / {option.supplier ?? "no supplier"}
@@ -169,13 +175,13 @@ function SupplierCell({ product, busy }: { product: Product; busy: boolean }) {
       {supplier.fix ? <SupplierFixForm productId={product.product_id} fix={supplier.fix} choice={supplier.choice} busy={busy} /> : null}
       {supplier.listing === "gone" && !supplier.fix ? <div className="sa-small sa-muted">The supplier&apos;s listing is gone. Choose another in DSers.</div> : null}
       {supplier.listing === "relink" && !supplier.fix ? <div className="sa-small sa-muted">The supplier still sells this, but DSers has lost the link. Relink it in DSers.</div> : null}
-      {supplier.can_match || supplier.can_zero ? (
-        <Form method="post" preventScrollReset className="sa-row">
-          <input type="hidden" name="product_id" value={product.product_id} />
-          {supplier.can_match ? <button type="submit" name="intent" value="supplier_match" className="sa-btn sa-btn-sm" disabled={busy} title="Give every option the stock its supplier has now. Options with no supplier go to 0.">Match supplier</button> : null}
-          {supplier.can_zero ? <button type="submit" name="intent" value="supplier_zero" className="sa-btn sa-btn-sm" disabled={busy} title="Take every option of this product off sale.">Set to 0</button> : null}
-        </Form>
-      ) : null}
+      {supplier.check?.error && supplier.check.status !== "succeeded" ? <div className="sa-small sa-muted">Last check: {supplier.check.error}</div> : null}
+      <Form method="post" preventScrollReset className="sa-row">
+        <input type="hidden" name="product_id" value={product.product_id} />
+        <button type="submit" name="intent" value="supplier_check" className="sa-btn sa-btn-sm" disabled={busy || isMatching(supplier.check)} title="Read this product from DSers again, for example after changing its supplier there. Uses about 10 of DSers' daily requests.">{isMatching(supplier.check) ? "Checking…" : "Check now"}</button>
+        {supplier.can_match ? <button type="submit" name="intent" value="supplier_match" className="sa-btn sa-btn-sm" disabled={busy} title="Give every option the stock its supplier has now. Options with no supplier go to 0.">Match supplier</button> : null}
+        {supplier.can_zero ? <button type="submit" name="intent" value="supplier_zero" className="sa-btn sa-btn-sm" disabled={busy} title="Take every option of this product off sale.">Set to 0</button> : null}
+      </Form>
     </div>
   );
 }
@@ -185,7 +191,7 @@ export default function ProductsPage() {
   const result = useActionData<typeof action>();
   const { tz } = useSocial();
   const { busy, isSubmitting } = useBusy();
-  usePolling(data.products.some((product) => product.supplier?.fix && isMatching(product.supplier.choice)), 5_000);
+  usePolling(data.products.some((product) => isMatching(product.supplier?.check) || (product.supplier?.fix && isMatching(product.supplier.choice))), 5_000);
   const [params] = useSearchParams();
   const pageLink = (page: number) => {
     const next = new URLSearchParams(params);

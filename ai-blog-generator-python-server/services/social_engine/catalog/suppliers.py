@@ -1,9 +1,12 @@
 """What suppliers really have, read from DSers, next to what the shop says it has."""
 from __future__ import annotations
 
+import hashlib
+import json
 import logging
 import math
 import time
+from collections import defaultdict
 from typing import Any, Awaitable, Callable
 
 from db.social_engine import observability
@@ -18,8 +21,8 @@ from .dsers import DsersClient, is_connected
 
 logger = logging.getLogger("ai_blog_server.social_engine.suppliers")
 
+LAST_CHECK = "supplier_check:"   # + store id: when every product was last checked
 PROBLEM_STATES = frozenset({"selling_unavailable", "unavailable"})
-FULL_READ_CHECKS = 7   # each product's links are read again at least once in this many checks
 
 
 def supplier_view(product: dict, stock: dict | None) -> dict | None:
@@ -106,6 +109,17 @@ def _listing_state(pairs: list[tuple[str, str]], details: dict[tuple[str, str], 
     return "relink" if "relink" in found else "gone" if found == {"gone"} else ""
 
 
+def _broken_state(pairs: list[tuple[str, str]], details: dict[tuple[str, str], dict], ours: set[str],
+                  sold_in: list[str]) -> str:
+    """Changes when looking into a broken product again could end differently. "" when a listing couldn't be read."""
+    if set(details) != set(pairs):
+        return ""
+    listings = [[*pair, details[pair].get("supplier_product_listing_status"),
+                 sorted([v["supplier_product_variant_id"], v.get("supplier_product_variant_name") or ""]
+                        for v in details[pair].get("supplier_product_variant_list") or [])] for pair in sorted(pairs)]
+    return hashlib.sha256(json.dumps([listings, sorted(ours), sorted(sold_in)]).encode()).hexdigest()
+
+
 def _supplier_pairs(item: dict) -> list[tuple[str, str]]:
     return [(str(s["supplier_platform_id"]), str(s["supplier_product_id"]))
             for s in item.get("mapped_supplier_product_list") or []]
@@ -127,11 +141,11 @@ def _links(item: dict, detail: dict) -> dict:
 
 
 async def _bulk_quantities(api: DsersClient, managed: list[dict], stored: dict[str, dict],
-                           variants_of: dict[str, set[str]]) -> dict[str, dict[str, int]]:
+                           variants_of: dict[str, set[str]], full_read_checks: int) -> dict[str, dict[str, int]]:
     """{DSers id: {our option: supplier stock}} read ten products a request, for products whose links we know.
 
     The products read in full longest ago are left out, a few every check, so a link changed by hand in DSers is
-    noticed within FULL_READ_CHECKS checks.
+    noticed within `full_read_checks` checks.
     """
     items = {str(i["dsers_product_id"]): i for i in managed}
     known = [row for product_id, row in stored.items()
@@ -139,7 +153,7 @@ async def _bulk_quantities(api: DsersClient, managed: list[dict], stored: dict[s
              and set(row["links"]["options"]) == variants_of.get(product_id)
              and _supplier_pairs(items[row["dsers_product_id"]]) == [tuple(row["links"]["supplier"])]]
     known.sort(key=lambda row: row["links_read_at"])
-    known = known[math.ceil(len(known) / FULL_READ_CHECKS):]
+    known = known[math.ceil(len(known) / full_read_checks):]
     out: dict[str, dict[str, int]] = {}
     for country in sorted({row["links"]["country"] for row in known}):
         rows = [row for row in known if row["links"]["country"] == country]
@@ -262,12 +276,13 @@ async def choose_supplier(store_id: str, product_id: str, supplier_product: str,
 
 
 async def sync_supplier_stock(
-    store_id: str, *, correlation_id: str = "", heartbeat: Callable[[], Awaitable[Any]] | None = None,
+    store_id: str, *, only: str = "", correlation_id: str = "", heartbeat: Callable[[], Awaitable[Any]] | None = None,
 ) -> dict:
     """Read every product's supplier stock from DSers, and relink options whose supplier only renamed them.
 
     Shop stock changes only for a product whose supplier is gone (to 0) or has been replaced or come back.
     Products whose supplier has sold out are offered, or moved to, another one.
+    `only`: check just this product, and read it in full.
     """
     if not is_connected():
         return {"skipped": "DSers isn't connected"}
@@ -291,13 +306,41 @@ async def sync_supplier_stock(
             return {"skipped": "this shop isn't in the connected DSers account"}
         managed = await _managed_products(api, dsers_store)
         before = await stock_store.list_stock(store_id)
-        in_bulk = await _bulk_quantities(api, managed, before, variants_of)
+        sold_in = {str(p["product_id"]): supplier_links.countries(ctx, p) for p in products}
+        by_country: dict[str, dict[tuple[str, str], dict]] = defaultdict(dict)
+
+        async def listings_of(pairs_of: dict[str, list[tuple[str, str]]]) -> dict[str, dict[tuple[str, str], dict]]:
+            for country in sorted({c for p in pairs_of for c in sold_in[p]}):
+                wanted = {pair for p, pairs in pairs_of.items() if country in sold_in[p] for pair in pairs}
+                by_country[country] |= await supplier_links.supplier_products(api, country, wanted - set(by_country[country]))
+            return {p: _listings_in([by_country[c] for c in sold_in[p]], pairs) for p, pairs in pairs_of.items()}
+
+        limits = ctx.settings.catalog
+        suppliers_of = {str(i["dsers_product_id"]): _supplier_pairs(i) for i in managed}
+        in_bulk: dict[str, dict[str, int]] = {}
+        waiting: dict[str, str] = {}   # DSers id → product: no supplier stock, looked into lately and unchanged since
+        if only:
+            managed = [i for i in managed if str(i["dsers_product_id"]) == before.get(only, {}).get("dsers_product_id")]
+            if not managed:
+                raise NotFoundError("DSers no longer has this product. Run a sync.")
+        else:
+            in_bulk = await _bulk_quantities(api, managed, before, variants_of, limits.full_read_checks)
+            looked_into = {p: row for p, row in before.items()
+                           if row["broken_state"] and not row["quantities"] and p in variants_of
+                           and row["dsers_product_id"] in suppliers_of
+                           and row["links_read_at"] > time.time() - limits.broken_link_recheck_days * 86400}
+            seen = await listings_of({p: suppliers_of[row["dsers_product_id"]] for p, row in looked_into.items()})
+            waiting = {row["dsers_product_id"]: p for p, row in looked_into.items()
+                       if _broken_state(suppliers_of[row["dsers_product_id"]], seen[p], variants_of[p], sold_in[p])
+                       in ("", row["broken_state"])}
         for number, item in enumerate(managed):
             if heartbeat and number % 10 == 0:
                 await heartbeat()
             links = None   # keep the stored ones
             if (quantities := in_bulk.get(str(item["dsers_product_id"]))) is not None:
                 variant_ids = list(quantities)
+            elif waits := waiting.get(str(item["dsers_product_id"])):
+                quantities, variant_ids = {}, list(variants_of[waits])
             else:
                 try:
                     detail = await api.call("get_managed_store_product", {
@@ -336,12 +379,7 @@ async def sync_supplier_stock(
             if product_id not in unlinked and fix and not (
                     fix.get("sold_out") and 0 in stored[product_id]["quantities"].values()):
                 await stock_store.set_fix(store_id, product_id, {})
-        suppliers_of = {str(i["dsers_product_id"]): _supplier_pairs(i) for i in managed}
-        sold_in = {str(p["product_id"]): supplier_links.countries(ctx, p) for p in products}
-        by_country = {country: await supplier_links.supplier_products(
-            api, country, {pair for p, d in unlinked.items() if country in sold_in[p] for pair in suppliers_of[d]})
-            for country in sorted({c for p in unlinked for c in sold_in[p]})}
-        listings = {p: _listings_in([by_country[c] for c in sold_in[p]], suppliers_of[d]) for p, d in unlinked.items()}
+        listings = await listings_of({p: suppliers_of[d] for p, d in unlinked.items()})
         # an unreadable listing keeps its last state
         states = {p: state for p, pairs in missing.items() if (state := _listing_state(pairs, listings[p]))}
         await stock_store.set_listings(store_id, states)
@@ -350,6 +388,8 @@ async def sync_supplier_stock(
                               {"dsers_store_id": dsers_store, "dsers_product_id": stored[product_id]["dsers_product_id"]},
                               "zero", "supplier is gone")
         for product_id, dsers_id in unlinked.items():
+            if dsers_id in waiting:
+                continue
             if heartbeat:
                 await heartbeat()
             try:
@@ -359,6 +399,9 @@ async def sync_supplier_stock(
                     missing.pop(product_id, None)
                     await _save_fresh(api, store_id, product_id, dsers_store, dsers_id,
                                       was_gone=states.get(product_id) == "gone")
+                elif product_id in missing:
+                    await stock_store.set_broken_state(store_id, product_id, _broken_state(
+                        suppliers_of[dsers_id], listings[product_id], variants_of[product_id], sold_in[product_id]))
             except RateLimited:
                 raise
             except (ExternalServiceError, ValidationError) as exc:
@@ -367,6 +410,11 @@ async def sync_supplier_stock(
         due = _sold_out_due(before, stored, (active & set(checked)) - set(unlinked), now=int(time.time()),
                             retry_days=ctx.settings.catalog.sold_out_retry_days)
         relinked += await _replace_sold_out(api, ctx, dsers_store, due, stored, sold_in, heartbeat)
+    if only:
+        await record(store_id, "catalog", only, "Supplier checked in DSers" + (" and relinked" if relinked else ""),
+                     stage="catalog.suppliers", correlation_id=correlation_id)
+        return {"checked": len(checked), "relinked": relinked}
+    await observability.set_state(LAST_CHECK + store_id, int(time.time()))
     if not failed:
         await stock_store.delete_except(store_id, checked)
     problems = sum(1 for view in (await supplier_views(store_id)).values() if view["state"] in PROBLEM_STATES)
