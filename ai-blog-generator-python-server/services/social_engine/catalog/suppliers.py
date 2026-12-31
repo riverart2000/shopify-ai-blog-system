@@ -176,6 +176,11 @@ async def _set_stock(api: DsersClient, store_id: str, product_id: str, ids: dict
                 "sales_product_variant_inventory_quantity":
                     quantities.get(str(v["sales_product_variant_id"]), 0) if action == "match" else 0}
                for v in detail["sales_product_variant_list"]]
+    return await _write_stock(api, store_id, product_id, ids, updates, action, why)
+
+
+async def _write_stock(api: DsersClient, store_id: str, product_id: str, ids: dict, updates: list[dict], action: str,
+                       why: str = "") -> dict:
     for start in range(0, len(updates), 100):
         batch = updates[start:start + 100]
         done = await api.call("update_managed_store_product", {
@@ -202,6 +207,27 @@ async def _auto_stock(api: DsersClient, store_id: str, product_id: str, ids: dic
         logger.warning("Shop stock of product %s could not be set (%s): %s", product_id, why, exc,
                        extra={"store_id": store_id})
         return False
+
+
+async def _zero_sold_out(api: DsersClient, store_id: str, dsers_store: str, products: list[dict],
+                         stored: dict[str, dict]) -> None:
+    """Take options off sale that their supplier has none of. DSers' own stock updates normally did it already."""
+    for product in products:
+        product_id = str(product["product_id"])
+        row = stored.get(product_id) or {"quantities": {}}
+        updates = [{"sales_product_variant_id": str(v["id"]), "sales_product_variant_inventory_quantity": 0}
+                   for v in product.get("variants") or []
+                   if (v.get("inventory_quantity") or 0) > 0 and row["quantities"].get(str(v["id"])) == 0]
+        if not updates:
+            continue
+        try:
+            await _write_stock(api, store_id, product_id, {"dsers_store_id": dsers_store,
+                               "dsers_product_id": row["dsers_product_id"]}, updates, "zero", "supplier has none")
+        except RateLimited:
+            raise
+        except ExternalServiceError as exc:
+            logger.warning("Sold-out options of product %s could not be set to 0: %s", product_id, exc,
+                           extra={"store_id": store_id})
 
 
 async def _save_fresh(api: DsersClient, store_id: str, product_id: str, dsers_store: str, dsers_id: str, *,
@@ -387,6 +413,8 @@ async def sync_supplier_stock(
             await _auto_stock(api, store_id, product_id,   # first, so nobody can buy it while we look for another supplier
                               {"dsers_store_id": dsers_store, "dsers_product_id": stored[product_id]["dsers_product_id"]},
                               "zero", "supplier is gone")
+        await _zero_sold_out(api, store_id, dsers_store,
+                             [p for p in products if str(p["product_id"]) in checked], stored)
         for product_id, dsers_id in unlinked.items():
             if dsers_id in waiting:
                 continue

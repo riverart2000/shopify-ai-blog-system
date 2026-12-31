@@ -451,6 +451,17 @@ async def test_a_product_whose_supplier_is_gone_comes_off_sale_until_it_has_one(
     assert (await suppliers.supplier_views(se_db))["2"]["listing"] == ""
 
 
+async def test_only_options_the_supplier_has_none_of_are_set_to_0(fake, se_db):
+    await product_store.upsert_product(se_db, {"product_id": "1", "title": "Headband", "handle": "h", "available": True,
+                                               "variants": [_variant("11", "Grey", 975), _variant("12", "Black", 9)]})
+    fake.products["d1"] = (["11", "12"], {"11": 82, "12": 0}, "s1")
+    fake.updated = 0                              # DSers refuses: the check still finishes, and tries again next time
+    assert (await suppliers.sync_supplier_stock(se_db))["checked"] == 3
+    fake.updated = None
+    await suppliers.sync_supplier_stock(se_db)
+    assert [u for u in fake.updates if "12" in u] == [{"12": 0}, {"12": 0}]
+
+
 async def test_used_up_requests_still_take_a_gone_product_off_sale(fake, se_db, monkeypatch):
     await product_store.upsert_product(se_db, {"product_id": "2", "title": "Wrap", "handle": "w", "available": True,
                                                "variants": [_variant("21", "One", 9)]})
@@ -685,8 +696,10 @@ def test_a_listing_is_gone_only_when_no_country_we_sell_in_has_it():
 # --- A supplier that sold out ----------------------------------------------
 
 @pytest.fixture
-def sold_out(same_product):
-    """Product 2's supplier still lists it but has none; s9 has 10 of the option that matches."""
+async def sold_out(same_product, se_db):
+    """Product 2's supplier still lists it but has none, as the shop shows; s9 has 10 of the option that matches."""
+    await product_store.upsert_product(se_db, {"product_id": "2", "title": "Ankle wrap", "handle": "Ankle wrap",
+                                               "available": True, "variants": [_variant("21", "1pc", 0)]})
     same_product.products["d2"] = (["21"], {"21": 0}, "s2")
     same_product.listings["s2"] = "OnSelling"
     same_product.mappings["d2"]["mapping"][0]["mappings"] = [

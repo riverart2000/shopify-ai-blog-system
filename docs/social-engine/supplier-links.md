@@ -11,6 +11,8 @@ When a supplier renames, removes or replaces options, DSers can't order ours any
   option id and a name that only gained words, and only one supplier option may fit.
 - **Anything else:** "Fix supplier link" on the product. The local model suggests an option with its reason, the owner
   approves, because a wrong link sends the wrong item.
+- **Option sold out:** an option still on sale while its supplier has 0 is set to 0. DSers' own stock updates normally do
+  this first; it is the safety net if they are off or late. DSers puts the stock back when the supplier restocks.
 - **Listing gone:** the product's shop stock goes to 0 first, so nobody can buy it in the meantime. It is set to the
   supplier's stock again when a new supplier is linked (by the job or the owner) or the old one comes back.
 - **Fast delivery first:** in every country the product is sold in, a new supplier must either ship from inside it
